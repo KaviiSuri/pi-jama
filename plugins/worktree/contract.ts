@@ -1,0 +1,85 @@
+import {
+	arr,
+	bool,
+	int,
+	method,
+	obj,
+	Server,
+	SessionId,
+	type Static,
+	str,
+	type ThingId,
+	viewer,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { startOption, startWith } from "../../lib/option.ts";
+import { messages } from "./messages.ts";
+import { chatWorktreePlugin } from "./plugin.ts";
+
+export const InWorktree = startOption(chatWorktreePlugin);
+export const WithWorktree = startWith(chatWorktreePlugin);
+
+/** The cleanup page, a thing in Pi made when it is first opened. It holds nothing. */
+export const CleanupPage = chatWorktreePlugin.thing("cleanup", {
+	version: 1,
+	input: obj({}),
+	ticks: { read: { label: messages.message("cleanup"), atLeast: viewer } },
+});
+export const CleanupView = chatWorktreePlugin.view("cleanup");
+
+/** One worktree Pi Roam made, as it was when it was looked at. */
+export const Tree = obj({
+	machine: MachineId,
+	path: str(),
+	/** The repository's name. */
+	repo: str(),
+	/** `""`: a detached commit. */
+	branch: str(),
+	/** What it was made for. */
+	label: str(),
+	/** Chats that aren't archived and work in it. */
+	chats: arr(obj({ session: SessionId, name: str(), working: bool() })),
+	/** In KB. */
+	size: int(),
+	/** When git last changed something in it, in ms. */
+	usedAt: int(),
+	/** What removing it would lose. Its branch and what is committed on it stay. */
+	uncommitted: arr(str()),
+	/** Commits on no remote and not in the main checkout's branch. */
+	unpushed: arr(str()),
+	/** Commits only this worktree knows: they go with it. */
+	loose: arr(str()),
+	/** Files git ignores that aren't the same in the main checkout. */
+	ignoredFiles: arr(str()),
+	/** Ignored folders, such as `node_modules`: they are made again. */
+	ignoredFolders: arr(str()),
+	/** A rebase or merge that isn't finished. */
+	underWay: bool(),
+	safe: bool(),
+	/** Proof of what the person was shown. */
+	seen: str(),
+});
+export type Tree = Static<typeof Tree>;
+
+export const Cleanup = chatWorktreePlugin.remote("made", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		page: method(obj({}), obj({ workspace: WorkspaceId, page: str<ThingId>() })),
+		look: method(
+			obj({}),
+			obj({
+				trees: arr(Tree),
+				/** Repositories that couldn't be read, and why. */
+				problems: arr(str()),
+				/** Chats in the archive: how many, and what they take in KB. */
+				archived: obj({ count: int(), size: int() }),
+			}),
+		),
+		/** Removes one worktree while it is as `seen` says. `lose`: the person was told what is lost, and said yes. */
+		remove: method(obj({ machine: MachineId, path: str(), seen: str(), lose: bool() })),
+	},
+});

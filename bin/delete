@@ -1,0 +1,15 @@
+#!/bin/bash
+# Removes a Pi that was made beside the app's own (PI_NAME=other bin/delete): its server, data, log, cache and config.
+# Never the default Pi, never this repository.
+set -euo pipefail
+name="${PI_NAME:-default}"
+[ "$name" != default ] || { echo "Never the default Pi. To take this setup out of it: Plugins in its settings, remove this folder."; exit 1; }
+export PI_NAME="$name"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lib="$HOME/Library"
+all=("$lib/Application Support/Pi/pis/$name" "$lib/Logs/Pi/pis/$name" "$lib/Caches/Pi/pis/$name" "$HOME/.config/pi/server/$name")
+printf '%s\n' "${all[@]}"
+if [ "${1:-}" != --yes ]; then read -r -p "Delete these, with every session in them? [y/N] " yes; [ "$yes" = y ] || exit 1; fi
+"$here/pi-roam" stop || true
+rm -rf "${all[@]}" "$lib/Application Support/Pi/pis/.$name.secrets-key-"*
+echo "Gone. Worktrees and branches in your repositories stay."

@@ -1,0 +1,8 @@
+node_modules/
+/local/
+*.log
+.DS_Store
+derived/board/
+/vendor/
+/derived/changes.patch
+/derived/.board.*/

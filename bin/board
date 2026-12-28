@@ -1,0 +1,29 @@
+#!/bin/bash
+# Rebuild the board in a temporary checkout so interrupted installs can retry safely.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../derived"
+source ./upstream
+case "${1:-get}" in
+get)
+ [ ! -d board ] || exit 0
+ tmp=$(mktemp -d .board.XXXXXX)
+ trap 'rm -rf "$tmp"' EXIT
+ git clone -q "$url" "$tmp"
+ (
+  cd "$tmp"
+  git remote set-url --push origin no-push-allowed
+  git checkout -q -b setup "$commit"
+  xargs git rm -rq --ignore-unmatch < ../removed.txt
+  mise exec -- node ../../scripts/board.mjs apply "$commit"
+  git -c user.name=pi-jama -c user.email=local@localhost -c commit.gpgsign=false commit -qm 'Apply local board changes'
+ )
+ mv "$tmp" board
+ ;;
+save)
+ cd board
+ [ -z "$(git status --porcelain)" ] || { echo 'Commit the board changes first'; exit 1; }
+ git diff --no-renames --diff-filter=D --name-only "$commit" HEAD > ../removed.txt
+ mise exec -- node ../../scripts/board.mjs save "$commit"
+ ;;
+*) exit 2 ;;
+esac

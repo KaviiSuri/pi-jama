@@ -1,0 +1,9 @@
+#!/bin/bash
+# The installed app's own pi-roam, for the Pi named in PI_NAME (the app's own, `default`).
+set -euo pipefail
+runtime="/Applications/Pi Roam.app/Contents/Resources/runtime"
+# A Pi started from another agent's shell must not hand its workers that shell's variables.
+for v in $(env | cut -d= -f1 | grep -E '^(BB_|PI_|CLAUDE|ANTHROPIC_|OPENAI_)' || true); do [ "$v" = PI_NAME ] || unset "$v"; done
+cmd="${1:-start}"; [ $# -gt 0 ] && shift
+pi=(--pi "${PI_NAME:-default}"); [ "$cmd" = list ] && pi=()
+exec "$runtime/node/bin/node" "$runtime/pi-roam/node_modules/@earendil-works/pi-roam/dist/pi-roam.js" "$cmd" "$@" ${pi[@]+"${pi[@]}"}

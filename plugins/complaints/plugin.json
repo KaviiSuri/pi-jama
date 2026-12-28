@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.complaints",
+	"version": "0.1.0",
+	"title": "Complaints",
+	"description": "A complaint box for agents: what in this setup got them stuck or confused them, from every chat, the most frequent first.",
+	"icon": "warning",
+	"requires": ["pi.harness"]
+}

@@ -1,0 +1,16 @@
+# Plugins taken as one folder of somebody else's repository, pinned to the commit whose source was read. All MIT but one, which says so.
+# name  repository  commit  folder  files left out
+genui     https://github.com/Yoliani/pi-roam-stack        0a99f427a6767f19f5a600f0cf19e4a716cd08e2  plugins/pi-roam-genui  test package.json package-lock.json biome.json tsconfig.json
+# Without web.tsx it adds no menu entry of its own: plugins/worktree draws the part of it that is wanted.
+worktree  https://github.com/minhtri2710/worktree-roam    2eed0a9fece15622732dcd3a1f870d7a95f83bad  .                      test package.json package-lock.json biome.json tsconfig.json link.mjs web.tsx new-worktree.tsx
+# Without worker.ts it tells only of requests in the Inbox, not of every run that ended.
+alerts    https://github.com/jal-co/pi-roam-stuff         e1a5c7d28775b9c0a6d1f5ed148d7787ce7b37ca  plugins/alerts         test worker.ts mac.ts
+annotations  https://github.com/Yoliani/pi-roam-stack          0a99f427a6767f19f5a600f0cf19e4a716cd08e2  plugins/pi-roam-annotations  test package.json package-lock.json biome.json tsconfig.json
+secrets      https://github.com/Yoliani/pi-roam-stack          0a99f427a6767f19f5a600f0cf19e4a716cd08e2  plugins/pi-roam-secrets      test package.json package-lock.json biome.json tsconfig.json
+archive      https://github.com/michaelchiche/pi-roam-plugins  bbe3eed1b8cf752a401d0c144c2695203bd3b22d  plugins/archive              test package.json package-lock.json biome.json tsconfig.json
+auto-title   https://github.com/narumiruna/pi-roam-plugins     7b39e896bc2aab87e64ce5e6a9589021704117dd  packages/auto-title          test package.json package-lock.json biome.json tsconfig.json
+ardia        https://github.com/dbachelder/pi-roam-ardia       5d650c144d5be865c030b5302e01064dae26ee4e  .                            test screenshots package.json package-lock.json biome.json tsconfig.json
+# Without web.tsx: plugins/pulls puts the same parts on the page, but not in tasks.
+pulls        https://github.com/Yoliani/pi-roam-stack          0a99f427a6767f19f5a600f0cf19e4a716cd08e2  plugins/pi-roam-pull-requests  test package.json package-lock.json biome.json tsconfig.json web.tsx
+# No license: for personal use only, and never to be published. It is in vendor/ alone, which git ignores.
+nvim         https://github.com/LittleJianCH/pi-nvim           1ac22933d6266eb690b6bb195825d0fb69b30c68  .                            test package.json package-lock.json tsconfig.json stylua.toml

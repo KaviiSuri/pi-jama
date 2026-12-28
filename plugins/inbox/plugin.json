@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.inbox",
+	"version": "0.1.0",
+	"title": "Inbox",
+	"description": "Pi Roam's Inbox as a row at the top of the sidebar and a tile on Home, and questions from agents that fit one line, with buttons.",
+	"icon": "inbox",
+	"requires": ["pi.harness"]
+}

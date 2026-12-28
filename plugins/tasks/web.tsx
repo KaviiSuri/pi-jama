@@ -1,0 +1,84 @@
+import { collect, defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	CheckRow,
+	pageHold,
+	thingPage,
+	useMessages,
+	ViewAgendaIcon,
+	ViewColumn2Icon,
+	workspacePage,
+} from "@earendil-works/pi-roam/v1/web";
+import { CodingRailActions, CodingRailRows } from "@earendil-works/pi-roam/v1/web/coding";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
+import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { appRoute } from "../../derived/board/contract.web.ts";
+import { addStartOption } from "../../lib/option-web.tsx";
+import { Asks, askFor } from "./asks.tsx";
+import { BoardButton } from "./board-button.tsx";
+import { hasBoard, ProjectBoard, SWITCHES, Task, TasksView, TaskTools, TaskView, ToBacklog } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { ProjectTasks } from "./overview.tsx";
+import { TaskPage } from "./page.tsx";
+import { tasksPlugin } from "./plugin.ts";
+import { TaskIcon, TaskLine } from "./row.tsx";
+import { Waiting } from "./waiting.tsx";
+
+export default defineFacet((_host, self) => {
+	workspacePage(self, Task, {
+		title: messages.message("task"),
+		icon: ViewAgendaIcon,
+		fixedLine: messages.message("fixed"),
+		views: [{ id: TaskView, title: messages.message("view"), component: TaskPage, route: appRoute }],
+	});
+	thingPage(self, ProjectBoard, {
+		title: messages.message("board"),
+		icon: ViewColumn2Icon,
+		views: [{ id: TasksView, title: messages.message("board"), area: "main", component: ProjectTasks }],
+	});
+	addStartOption(
+		self,
+		tasksPlugin.id("backlog"),
+		ToBacklog,
+		() => {
+			const { t } = useMessages(messages);
+			return { label: t("optionBacklog"), hint: t("optionBacklogHint") };
+		},
+		hasBoard,
+	);
+	composerPart(self, { slot: "below", part: tasksPlugin.id("open-board"), component: BoardButton });
+	collect(self, CodingRailRows, [{ kind: Task.name, icon: TaskIcon, line: TaskLine }]);
+	collect(self, CodingRailActions, [
+		{
+			id: tasksPlugin.id("become"),
+			title: messages.message("becomeTask"),
+			order: 70,
+			icon: ViewAgendaIcon,
+			appliesTo: (row) =>
+				row.kind === "workspace" && row.workspaceKind === SessionWorkspace.name && row.presence.kind === "present",
+			run: async (row) => askFor({ session: sessionOf(row.workspace), name: row.name }),
+		},
+	]);
+	pageHold(self, Asks);
+	pageHold(self, Waiting);
+	switchesPage(self, TaskTools, {
+		title: messages.message("toolsTitle"),
+		icon: ViewAgendaIcon,
+		makeRow: CheckRow,
+		note: messages.message("toolsNote"),
+		hiddenLine: messages.message("toolsHidden"),
+		switches: SWITCHES,
+		labels: {
+			save: { label: messages.message("tool_save") },
+			add: { label: messages.message("tool_add") },
+			list: { label: messages.message("tool_list") },
+			read: { label: messages.message("tool_read") },
+			edit: { label: messages.message("tool_edit") },
+			comment: { label: messages.message("tool_comment") },
+			claim: { label: messages.message("tool_claim") },
+			close: { label: messages.message("tool_close") },
+			start: { label: messages.message("tool_start") },
+		},
+	});
+	self.contribute(Translations, messages.translations);
+});

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Fetches the plugins of vendor.txt into vendor/, which git ignores. One that is there at its commit stays.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+mkdir -p vendor
+grep -vE '^\s*(#|$)' vendor.txt | while read -r name url commit folder without; do
+	[ "$(cat "vendor/$name/.commit" 2>/dev/null)" = "$commit" ] && continue
+	tmp="$(mktemp -d)"
+	git -C "$tmp" init -q
+	git -C "$tmp" fetch -q --depth 1 "$url" "$commit"
+	git -C "$tmp" checkout -q FETCH_HEAD
+	rm -rf "vendor/$name"; mkdir -p "vendor/$name"
+	cp -R "$tmp/$folder/." "vendor/$name/"
+	[ -e "vendor/$name/LICENSE" ] || [ ! -e "$tmp/LICENSE" ] || cp "$tmp/LICENSE" "vendor/$name/"
+	# Neovim's: joins its Lua files into one, nothing else.
+	[ ! -e "vendor/$name/scripts/bundle-lua.mjs" ] || mise exec -- node "vendor/$name/scripts/bundle-lua.mjs"
+	(cd "vendor/$name"; rm -rf .git .github $without)
+	echo "$commit" > "vendor/$name/.commit"
+	rm -rf "$tmp"
+	echo "$name at ${commit:0:7}"
+done

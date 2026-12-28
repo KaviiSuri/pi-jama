@@ -1,0 +1,11 @@
+.option {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.option[aria-pressed="false"] {
+	color: var(--semantic-color-text-secondary);
+}
+
+.option[aria-pressed="true"] {
+	background: color-mix(in srgb, currentcolor 12%, transparent);
+}

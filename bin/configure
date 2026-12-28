@@ -1,0 +1,6 @@
+#!/bin/bash
+# See scripts/configure.ts.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+folder=(); [ $# -gt 0 ] && { folder=("$(cd "$1" && pwd)" "${@:2}"); }
+cd "$here"; exec mise exec -- node scripts/configure.ts ${folder[@]+"${folder[@]}"}

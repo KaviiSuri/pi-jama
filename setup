@@ -1,0 +1,24 @@
+#!/bin/bash
+# Sets up the installed Pi Roam app's own Pi: its plugins, theme, model and instructions. Sessions and settings that are
+# there stay. Another Pi: PI_NAME=other PI_PORT=8900 ./setup. Safe to run again. Needs: the Pi Roam app, Claude Code signed in, git, gh, mise.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+port="${PI_PORT:-8799}"
+need() { command -v "$1" >/dev/null || { echo "Missing: $1 ($2)"; exit 1; }; }
+[ -d "/Applications/Pi Roam.app" ] || { echo "Install the Pi Roam app first: https://pi.dev"; exit 1; }
+need git "xcode-select --install"; need mise "https://mise.jdx.dev"; need gh "brew install gh, then gh auth login"
+need claude "https://code.claude.com, then run it once and /login"
+
+echo "1/4 Packages"
+mise trust -q mise.toml; mise install -q; mise exec -- npm install --silent --no-audit --no-fund
+echo "2/4 The task board (Kanbanestrator with our changes) and the outside plugins"
+bin/board get
+bin/vendor
+echo "3/4 The Pi"
+bin/pi-roam start --port "$port" >/dev/null
+bin/pi-roam plugin install "$PWD" --yes | tail -1
+grep -vE '^\s*(#|$)' plugins.txt | while read -r source; do bin/pi-roam plugin install "$source" --yes </dev/null | tail -1; done
+bin/pi-roam apply | tail -1
+echo "4/4 Model, home screen, instructions"
+bin/configure
+echo "Done. Open the Pi Roam app."

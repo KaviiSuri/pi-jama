@@ -1,0 +1,45 @@
+/* Haze (after MonoCode's, as in github.com/KaviiSuri/bb-plugin-haze, MIT): one picture behind the whole window, light at
+ * its top, gone before the text. The page's root, bars and rails let it through; what holds text keeps its fill. */
+
+:global(html[data-look-haze]) {
+	background: var(--semantic-color-background-canvas);
+}
+
+:global(html[data-look-haze] body) {
+	background: transparent;
+}
+
+:global(html[data-look-haze] body)::before {
+	position: fixed;
+	z-index: -1;
+	background:
+		linear-gradient(to bottom, transparent 10%, var(--semantic-color-background-canvas) 92%),
+		var(--look-picture) center 30% / cover no-repeat;
+	content: "";
+	inset: -8px;
+	mask-image: linear-gradient(to bottom, #000 0 7%, rgb(0 0 0 / 45%) 22%, rgb(0 0 0 / 16%) 38%, transparent 58%);
+	filter: blur(3px) saturate(1.1);
+	opacity: 0.26;
+	pointer-events: none;
+}
+
+@media (prefers-color-scheme: light) {
+	:global(html[data-look-haze] body)::before {
+		opacity: 0.34;
+	}
+}
+
+:global(html[data-look-haze] [data-frame]),
+:global(html[data-look-haze] [data-title-bar]) {
+	background: transparent;
+}
+
+/* Rails are a shade deeper than the page. */
+:global([data-kanban-app] > nav),
+:global([data-coding-sidebar]) {
+	background: color-mix(in oklab, var(--look-rail, transparent) 55%, transparent);
+}
+
+:global([class*="composer-module_inputGroup"]) {
+	background: var(--look-field, var(--semantic-color-background-fill-secondary));
+}

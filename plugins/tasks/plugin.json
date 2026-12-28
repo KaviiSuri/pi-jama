@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.tasks",
+	"version": "0.1.0",
+	"title": "Tasks",
+	"description": "A big change as a task inside its project: a spec, a lead, subtasks and a page that says where it stands. Several run side by side.",
+	"icon": "view_agenda",
+	"requires": ["kavii.board", "kavii.inbox", "pi.harness"]
+}

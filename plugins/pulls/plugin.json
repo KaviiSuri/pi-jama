@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.pulls",
+	"version": "0.1.0",
+	"title": "Pull requests of chats",
+	"description": "Puts the Pull requests plugin's line and tab in ordinary chats, and keeps them out of tasks, whose board does that work.",
+	"icon": "call_split",
+	"requires": ["edgardo.pulls", "kavii.tasks"]
+}

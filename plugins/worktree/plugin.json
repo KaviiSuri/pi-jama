@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.worktree",
+	"version": "0.1.0",
+	"title": "Worktree option",
+	"description": "“Worktree” beside the start composer: the new chat works in a git worktree and branch of its own. Its branch shows in the title bar.",
+	"icon": "call_split",
+	"requires": ["beowulf.worktree", "pi.sessions", "pi.coding"]
+}

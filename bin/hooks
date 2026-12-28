@@ -1,0 +1,20 @@
+#!/bin/bash
+# Lets a new worktree of Pi Roam or BB run its repository's setup script (~/.bb-setup/<repo>.sh). Changes ~/.githooks only:
+# its post-checkout moves to lfs/ and is called first; the other hooks stay as they are.
+#   bin/hooks install | restore
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+to="$HOME/.githooks" backup="$HOME/.githooks.before-pi-roam"
+case "${1:-}" in
+install)
+	[ -e "$backup" ] || cp -Rp "$to" "$backup"
+	mkdir -p "$to/lfs" "$HOME/.bb-setup/logs"
+	[ -e "$to/lfs/post-checkout" ] || cp -p "$backup/post-checkout" "$to/lfs/"
+	install -m 755 config/hooks/_dispatch config/hooks/post-checkout "$to/"
+	echo "installed; before: $backup" ;;
+restore)
+	[ -e "$backup" ] || { echo "no backup at $backup" >&2; exit 1; }
+	rm -rf "$to"; cp -Rp "$backup" "$to"
+	echo "as before" ;;
+*) sed -n 2,4p "$0"; exit 1 ;;
+esac

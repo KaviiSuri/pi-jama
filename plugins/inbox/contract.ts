@@ -1,0 +1,69 @@
+// A question as this setup wants it: one line, a few options, one of them recommended, the rest folded. The limits are
+// the schema's, so no prompt has to be obeyed for them.
+import { arr, described, int, obj, opt, participant, type Static, str } from "@earendil-works/pi-roam/v1";
+import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { messages } from "./messages.ts";
+import { inboxPlugin } from "./plugin.ts";
+
+export const AskFields = {
+	question: described(
+		str({ min: 1, max: 160 }),
+		"One line that can be answered without reading anything else. Don't list the options in it.",
+	),
+	options: opt(
+		described(
+			arr(str({ min: 1, max: 60 }), { min: 2, max: 4 }),
+			"The answers, each a button of a few words. Leave out for a written reply.",
+		),
+	),
+	recommended: opt(described(int({ min: 0, max: 3 }), "Which option you would take, counted from 0.")),
+	because: opt(described(str({ max: 140 }), "Why you would take it, in one short sentence.")),
+	more: opt(described(str({ max: 3_000 }), "Background in Markdown, folded away. Never the options again.")),
+};
+export const AskInput = obj(AskFields);
+export type AskInput = Static<typeof AskInput>;
+export const AskAnswer = obj({ text: str({ min: 1, max: 4_000 }) });
+
+/** What is wrong with a question beyond its lengths; `undefined`: nothing. */
+export function faultOf({ question, options = [], recommended, more = "" }: AskInput): string | undefined {
+	if (question.includes("\n")) return "The question has to fit one line. Put the rest in `more`.";
+	const same = (text: string) => text.trim().toLowerCase();
+	if (new Set(options.map(same)).size !== options.length) return "Two options say the same.";
+	if (options.length > 0 && recommended === undefined) return "Say which option you recommend (`recommended`).";
+	if (recommended !== undefined && recommended >= options.length) return "`recommended` names no option.";
+	const said = (text: string) => options.filter((option) => same(text).includes(same(option))).length;
+	if (options.length > 1 && said(question) === options.length)
+		return "The question lists the options again. The buttons say them.";
+	const lines = more.split("\n").filter((line) => /^\s*([-*]|\d+[.)])\s/.test(line));
+	if (
+		options.length > 1 &&
+		options.every((option) =>
+			lines.some((line) =>
+				same(line)
+					.replace(/^\s*([-*]|\d+[.)])\s*[*_`]*/, "")
+					.startsWith(same(option)),
+			),
+		)
+	)
+		return "`more` lists the options again. Say there only what the buttons don't.";
+	return undefined;
+}
+
+/** An agent's question to the people of its session. Its answer comes back into the conversation. */
+export const Ask = inboxPlugin.request("ask", {
+	version: 1,
+	input: AskInput,
+	answer: AskAnswer,
+	answeredBy: { atLeast: participant },
+	raisedBy: "agents",
+	workerRaise: true,
+	// Pi Roam would only say that it was answered, not what: the plugin delivers the words (`answers.ts`).
+	notice: false,
+	title: messages.message("question"),
+	describe: ({ question }) => question,
+});
+
+export const SWITCHES = ["ask"] as const;
+
+/** The tool set: one in Pi, which a place can switch off. */
+export const AskTools = inboxPlugin.thing("tools", toolSwitches(SWITCHES, "Asking people"));

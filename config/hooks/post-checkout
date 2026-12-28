@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# After a checkout: Git LFS as before, then the repository's setup script for a new worktree, then the repository's own
+# hook. `_dispatch` is bb-plugin-worktree-setup's, unchanged. It only knows worktrees below ~/.bb/worktrees, whose folder
+# has the repository's name. Pi Roam's are beside the repository and named after their branch, so for those it is given
+# a setup folder in which the repository's script has the worktree's name. Put here by `bin/hooks install` of pi-jama.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+"$here/lfs/post-checkout" "$@" || exit $?
+
+common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+repo="$(dirname "$common")"
+at="$(pwd -P)"
+case "$at" in
+"$repo.worktrees"/* | "$repo.subtasks"/*) ;;
+*) exec "$here/_dispatch" post-checkout "$@" ;;
+esac
+
+from="$HOME/.bb-setup"
+name="$(basename "$repo")"
+script="$from/$name-$(printf '%s' "$repo" | shasum -a 256 | cut -c1-8).sh"
+[ -f "$script" ] || script="$from/$name.sh"
+[ -f "$script" ] || exec "$here/_dispatch" post-checkout "$@"
+for_it="$(mktemp -d)" || exit 1
+trap 'rm -rf "$for_it"' EXIT
+mkdir -p "$from/logs"
+ln -s "$from/logs" "$for_it/logs"
+ln -s "$script" "$for_it/$(basename "$at").sh"
+BB_WORKTREE_ROOT="$(dirname "$at")" BB_SETUP_DIR="$for_it" "$here/_dispatch" post-checkout "$@"
