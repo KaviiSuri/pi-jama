@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.bots",
+	"version": "0.1.0",
+	"title": "Bots",
+	"description": "Give a bot a job and a private place for its chats and documents.",
+	"icon": "smart_toy",
+	"requires": ["pi.coding", "pi.prompt", "pi.sessions", "pi.markdown-documents"]
+}

@@ -1,0 +1,3 @@
+The 14 body textures and palette come from [MeowSora Bloub v2.0.2](https://github.com/meowsora/bloub/tree/05267451ee589caa06d911487e69c6b08bea4f88). Its [license and credits](https://github.com/meowsora/bloub/blob/05267451ee589caa06d911487e69c6b08bea4f88/README.md#license-and-credits) explicitly include all bundled artwork under MIT, crediting Synthetify Labs for the plush art. See LICENSE here. This uses no later noncommercial assets.
+
+`textures.ts` embeds `src/plush/assets/shape-*.webp` as base64 after resizing each with `cwebp -resize 384 384 -q 86`. Pi needs no asset server. `studio.tsx` adapts `src/plush/tint.ts` to SVG component transfer and uses its own faces and motion.

@@ -49,6 +49,7 @@ Every agent can say what in this setup got it stuck, confused it or was missing 
 
 | | |
 | --- | --- |
+| [`plugins/bots`](plugins/bots/README.md) | Personal bots with plush characters, a shared job and separate chats |
 | `plugins/tasks` | Tasks: their page and row, the project's board and lead, the agents' tools, *Save to Backlog* |
 | `plugins/worktree` | The *Worktree* option, the branch in the title bar, and the *Clean up* page |
 | `plugins/pulls` | The outside Pull requests plugin, in chats and not in tasks |
