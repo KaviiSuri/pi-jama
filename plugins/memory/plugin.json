@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.memory",
+	"version": "0.1.0",
+	"title": "Memory",
+	"description": "Local global and project memories with searchable details and revision history.",
+	"icon": "build",
+	"requires": ["pi.harness", "pi.coding", "pi.environments"]
+}
