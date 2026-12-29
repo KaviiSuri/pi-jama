@@ -1,5 +1,5 @@
 {
-  "tree": "b6144ac1861634423937d3e6c0a904c8e68191a6",
+  "tree": "be0bc054c0f46fef53296c142d3c70fe80bda9b0",
   "edits": {
     "contract.ts": [
       [
@@ -707,6 +707,16 @@
         0,
         "/** How often an agent may set another card's agent going, all told, before a person has a say: every loop ends here. */",
         "const WAKES = 8;"
+      ],
+      [
+        74,
+        0,
+        "/** Agents read only the error's own text, so it says why in words too. */"
+      ],
+      [
+        75,
+        1,
+        "\tthrow invalid(\"args\", `kanbanestrator: ${key}. ${messages.in(undefined)(key)}`, { message: messages.message(key) });"
       ],
       [
         133,
@@ -3570,6 +3580,11 @@
         3,
         "\t\t// The question went away with its answer; the reviews are the orchestrator's until it hands them over.",
         "\t\tassert.equal((await waiting(ctx)).length, 0);"
+      ],
+      [
+        502,
+        1,
+        "\t\tawait assert.rejects(work.landFor({ card: cards[0]! }, ctx), /a person lands subtasks\\. Use ready/);"
       ],
       [
         508,
