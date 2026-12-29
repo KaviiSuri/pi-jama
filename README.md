@@ -2,6 +2,8 @@
 
 My Pi in the installed Pi Roam app: big changes run as tasks with a lead and subtasks, everything that needs me is in one Inbox, and ordinary chats stay ordinary chats.
 
+This checkout is the live plugin source. Edit and commit here, then run `bin/pi-roam apply` for plugin changes or `bin/configure` for instructions. No separate export repo.
+
 ## Set up
 
 Needs the Pi Roam app, Claude Code signed in, `git`, `gh` signed in, and `mise`.
@@ -81,7 +83,7 @@ Work on it in `derived/board` (a clone of its own), commit there, then `bin/boar
 | Plugin | Source read | Notes |
 | --- | --- | --- |
 | [claude-sub](https://github.com/svensvx/pi-roam-claude-sub) | all | Anthropic's Agent SDK and the existing sign-in; a local relay takes the account email out |
-| [Generative UI](https://github.com/Yoliani/pi-roam-stack) (MIT) | its tool, server, page and sending; the drawing code only searched for risky calls | No network, no HTML, nothing an agent writes runs. Chosen over T3's (48,000 lines, finds its blocks through React's internals). Each drawing costs one more model request |
+| [Oddship GenUI](https://github.com/oddship/pi-roam-plugins) | `bin/oddship` pins the installed revision | Used for visuals. The older `edgardo.genui` is switched off. |
 | [Worktrees](https://github.com/minhtri2710/worktree-roam) (MIT) | nearly all | Only git, only on request, never `--force` beyond what it showed. Used without `web.tsx`, which adds a menu entry of its own |
 | [Desktop alerts](https://github.com/jal-co/pi-roam-stuff) (MIT) | nearly all | Builds a small Mac app with `swiftc`. Used without `worker.ts`, so it tells of requests, not of every run that ends. Its ssh part does nothing without `~/.config/roam/hosts` |
 | [Annotations](https://github.com/Yoliani/pi-roam-stack) (MIT) | what is sent and stored, the selection, the worker | Unsent comments stay in this browser. Quotes are escaped and marked as old text. Finds messages by Pi's `data-` marks, so a Pi update may break it |

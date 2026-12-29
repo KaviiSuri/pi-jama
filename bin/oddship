@@ -1,0 +1,15 @@
+#!/bin/bash
+# Reuse the existing checkout, but never change a developer's branch or local edits.
+set -euo pipefail
+repo="$HOME/code/oddship/pi-roam-plugins"
+revision=c27085c61003598e04f7d2de6c10f80b93f09391
+if [[ ! -e "$repo" ]]; then
+  mkdir -p "$(dirname "$repo")"
+  git clone https://github.com/oddship/pi-roam-plugins.git "$repo"
+  git -C "$repo" checkout --detach "$revision"
+fi
+if [[ $(git -C "$repo" rev-parse HEAD) != "$revision" || -n $(git -C "$repo" status --porcelain -- plugins/oddship.genui) ]]; then
+  echo "Expected clean Oddship GenUI at $revision in $repo. Check local changes or update bin/oddship." >&2
+  exit 1
+fi
+printf '%s\n' "$repo/plugins/oddship.genui"

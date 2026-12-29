@@ -14,9 +14,12 @@ mise trust -q mise.toml; mise install -q; mise exec -- npm install --silent --no
 echo "2/4 The task board (Kanbanestrator with our changes) and the outside plugins"
 bin/board get
 bin/vendor
+oddship="$(bin/oddship)"
 echo "3/4 The Pi"
 bin/pi-roam start --port "$port" >/dev/null
-bin/pi-roam plugin install "$PWD" --yes | tail -1
+mise exec -- node scripts/install-folder.mjs "$PWD"
+bin/pi-roam plugin off edgardo.genui
+mise exec -- node scripts/install-folder.mjs "$oddship"
 grep -vE '^\s*(#|$)' plugins.txt | while read -r source; do bin/pi-roam plugin install "$source" --yes </dev/null | tail -1; done
 bin/pi-roam apply | tail -1
 echo "4/4 Model, home screen, instructions"
