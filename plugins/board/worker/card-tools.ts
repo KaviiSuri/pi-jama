@@ -3,12 +3,14 @@
 import {
 	arr,
 	bool,
+	idOf,
 	lastName,
 	nullable,
 	obj,
 	oneOf,
 	opt,
 	str,
+	ThingsList,
 	until,
 	type WorkspaceId,
 	WorkspaceId as WorkspaceIdSchema,
@@ -310,14 +312,41 @@ export function attachment() {
 	});
 }
 
+const reportTarget = { board: opt(BoardId), card: opt(CardId) };
+
+/** Explicit ids still work. Never guess between assignments or bypass the server's ownership check. */
+async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root) {
+	if (board !== undefined && card !== undefined) return { id: board, card, target: await work(board, ctx) };
+	if (ctx.principal?.kind !== "worker") throw new Error("Only the assigned worker can report.");
+	const session = ctx.principal.session;
+	const list = await ctx.get(ThingsList, { workspace: session, kind: BoardKind.name, from: "" });
+	const { rows } = await until(list.list, () => true, ctx);
+	const matches = [];
+	for (const row of rows) {
+		const id = idOf(BoardKind, row);
+		if (!id || (board !== undefined && board !== id)) continue;
+		const cards = await until((await read(id, ctx)).cards, () => true, ctx);
+		for (const c of cards)
+			if (c.session === session && !c.archived && (card === undefined || card === c.id))
+				matches.push({ id, card: c.id });
+	}
+	if (matches.length !== 1)
+		throw new Error("No unique assignment for this session. Supply board and card from the assignment.");
+	const match = matches[0]!;
+	return { ...match, target: await work(match.id, ctx) };
+}
+
 export function waitFor() {
 	return defineTool({
 		name: "wait-for",
 		description: `Park your subtask without a review, question or reminder. Use evidence for an external result already requested or paused to stop until resumed. State what is missing. Resume with progress after new input. ${OWN}`,
-		parameters: obj({ ...oneCard, reason: oneOf("evidence", "paused"), text: str({ min: 1, max: 180 }) }),
+		parameters: obj({ ...reportTarget, reason: oneOf("evidence", "paused"), text: str({ min: 1, max: 180 }) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card, ...input }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).waitFor({ card, ...input }, ctx), context);
+		execute: async ({ board, card: which, ...input }, _api, context) => {
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.waitFor({ card, ...input }, ctx);
+			}, context);
 			return answered({});
 		},
 	});
@@ -326,11 +355,14 @@ export function waitFor() {
 export function progress() {
 	return defineTool({
 		name: "progress",
-		description: `Says in one short line what you are doing now; people see it on the subtask (${FROM}). ${OWN}`,
-		parameters: obj({ ...oneCard, text: str({ min: 1, max: 200 }) }),
+		description: `Says in one short line what you are doing now; people see it on the subtask. ${OWN}`,
+		parameters: obj({ ...reportTarget, text: str({ min: 1, max: 200 }) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, text }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).progress({ card: which, text }, ctx), context);
+		execute: async ({ board, card: which, text }, _api, context) => {
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.progress({ card, text }, ctx);
+			}, context);
 			return answered({});
 		},
 	});
@@ -342,29 +374,29 @@ export function ready() {
 	return defineTool({
 		name: "ready",
 		description:
-			`Offers your subtask for review once your work is committed (${FROM}). People read \`changed\` and \`tests\` and decide by ` +
+			`Offers your subtask for review once your work is committed. People read \`changed\` and \`tests\` and decide by ` +
 			"them. `changed`: what someone using it can do now that they couldn't before, one plain sentence, no file or function " +
 			'names. `tests`: what passed, like "72 pass, 6 new". `summary` is the rest, folded away. `screenshots` are files ' +
-			"that show it. The lead or a person judges it; you " +
+			"that show it. It goes directly to Inbox; you " +
 			`hear only what should change. ${OWN}`,
 		parameters: obj({
-			...oneCard,
+			...reportTarget,
 			changed: shortLine(100),
 			tests: shortLine(70),
 			summary: opt(str({ max: 6_000 })),
 			screenshots: opt(Paths),
 		}),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, changed, tests, summary, screenshots }, api, context) => {
+		execute: async ({ board, card: which, changed, tests, summary, screenshots }, api, context) => {
 			await chord(async (ctx) => {
-				const target = await work(id, ctx);
-				await target.checkReady({ card: which }, ctx);
+				const { target, card, id } = await ownWork(board, which, ctx);
+				await target.checkReady({ card }, ctx);
 				const files: FileId[] = [];
 				const upload = (screenshots ?? []).length === 0 ? undefined : (await write(id, ctx)).upload;
 				for (const path of screenshots ?? []) files.push(await uploaded(upload, api.env, path, ctx));
 				const line = (text: string) => text.replace(/\s+/g, " ").trim();
 				await target.ready(
-					{ card: which, changed: line(changed), tests: line(tests), summary: summary ?? "", files },
+					{ card, changed: line(changed), tests: line(tests), summary: summary ?? "", files },
 					ctx,
 				);
 			}, context);
@@ -377,14 +409,17 @@ export function ask() {
 	return defineTool({
 		name: "ask",
 		description:
-			`Asks what you can't settle yourself (${FROM}). This goes directly to Inbox. The answer ` +
+			`Asks what you can't settle yourself. This goes directly to Inbox. The answer ` +
 			`comes to this conversation. End your turn after it. ${OWN}`,
-		parameters: obj({ ...oneCard, ...AskFields }),
+		parameters: obj({ ...reportTarget, ...AskFields }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, ...asked }, _api, context) => {
+		execute: async ({ board, card: which, ...asked }, _api, context) => {
 			const fault = faultOf(asked);
 			if (fault !== undefined) throw new Error(fault);
-			await chord(async (ctx) => (await work(id, ctx)).ask({ card: which, ask: asked }, ctx), context);
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.ask({ card, ask: asked }, ctx);
+			}, context);
 			return answered({});
 		},
 	});
@@ -393,11 +428,14 @@ export function ask() {
 export function block() {
 	return defineTool({
 		name: "block",
-		description: `Your subtask has to wait for other subtasks (\`on\`, their ids; ${FROM}). Then end your turn: you are woken once they are done. ${OWN}`,
-		parameters: obj({ ...oneCard, on: arr(CardId, { min: 1, max: 50 }) }),
+		description: `Your subtask has to wait for other subtasks (\`on\`, their ids). Then end your turn: you are woken once they are done. ${OWN}`,
+		parameters: obj({ ...reportTarget, on: arr(CardId, { min: 1, max: 50 }) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, on }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).block({ card: which, on }, ctx), context);
+		execute: async ({ board, card: which, on }, _api, context) => {
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.block({ card, on }, ctx);
+			}, context);
 			return answered({});
 		},
 	});
@@ -406,11 +444,14 @@ export function block() {
 export function finish() {
 	return defineTool({
 		name: "finish",
-		description: `Your subtask is done and there is nothing to land: research, a question answered (${FROM}). \`summary\` is the result. ${OWN}`,
-		parameters: obj({ ...oneCard, summary: Summary }),
+		description: `Your subtask is done and there is nothing to land: research, a question answered. \`summary\` is the result. ${OWN}`,
+		parameters: obj({ ...reportTarget, summary: Summary }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, summary }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).finish({ card: which, summary }, ctx), context);
+		execute: async ({ board, card: which, summary }, _api, context) => {
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.finish({ card, summary }, ctx);
+			}, context);
 			return answered({});
 		},
 	});
@@ -419,11 +460,14 @@ export function finish() {
 export function land() {
 	return defineTool({
 		name: "land",
-		description: `Lands your subtask without a review, on boards that allow it (${FROM}); elsewhere use ready. It happens once your turn ends. ${OWN}`,
-		parameters: obj({ ...oneCard, summary: Summary }),
+		description: `Lands your subtask without a review, on boards that allow it; elsewhere use ready. It happens once your turn ends. ${OWN}`,
+		parameters: obj({ ...reportTarget, summary: Summary }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, summary }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).agentLand({ card: which, summary }, ctx), context);
+		execute: async ({ board, card: which, summary }, _api, context) => {
+			await chord(async (ctx) => {
+				const { target, card } = await ownWork(board, which, ctx);
+				await target.agentLand({ card, summary }, ctx);
+			}, context);
 			return answered({});
 		},
 	});

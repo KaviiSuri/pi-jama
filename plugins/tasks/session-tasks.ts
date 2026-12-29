@@ -11,10 +11,10 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { type Card, SHAPED } from "../board/contract.ts";
 import { admitPresent, type Root } from "../../lib/option-server.ts";
+import { type Card, SHAPED } from "../board/contract.ts";
 import { SessionTasks, Task } from "./contract.ts";
-import { isStarted } from "./facts.ts";
+import { checklistOwner, isStarted } from "./facts.ts";
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
@@ -295,6 +295,8 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 					asServer(async (root) => {
 						const { write, now } = await open(await find(ref, root), root);
 						const card = cardOf(now.cards, subtask);
+						const owner = checklistOwner(now);
+						if (owner && owner !== session) throw no("This checklist already has a worker.");
 						if (card.labels.includes(CLAIMED)) throw no("Somebody has claimed it already.");
 						if (!untouched(card)) throw no("An agent of its own works on it, or did.");
 						await write.change({ card: card.id, change: { labels: [...card.labels, CLAIMED] } }, root);

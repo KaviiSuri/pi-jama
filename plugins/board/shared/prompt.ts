@@ -80,7 +80,7 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 				blockers.length === 0 ? "" : ` It waits for ${blockers.map((each) => `#${each.number}`).join(", ")}.`;
 			if (card.rest)
 				return `${head} ${card.progress}. Only resume on new evidence or explicit instruction; use progress to resume.`;
-			return `${head}${waits} Report via board tools: ready for code review, finish if done without changes, block for dependencies, ask for human input or wait_for to park. No direct messages.`;
+			return `${head}${waits} Report with board tools (omit board and card): ready for code review, finish if done without changes, block for dependencies, ask for human input or wait_for to park. No direct messages.`;
 		}
 		case "backlog":
 			return head;

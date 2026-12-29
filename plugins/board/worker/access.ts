@@ -19,7 +19,7 @@ export const FROM = `\`board\` from ${THINGS}({ kind: "${agentKind(BoardKind.nam
 
 export const CARD_FROM = "`card` is a subtask's id, from cards or create";
 
-export const OWN = "Only for the subtask your session belongs to.";
+export const OWN = "For your own assignment. Omit board and card.";
 
 export const LEADS = "Only for the lead.";
 

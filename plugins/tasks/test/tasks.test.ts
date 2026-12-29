@@ -222,6 +222,7 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 		assert.deepEqual([listed!.started, listed!.column], [false, "shaped"], "a spec makes it shaped");
 		assert.ok(cards.every((card) => card.status === "shaped"));
 
+		await tasks.comment({ subtask: 2, text: "Keep the old flag." }, ctx);
 		// A checklist does not opt into delegation.
 		assert.equal((await startIt(task, ctx)).session, chat);
 		assert.equal((await until(read.orchestrator, () => true, ctx)).session, null);
@@ -229,8 +230,32 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 		assert.equal(cards.filter((c) => c.session !== null).length, 1);
 		assert.equal(cards.filter((c) => c.stage === "backlog" && !c.autoStart).length, 2);
 		const assignment = await read.card({ card: cards.find((c) => c.session === chat)!.id }, ctx);
-		assert.match(assignment.description, /#2 Command after #1/);
+		assert.match(assignment.description, /#2 Command after #1\nCall it\.\nComment: Keep the old flag\./);
+		assert.match(assignment.description, /#1 Writer\nWrite it\./);
+		assert.equal(
+			(await tasks.list({}, ctx)).tasks[0]!.subtasks.some((c) => c.ready),
+			false,
+		);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
+	});
+});
+
+it("keeps long checklist details accessible without copying them into the assignment", async () => {
+	await script(["Fine."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const body = "z".repeat(1500);
+		const { task } = await tasks.add({ name: "Long", subtasks: [{ title: "Verify", body }] }, ctx);
+		await startIt(task, ctx);
+		const { read } = await boardOf(task, ctx);
+		const cards = await until(read.cards, (rows) => rows.some((c) => c.session === chat), within("assigned", ctx));
+		const assignment = await read.card({ card: cards.find((c) => c.session === chat)!.id }, ctx);
+		assert.match(assignment.description, /#1 Verify \(read details\)/);
+		assert.ok(!assignment.description.includes(body));
+		assert.equal((await tasks.read({ subtask: 1 }, ctx)).body, body);
+		const other = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		await assert.rejects(other.claim({ task, subtask: 1 }, ctx), /already has a worker/);
 	});
 });
 

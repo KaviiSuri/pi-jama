@@ -28,6 +28,7 @@ import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environme
 import { makeThing, makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	callAnswer,
 	ids,
 	owner as machineOwner,
 	type PagePerson,
@@ -1145,9 +1146,9 @@ it("says so when the repository's checkout hook fails, and runs it again on the 
 
 it("parks an external wait, releases capacity and resumes on person input", async () => {
 	await script([
-		turn(`await ${NS}wait_for({board,card:mine.id,reason:"evidence",text:"Locked phone"});return 1;`),
+		callAnswer("codemode", { code: `return await ${NS}wait_for({reason:"evidence",text:"Locked phone"});` }),
 		"Waiting.",
-		turn(`await ${NS}finish({board,card:mine.id,summary:"Observed"});return 1;`),
+		callAnswer("codemode", { code: `return await ${NS}finish({summary:"Observed"});` }),
 		"Done.",
 	]);
 	await as(owner, async (ctx) => {
