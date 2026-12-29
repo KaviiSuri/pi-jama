@@ -17,9 +17,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import type { Root } from "../../lib/option-server.ts";
 import type { Card } from "../board/contract.ts";
 import { hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../board/shared/cards.ts";
-import type { Root } from "../../lib/option-server.ts";
 import { type Comment, Task } from "./contract.ts";
 import { columnOf, isFinished, isStarted, startWords, subtaskColumnOf, subtasksOf, wholeText } from "./facts.ts";
 import { messages } from "./messages.ts";
@@ -113,7 +113,7 @@ export async function setAfter(task: WorkspaceId, after: readonly WorkspaceId[],
 }
 
 /**
- * Starts a task, or has it wait for the tasks before it. `lead`: in subtasks, which any it has already mean too.
+ * Starts a task, or has it wait for the tasks before it. `lead`: explicitly delegated.
  * `one`: its chat does all of it, one made for it where it grew from none.
  */
 export async function begin(
@@ -138,7 +138,7 @@ export async function begin(
 	const { name } = await infoOf(task, root);
 	const id = `begin-${epochNow()}`;
 	let chat = desk?.seat ?? null;
-	const alone = told.how === "one" && !now.cards.some((card) => !card.archived);
+	const alone = told.how === "one";
 	if (!alone) {
 		await write.begin({ id, text: startWords(comments) }, root);
 		chat = (await until(read.orchestrator, () => true, root)).session;
@@ -159,7 +159,25 @@ export async function begin(
 			await settings.setChat({ session: chat }, root);
 		}
 		// It gets its worktree before it hears of its work: told first, an agent may begin in the project's own folder.
-		await write.adopt({ title: name.slice(0, 200), description: wholeText(info.goal, comments) || name }, root);
+		const items = now.cards.filter((card) => !card.archived).sort((a, b) => a.number - b.number);
+		const checklist = items.length
+			? [
+					"Checklist, not assignments. Work through these yourself in dependency order. Read full items with kavii__tasks__tools__read and close each checklist note only with evidence. Never delegate unless asked.",
+					...items.map(
+						(c) =>
+							`#${c.number} ${c.title}${
+								c.blockedBy.length
+									? ` after ${items
+											.filter((i) => c.blockedBy.includes(i.id))
+											.map((i) => `#${i.number}`)
+											.join(", ")}`
+									: ""
+							}`,
+					),
+				].join("\n")
+			: "";
+		const description = [checklist, wholeText(info.goal, comments) || name].filter(Boolean).join("\n\n");
+		await write.adopt({ title: name.slice(0, 200), description }, root);
 	}
 	await store.track({ task, closed: false, told: null }, root);
 	return { session: chat, waitsFor: [], alone };
@@ -211,7 +229,7 @@ export async function listOf(place: WorkspaceId, label: string | undefined, clos
 				number: card.number,
 				title: card.title,
 				labels: card.labels.filter((each) => each !== CLAIMED),
-				state: state === "idle" ? subtaskColumnOf(now, card, info.statuses) : state,
+				state: state === "idle" ? subtaskColumnOf(card, info.statuses) : state,
 				blockedBy: card.blockedBy.flatMap((id) => {
 					const other = byId.get(id);
 					return other === undefined || isDone(other) ? [] : [other.number];

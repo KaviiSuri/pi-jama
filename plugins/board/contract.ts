@@ -142,7 +142,7 @@ export const Problem = obj({
 export type Problem = Static<typeof Problem>;
 
 /** A card as the board shows it. The description and the thread come with `card`. */
-export const Card = obj({
+const fields = {
 	id: CardId,
 	/** Its number on the board: how people name it. */
 	number: int({ min: 1 }),
@@ -186,7 +186,9 @@ export const Card = obj({
 	cover: nullable(FileId),
 	files: int({ min: 0 }),
 	comments: int({ min: 0 }),
-});
+};
+export const CardV1 = obj(fields);
+export const Card = obj({ ...fields, rest: opt(nullable(oneOf("paused", "evidence"))) });
 export type Card = Static<typeof Card>;
 
 /** A file on a card. `entry`: the thread entry it came with (`""`: the description's). */
@@ -440,7 +442,7 @@ export const AT_ONCE_ALL = 6;
 const BoardKindV1 = boardPlugin.thing("board", {
 	version: 1,
 	make: { atLeast: editor },
-	state: { info: BoardInfo, cards: arr(Card) },
+	state: { info: BoardInfo, cards: arr(CardV1) },
 	methods: {
 		card: method(obj(one), CardDetail),
 		readFile: method(obj({ file: FileId, offset: int({ min: 0 }) }), obj({ info: CardFile, data: bytes() })),
@@ -642,7 +644,7 @@ const BoardKindV4 = BoardKindV3.evolve((e) =>
 );
 
 /** A board: one per workspace, held by every session below it. Version 5 is this lab's: see `Desk`. */
-export const BoardKind = BoardKindV4.evolve((e) =>
+const BoardKindV5 = BoardKindV4.evolve((e) =>
 	e
 		.addState("desks", arr(Desk))
 		/** How many agents work at once over all boards of the Pi. */
@@ -715,6 +717,32 @@ export const BoardKind = BoardKindV4.evolve((e) =>
 				"landFor",
 				"handOver",
 				"ask",
+			],
+		}),
+);
+export const BoardKind = BoardKindV5.evolve((e) =>
+	e
+		.state("cards", arr(Card))
+		.addMethod(
+			"waitFor",
+			obj({ ...one, reason: oneOf("paused", "evidence"), text: str({ min: 1, max: 180 }) }),
+			nul(),
+		)
+		.changeTick("work", {
+			gives: [
+				"read",
+				"progress",
+				"checkReady",
+				"ready",
+				"block",
+				"finish",
+				"agentLand",
+				"startRun",
+				"answer",
+				"landFor",
+				"handOver",
+				"ask",
+				"waitFor",
 			],
 		}),
 );

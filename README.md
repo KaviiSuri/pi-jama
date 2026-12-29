@@ -1,6 +1,6 @@
 # pi-jama
 
-My Pi in the installed Pi Roam app: big changes run as tasks with a lead and subtasks, everything that needs me is in one Inbox, and ordinary chats stay ordinary chats.
+My Pi in the installed Pi Roam app: tasks have one worker unless I ask for delegation, everything that needs me is in one Inbox, and ordinary chats stay ordinary chats.
 
 This checkout is the live plugin source. Edit and commit here, then run `bin/pi-roam apply` for plugin changes or `bin/configure` for instructions. No separate export repo.
 
@@ -21,15 +21,17 @@ It sets up the app's own Pi (`default`, port 8799); sessions and settings that a
 ## How work goes
 
 - **Everything starts in Pi's own composer**, as a plain chat. Beside it are two options: *Worktree* (the chat gets a git worktree and branch of its own) and *Save to Backlog* (kept as a task nobody starts, no model is asked).
-- **A chat grows into a task** when I ask for its spec to be saved, run `/to-spec` or `/to-tickets` in it, or use its ⋯ › *Turn into a task*. It stays the same chat. With subtasks it becomes their lead and is called Lead; without any it does the work itself.
+- **A chat grows into a task** when I ask for its spec to be saved, run `/to-spec` or `/to-tickets` in it, or use its ⋯ › *Turn into a task*. It stays the same chat. One agent owns the task and its checklist. Ask for delegation (`start({split:true})`) to use separate workers.
 - **Nothing starts until I say so**: *Start* on the task's page, or saying "start", "go" or the like in its chat: both are the same action. The chat's turn ends there, and its work comes back to it once it has a worktree.
 - **A task can wait for other tasks**, a subtask for subtasks. What was told to start and waits starts by itself once those are done.
 - **Every project has a board, and so has Global**, for chats and tasks in no project: *Board* in the sidebar, or under the composer. It is there by itself; a project's comes back when it is removed. It has Backlog, Shaped, Running, Needs you, Done, for tasks alone or with every subtask; a task's own board has the same columns. Chats that are no task are cards there too, marked *Chat*: Running, Needs you (a question or failure) or Idle, until I archive them. It is worked out from facts, no model is asked. *Project lead* there is one chat that adds, shapes and tidies tasks and does none of their work.
 - Each task has its own goal, limit, pause and merge rules. Its page shows the spec, then where it stands.
 - **Tasks are the issue tracker for skills** (`to-spec`, `to-tickets`, `triage`, `wayfinder`), whatever a repository's own docs name: `config/tracker.md`.
-- Each subtask gets a session, a git worktree in `../<repo>.subtasks` and, where the repository is on GitHub, a pull request; elsewhere it merges locally. I see it once its checks are through and the lead has looked at it. Red checks go back to the agent by themselves, twice. **Approve merges it.**
+- Each delegated subtask gets a session, a git worktree in `../<repo>.subtasks` and, where the repository is on GitHub, a pull request; elsewhere it merges locally. Questions and reviews go straight to Inbox. The lead receives one summary when the run ends. Red checks go back to the agent by themselves, twice. **Approve merges it.**
 - At most 3 agents per task and 6 over all tasks work at once (task settings). Leads don't count.
 - A finished task is archived as one. A new task takes the settings of the project's newest one.
+
+Workers can park with `wait_for` (paused or waiting for evidence) without opening a request. A message from the person can resume the work. Dismissing a board request does not restart the worker.
 
 ## What reaches the Inbox
 
@@ -39,7 +41,7 @@ Use the sidebar menu, chat controls or board card to mark an answer unread again
 
 Snoozed chats leave the active sidebar, including Pinned. Expand *Snoozed* above Archive to see them in wake order. Use a row’s ⋯ menu to change the time or unsnooze. Chats return unread at the chosen time. A new answer ends the snooze early. *Mark all read* clears only the visible unread answers, not requests or snoozes.
 
-Questions, reviews, failures that three retries didn't fix, work the lead didn't look at after two reminders, and a task in which nothing can move. Agents can only ask in one line, with up to four short options and one of them recommended; the tool refuses anything else.
+Questions, reviews, failures that three retries didn't fix, and a task in which nothing can move. Agents can only ask in one line, with up to four short options and one of them recommended; the tool refuses anything else.
 
 ## Complaints
 

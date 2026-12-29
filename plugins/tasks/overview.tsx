@@ -156,7 +156,7 @@ function Cards({ task, name, places, all }: { task: WorkspaceId; name: string; p
 				? subtasks.map((each) => (
 						<div hidden key={each.card.id}>
 							{put(
-								subtaskColumnOf(now, each.card, now.info.statuses),
+								subtaskColumnOf(each.card, now.info.statuses),
 								<a
 									className={styles.card}
 									data-subtask-card={each.card.id}

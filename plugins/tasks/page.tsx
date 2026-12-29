@@ -84,8 +84,8 @@ function Overview({
 		after = [],
 	} = notes?.data.tracked ?? {};
 	// One agent has the task to itself: its chat is the task, and there are no subtasks to show.
-	const own = subtasks.length === 1 && lead === null && subtasks[0]!.session === chat ? subtasks[0] : undefined;
-	const alone = chat !== null && (subtasks.length === 0 || own !== undefined);
+	const own = lead === null && chat !== null ? subtasks.find((each) => each.card.session === chat) : undefined;
+	const alone = chat !== null && (subtasks.length === 0 || (subtasks.length === 1 && own !== undefined));
 	const set = (change: { shaped?: boolean; after?: WorkspaceId[]; told?: false }) =>
 		void starting.run((ctx) => notes!.plain.set(change, ctx));
 	const where = [

@@ -293,10 +293,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				);
-				// With subtasks beside it, the chat a task grew from is their lead; not while it has the task to itself.
-				const chat = await chatNow(ctx);
-				if (adopting === null && chat !== null && !all.some((each) => alone(each, chat)))
-					if ((await store.orchestrator({ board }, ctx)).session === null) await makeLead(chat, row, ctx);
 				return made.map((card) => card.id);
 			};
 
@@ -545,7 +541,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await cardNow(card, ctx);
 					if (!asksNow(row.body)) no("errorNothingAsked");
 					await change(card, () => ({ entries: note.trim() === "" ? [] : [entry(by, "comment", note)] }), ctx);
-					// The engine asks people as soon as it sees this.
+					// The note is optional; the decision is already visible.
 					await store.setDesk({ board, card, change: { handed: true, note } }, ctx);
 					return null;
 				},
@@ -648,7 +644,20 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				adopt: async ({ title, description }, ctx) => {
 					const chat = (await chatNow(ctx)) ?? no("errorNoAgent");
-					if ((await store.cardsNow({ board }, ctx)).some((each) => !each.body.archived)) no("errorBusy");
+					const live = (await store.cardsNow({ board }, ctx)).filter(({ body }) => !body.archived);
+					if (
+						live.some(
+							({ body }) =>
+								body.stage !== "backlog" || body.session || body.autoStart || body.job || body.branch,
+						)
+					)
+						no("errorBusy");
+					const previous = await store.orchestrator({ board }, ctx);
+					if (previous.session !== null) {
+						if (previous.session !== chat || (await store.desk({ board, card: LEAD }, ctx)).begun)
+							no("errorBusy");
+						await store.setOrchestrator({ board, session: null, by: null }, ctx);
+					}
 					await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
 					const [id] = await create([{ title, description, begin: "now" }], ctx, chat);
 					// It keeps the name it has.
@@ -660,13 +669,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const fault = faultOf(ask);
 					if (fault !== undefined) throw invalid("args", fault);
 					await store.setDesk({ board, card, change: { ask, handed: false, note: "", nudges: 0 } }, ctx);
-					await store.untold({ board, card }, ctx);
 					const options = (ask.options ?? []).map(
 						(option, index) => `- ${option}${index === ask.recommended ? " (recommended)" : ""}`,
 					);
 					const said = [ask.question, options.join("\n"), ask.because ?? "", ask.more ?? ""];
 					const words = entry(await author(ctx), "comment", said.filter((part) => part !== "").join("\n\n"));
-					await change(card, () => ({ inner: { reminded: false }, entries: [words] }), ctx);
+					await change(card, () => ({ body: { rest: null }, inner: { reminded: false }, entries: [words] }), ctx);
 					return null;
 				},
 				cards: () =>
@@ -759,6 +767,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 										problem: null,
 										autoStart: false,
 										asking: false,
+										rest: null,
 										progress: "",
 									},
 									inner: { waiting: false },
@@ -821,11 +830,21 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const mine = caller.kind === "agent" && caller.session === body.session;
 					const send = toAgent && !mine && body.session !== null;
 					if (send && body.session !== null) await maySend(body.session, ctx);
-					if (send && caller.kind === "agent" && (await wakes(card, by, ctx)) >= WAKES) no("errorSentBack");
+					if (send && caller.kind === "agent" && (body.rest || (await wakes(card, by, ctx)) >= WAKES))
+						no("errorSentBack");
 					const notes = send ? await unsent(card, by, ctx) : [];
 					if (text.trim() === "" && (files ?? []).length === 0 && notes.length === 0) return null;
 					const said = entry(by, "comment", withNotes(text, notes), send ? "pending" : "none");
-					await change(card, () => ({ entries: [said], files: files ?? [], entryOf: said.id }), ctx);
+					await change(
+						card,
+						() => ({
+							...(send && body.rest ? { body: { rest: null, progress: "" } } : {}),
+							entries: [said],
+							files: files ?? [],
+							entryOf: said.id,
+						}),
+						ctx,
+					);
 					await sentNotes(card, notes, ctx);
 					return null;
 				},
@@ -883,13 +902,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
 					const id = uuidv7();
 					const body = { id, title, goal, cards: wanted, state: "active" as const, startedAt: epochNow() };
-					// Written before its cards start, so nothing they do is missed; done ones are no news.
-					const told = Object.fromEntries(
-						wanted.flatMap((card) =>
-							all.get(card)?.stage === "done" ? [[card, isDone(all.get(card)) ? "done" : "abandoned"]] : [],
-						),
-					);
-					await store.addRun({ board, run: id, body, told, seq: 0 }, ctx);
+					await store.addRun({ board, run: id, body, told: {}, seq: 0 }, ctx);
 					for (const card of wanted)
 						await change(
 							card,
@@ -915,7 +928,8 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				answer: async ({ card, text }, ctx) => {
 					await leads(ctx);
 					const by = await author(ctx);
-					const { session } = (await cardNow(card, ctx)).body;
+					const { session, rest } = (await cardNow(card, ctx)).body;
+					if (rest) no("errorSentBack");
 					if (session === null) return no("errorNoAgent");
 					if ((await wakes(card, by, ctx)) >= WAKES) no("errorSentBack");
 					await change(card, () => ({ entries: [entry(by, "comment", text, "pending")] }), ctx);
@@ -1119,12 +1133,29 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				},
 
+				waitFor: async ({ card, reason, text }, ctx) => {
+					await change(
+						card,
+						(now) => {
+							own(now);
+							if (now.body.stage !== "working" || now.body.job || now.body.asking || now.inner.waiting)
+								no("errorStage");
+							const progress = `${reason === "paused" ? "Paused" : "Awaiting evidence"}: ${text.trim()}`;
+							return { body: { rest: reason, progress }, entries: [event(progress)] };
+						},
+						ctx,
+					);
+					return null;
+				},
 				progress: async ({ card, text }, ctx) => {
 					await change(
 						card,
 						(now) => {
 							own(now);
-							return { body: { progress: text.replace(/\s+/g, " ").trim() }, inner: { reminded: false } };
+							return {
+								body: { rest: null, progress: text.replace(/\s+/g, " ").trim() },
+								inner: { reminded: false },
+							};
 						},
 						ctx,
 					);
@@ -1150,7 +1181,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						},
 						ctx,
 					);
-					await store.untold({ board, card }, ctx);
 					const said = entry(
 						await author(ctx),
 						"review",
@@ -1164,6 +1194,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 								body: {
 									...toReview(now.body, statuses),
 									summary: [changed, summary].filter((part) => part.trim() !== "").join("\n\n"),
+									rest: null,
 									progress: "",
 								},
 								inner: { reminded: false, waiting: false },
@@ -1185,7 +1216,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						card,
 						({ body }) => {
 							if (body.stage !== "working") no("errorStage");
-							return { body: { blockedBy: all }, inner: { waiting: true, reminded: false } };
+							return { body: { rest: null, blockedBy: all }, inner: { waiting: true, reminded: false } };
 						},
 						ctx,
 					);
@@ -1202,7 +1233,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						({ body }) => {
 							if (body.job !== null) no("errorBusy");
 							return {
-								body: { summary, job: newJob("land"), problem: null },
+								body: { rest: null, summary, job: newJob("land"), problem: null },
 								inner: { landedBy: "" },
 								entries: [said],
 							};
@@ -1221,7 +1252,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await change(
 						card,
 						({ body }) => ({
-							body: { ...toReview(body, statuses), summary, progress: "", job: newJob("land") },
+							body: { ...toReview(body, statuses), summary, rest: null, progress: "", job: newJob("land") },
 							inner: { landedBy: "", reminded: false },
 							entries: [said],
 						}),

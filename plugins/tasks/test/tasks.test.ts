@@ -222,10 +222,14 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 		assert.deepEqual([listed!.started, listed!.column], [false, "shaped"], "a spec makes it shaped");
 		assert.ok(cards.every((card) => card.status === "shaped"));
 
-		// Started by a person: the chat leads.
+		// A checklist does not opt into delegation.
 		assert.equal((await startIt(task, ctx)).session, chat);
-		assert.equal((await until(read.orchestrator, () => true, ctx)).session, chat);
-		cards = await until(read.cards, () => true, ctx);
+		assert.equal((await until(read.orchestrator, () => true, ctx)).session, null);
+		cards = await until(read.cards, (rows) => rows.some((c) => c.session === chat), within("one worker", ctx));
+		assert.equal(cards.filter((c) => c.session !== null).length, 1);
+		assert.equal(cards.filter((c) => c.stage === "backlog" && !c.autoStart).length, 2);
+		const assignment = await read.card({ card: cards.find((c) => c.session === chat)!.id }, ctx);
+		assert.match(assignment.description, /#2 Command after #1/);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
 	});
 });
@@ -258,7 +262,7 @@ it("asks before subtasks start without the chat's unsaved work, and goes on by i
 		const tasks = await ctx.get(SessionTasks, { session: chat });
 		const { task } = await tasks.add({ name: "Split", subtasks: [one] }, ctx);
 		const { read, write } = await boardOf(task, ctx);
-		await startIt(task, ctx);
+		await tasks.start({ split: true }, ctx);
 		const [card] = await until(read.cards, (now) => now.length === 1, within("it", ctx));
 		await write.start({ card: card!.id }, ctx);
 		await waiting(/uncommitted file/, ctx);
@@ -542,7 +546,10 @@ it("starts from words in the chat as from the button: in worktrees, alone or lea
 		assert.ok(!existsSync(join(folder, "where")));
 		assert.equal(git("rev-list", "--count", "main").trim(), "1");
 	});
-	await script([start, "Started."]);
+	await script([
+		callAnswer("codemode", { code: "return await tools.kavii__tasks__tools__start({split:true});" }),
+		"Started.",
+	]);
 	await asOwner(async (ctx) => {
 		const chat = await newChat(ctx);
 		const { task } = await (await ctx.get(SessionTasks, { session: chat })).add(
@@ -578,6 +585,8 @@ it("calls a chat that leads subtasks Lead, but keeps the name a person gave it a
 		await withTicks(await ctx.get(Workspace, { workspace: named.session }), "rename")!.setName({ name: "Mine" }, ctx);
 		await leads.tasks.add({ name: "Exports", subtasks: [one] }, ctx);
 		await named.tasks.add({ name: "Imports", subtasks: [one] }, ctx);
+		await leads.tasks.start({ split: true }, ctx);
+		await named.tasks.start({ split: true }, ctx);
 		await alone.tasks.save({ name: "Typo", spec: "Fix it." }, ctx);
 		for (let i = 0; i < 200 && (await nameOf(leads.session)) !== "Lead"; i++) await pause(50);
 		await pause(1_500);

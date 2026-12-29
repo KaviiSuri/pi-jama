@@ -11,8 +11,8 @@ export function run() {
 		name: "run",
 		description:
 			`Works through subtasks towards a goal (${FROM}): queues those not started; the board starts them, a few at once, in ` +
-			"the order of their column. End your turn after it: you are told when subtasks are offered, ask, fail or are done, " +
-			`and once all are. \`goal\` is what you check the results against. Answers \`{ run }\`. ${LEADS}`,
+			"the order of their column. End your turn after it: decisions go to Inbox. " +
+			`You get the completed run. \`goal\` is what you check the results against. Answers \`{ run }\`. ${LEADS}`,
 		parameters: obj({
 			...board,
 			title: str({ min: 1, max: 200 }),
@@ -85,11 +85,7 @@ export function answer() {
 export function handOver() {
 	return defineTool({
 		name: "hand-over",
-		description:
-			`Passes a subtask of your run on to the people: a review you checked, a question that is theirs to decide, or an ` +
-			`agent you can't get going (${FROM}; ${CARD_FROM}). It lands in their Inbox; until you do, they don't see that it ` +
-			"waits. `line` is the one line they read: what you broke and which test caught it, or what you would decide. The agent's own test results show beside it: don't repeat them. `note` is the rest, " +
-			`folded away: leave it out unless it changes their decision. ${LEADS}`,
+		description: `Optionally annotate an existing Inbox decision. No hand-over is required. ${LEADS}`,
 		parameters: obj({ ...oneCard, line: shortLine(120), note: opt(str({ max: 4_000 })) }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board: id, card: which, line, note }, _api, context) => {
@@ -103,7 +99,7 @@ export function handOver() {
 export function retry() {
 	return defineTool({
 		name: "retry",
-		description: `Gets a subtask's agent going again after it failed or stopped without a word (${FROM}; ${CARD_FROM}). Once is enough: then hand it over. ${LEADS}`,
+		description: `Gets a subtask's agent going again after it failed or stopped without a word (${FROM}; ${CARD_FROM}). Only retry after the cause is fixed. ${LEADS}`,
 		parameters: obj(oneCard),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board: id, card: which }, _api, context) => {

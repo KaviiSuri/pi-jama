@@ -19,7 +19,6 @@ const MARKS: Readonly<Record<Mark, readonly [Parameters<T>[0] | undefined, Tone]
 	stalled: ["markStalled", "warning"],
 	stopped: ["markStopped", "quiet"],
 	review: ["markReview", "information"],
-	judging: ["markJudging", "quiet"],
 	working: [undefined, "quiet"],
 	blocked: ["markBlocked", "quiet"],
 	queued: ["markQueued", "quiet"],
@@ -46,10 +45,8 @@ export type Shown = {
 	readonly line: string;
 };
 
-/** `first`: the orchestrator looks at it before people do, so it asks nobody yet. */
-export function shownOf(card: Card, byId: ReadonlyMap<CardId, Card>, t: T, first = false): Shown {
+export function shownOf(card: Card, byId: ReadonlyMap<CardId, Card>, t: T): Shown {
 	const mark = markOf(card, byId);
-	if (first) return { mark: "judging", tone: "quiet", label: t("markJudging"), line: lineOf(card, mark, byId, t) };
 	const [key, tone] = MARKS[mark];
 	const label = key === undefined ? undefined : t(key as "markFailed");
 	return { mark, tone, label, line: lineOf(card, mark, byId, t) };
@@ -59,6 +56,7 @@ function lineOf(card: Card, mark: Mark, byId: ReadonlyMap<CardId, Card>, t: T): 
 	if (card.problem !== null) return card.problem.text.split("\n")[0] ?? "";
 	if (card.job !== null) return t(card.job.kind === "pr" ? "stepPr" : STEPS[card.job.step]);
 	if (mark === "review") return firstLine(card.summary);
+	if (card.rest) return card.progress;
 	if (mark === "blocked") {
 		const waits = card.blockedBy.map((id) => byId.get(id)).filter((each) => each !== undefined && !isDone(each));
 		const names = waits.map((each) => `#${each!.number}`).join(", ");

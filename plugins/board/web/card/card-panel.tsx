@@ -23,7 +23,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Card, CardDetail, CardId, Entry } from "../../contract.ts";
 import { asksNow, isAbandoned, isDone } from "../../shared/cards.ts";
 import styles from "../board.module.css";
-import { type BoardHeld, deskOf, firstOf } from "../board-hold.ts";
+import { type BoardHeld, deskOf } from "../board-hold.ts";
 import { ago, shownOf, useT } from "../card-state.ts";
 import { Composer, useDraft } from "../parts/composer.tsx";
 import { FileList } from "../parts/pictures.tsx";
@@ -77,7 +77,7 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const narrow = useNarrowViewport();
 	const action = useAction(held);
 	const { detail, error } = useDetail(held, card);
-	const mark = card === undefined ? undefined : shownOf(card, byId, t, firstOf(held).has(card.id));
+	const mark = card === undefined ? undefined : shownOf(card, byId, t);
 	const asks = mark?.mark === "asking";
 	const [tab, setTab] = useState<"card" | "agent">("card");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another card starts on its own tab, and so does a new question.
@@ -194,11 +194,9 @@ function Asked({ held, card }: { held: BoardHeld; card: Card }) {
 	return (
 		<section className={styles.needs} data-asked="" data-tone="warning">
 			{question === undefined ? null : <p>{question}</p>}
-			{firstOf(held).has(card.id) ? null : (
-				<a className={styles.link} href={homePath(["~inbox"], CodingApp)}>
-					{t("inInbox")}
-				</a>
-			)}
+			<a className={styles.link} href={homePath(["~inbox"], CodingApp)}>
+				{t("inInbox")}
+			</a>
 		</section>
 	);
 }
@@ -207,7 +205,6 @@ function Asked({ held, card }: { held: BoardHeld; card: Card }) {
 function Handed({ held, card }: { held: BoardHeld; card: Card }) {
 	const t = useT();
 	const desk = deskOf(held, card.id);
-	if (firstOf(held).has(card.id)) return <p className={styles.quiet}>{t("judgingMore")}</p>;
 	if (!desk.handed || desk.note === "" || !asksNow(card)) return null;
 	return (
 		<section className={styles.handed}>

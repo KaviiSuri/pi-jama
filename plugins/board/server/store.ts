@@ -40,6 +40,7 @@ import {
 	Card,
 	CardFile,
 	CardId,
+	CardV1,
 	ChangeCount,
 	Config,
 	Desk,
@@ -159,7 +160,7 @@ const DeskChange = obj({
 const oneCard = { board: BoardId, card: CardId };
 
 export const BoardStore = boardPlugin.local("store", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		boards: queries(StoredBoard, { all: obj({}), one: obj({ board: BoardId }) }),
@@ -195,10 +196,6 @@ export const BoardStore = boardPlugin.local("store", {
 		addRun: method(StoredRun),
 		/** Ends an active run; whether it was. */
 		endRun: method(obj({ board: BoardId, run: str(), state: oneOf("done", "stopped") }), bool()),
-		toldRun: method(obj({ board: BoardId, run: str(), told: map(str()), seq: int() })),
-		/** What a card asks from now on is news to its active runs, though it asked the same before. */
-		untold: method(obj(oneCard)),
-
 		addBoard: method(
 			obj({
 				board: BoardId,
@@ -266,19 +263,21 @@ const Boards = evolveTable(BoardsV1, (t) =>
 /** One row: what holds for all boards. */
 const Limits = boardPlugin.table("limits", { version: 1, columns: { id: str(), atOnce: int() }, key: ["id"] });
 
-const Cards = boardPlugin.table("cards", {
+const CardsV1 = boardPlugin.table("cards", {
 	version: 1,
 	columns: {
 		board: BoardId,
 		card: str(),
 		session: str(),
 		rev: int(),
-		body: json(Card, { version: 1 }),
+		body: json(CardV1, { version: 1 }),
 		inner: json(Inner, { version: 1 }),
 	},
 	key: ["board", "card"],
 	indexes: { by_session: ["session", "board", "card"] },
 });
+
+const Cards = evolveTable(CardsV1, (t) => t.json("body", json(Card, { version: 2, migrate: (old) => old as Card })));
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,
@@ -502,22 +501,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(runs, { board, run }, { body: { ...row.body, state } });
 					return true;
 				}, ctx),
-			untold: ({ board, card }, ctx) =>
-				self.tx(async (tx) => {
-					for await (const row of tx.rows(
-						runs,
-						query(Runs).where((one) => eq(one.board, board)),
-					))
-						if (row.body.state === "active" && (row.told[card] ?? "") !== "")
-							tx.update(runs, { board, run: row.run }, { told: { ...row.told, [card]: "" } });
-					return null;
-				}, ctx),
-			toldRun: ({ board, run, told, seq }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(runs, { board, run })) !== undefined) tx.update(runs, { board, run }, { told, seq });
-					return null;
-				}, ctx),
-
 			limit: self.queries(
 				limits,
 				{ map: ({ atOnce }) => ({ atOnce }), reads: ["atOnce"] },

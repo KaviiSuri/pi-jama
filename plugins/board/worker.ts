@@ -2,7 +2,7 @@
 // words reach it.
 
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
-import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { GenerationTask, hook, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { thingHarness, thingTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { BoardKind } from "./contract.ts";
 import { boardPlugin } from "./plugin.ts";
@@ -26,7 +26,9 @@ import {
 	progress,
 	ready,
 	start,
+	waitFor,
 } from "./worker/card-tools.ts";
+import { workMessages } from "./worker/context.ts";
 import { answer, handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
 
 export default defineFacet((host, self) => {
@@ -80,6 +82,36 @@ export default defineFacet((host, self) => {
 				return undefined;
 			};
 			return {
+				hooks: [
+					hook(ToolTask, {
+						beforeTool: async (call) => {
+							if (call.name !== "pi__agent_to_agent__messages__send") return;
+							const target = call.arguments.session;
+							// Board delivery is the only path between participants, including nested Code Mode calls.
+							for (const { ref } of things) {
+								const participants = new Set([
+									ref.orchestrator?.value.session,
+									...(ref.cards?.value.map((c) => c.session) ?? []),
+									...(ref.desks?.value.map((d) => d.seat) ?? []),
+								]);
+								if (
+									participants.has(session) &&
+									typeof target === "string" &&
+									[...participants].some((id) => id === target)
+								)
+									return {
+										block: "Use the board for this session. A refused wake is final; wait for a person.",
+									};
+							}
+						},
+					}),
+					hook(GenerationTask, {
+						beforeRequest: async ({ messages }) => {
+							if (!mine() && !leading()) return;
+							return { messages: workMessages(messages) };
+						},
+					}),
+				],
 				prompt: [
 					{ key: "subtask", render: () => mine() ?? waiting() },
 					{ key: "lead", render: () => leading() },
@@ -103,6 +135,7 @@ export default defineFacet((host, self) => {
 			attach(),
 			attachment(),
 			progress(),
+			waitFor(),
 			ready(),
 			ask(),
 			block(),
@@ -119,10 +152,4 @@ export default defineFacet((host, self) => {
 	});
 });
 
-const INSTRUCTIONS = `A task has a board of its own, with four stages: backlog, working, review, done. A started subtask gets a session of its own whose agent works in a git worktree on a branch; people look at what it offers and land it. A subtask in the column \`abandoned\` was given up by people: it is over, but not done, and subtasks waiting for it still wait. Leave it alone.
-
-To split up work, make several subtasks in one create call. Say in each description everything its agent needs: it reads the subtask, not your conversation. Use blockedBy for real dependencies only (\`#1\` is the first subtask of the same call); a subtask starts from what its blockers landed. begin is \`now\`, \`when-unblocked\` or \`backlog\` (a person decides): choose \`now\` only for work you were asked to get done. The board lets only a few agents work at once and queues the rest by itself, so never wait for a place or start subtasks in portions.
-
-On your own subtask: progress while you work, attach and ready when it can be landed, block when other subtasks must be done first, finish when there is nothing to land. Always end by one of ready, block, finish or ask.
-
-When a skill or a person has you split a spec into tickets, issues or steps, the board is the tracker: make each one a subtask with create, what it depends on as blockedBy, in one call.`;
+const INSTRUCTIONS = `Only delegate when requested. Checklists belong to one worker by default. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;

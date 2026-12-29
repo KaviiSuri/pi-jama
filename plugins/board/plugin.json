@@ -3,6 +3,6 @@
 	"name": "kavii.board",
 	"version": "0.7.0",
 	"title": "Task board",
-	"description": "Runs a task's subtasks: an agent in a git worktree for each, a lead that checks them, and people who approve. A local change of Kanbanestrator by Armin Ronacher (mitsuhiko); not for publishing.",
+	"description": "One worker per checklist, optional delegation and direct Inbox reviews. A local change of Kanbanestrator by Armin Ronacher (mitsuhiko); not for publishing.",
 	"icon": "view_column_2"
 }

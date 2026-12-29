@@ -215,7 +215,7 @@ export const START = {
 	split: opt(
 		described(
 			bool(),
-			"Only for a big task without subtasks that the person wants split up: you or a lead make them first. A task that has subtasks is always led.",
+			"Only true when the person requests delegation. Otherwise one worker owns the whole checklist.",
 		),
 	),
 };

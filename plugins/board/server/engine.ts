@@ -47,7 +47,6 @@ import {
 	entry,
 	event,
 	isAbandoned,
-	judgedFirst,
 	LEAD,
 	moved,
 	needsPeople,
@@ -59,8 +58,8 @@ import {
 	unblocked,
 } from "../shared/cards.ts";
 import { withNotes } from "../shared/notes.ts";
-import { newsOf, nudge, runNews, standstill } from "../shared/orchestrator.ts";
-import { assignment, handedBack, REMINDER } from "../shared/prompt.ts";
+import { runResult } from "../shared/orchestrator.ts";
+import { assignment, handedBack } from "../shared/prompt.ts";
 import { countOf, readChanges } from "./changes.ts";
 import { filesBetween } from "./diff.ts";
 import { FileBox } from "./files.ts";
@@ -113,14 +112,6 @@ const CHECKS_MAX_MS = 20 * 60_000;
 const CHECKS_APPEAR_MS = 25_000;
 /** How often red checks send a card back to its agent before a person hears of it. */
 const REDONE = 2;
-/** How long a run's news is gathered into one message. */
-const GATHER_MS = 3_000;
-/**
- * How long an orchestrator may rest with something of its run undecided before the board reminds it, and how often it
- * does before the card goes to people as it is.
- */
-const REST_MS = 10_000;
-const NUDGES = 2;
 /**
  * A run that failed is tried again by itself: soon at first, then every half hour for long enough to outlast a plan's
  * five-hour limit. From the fourth failure on somebody is told as well.
@@ -229,8 +220,6 @@ class Engine {
 	>();
 	/** Boards grown from a chat whose queued cards may start: the chat has no unsaved work, or it may be left out. */
 	readonly #clear = new Set<BoardId>();
-	/** Since when each run's orchestrator rests with something undecided. */
-	readonly #resting = new Map<string, number>();
 	readonly #life: Context;
 	/** What each card's changes were last counted for, and the counting under way, one after the other. */
 	readonly #counted = new Map<CardId, string>();
@@ -238,8 +227,6 @@ class Engine {
 	#cards: readonly StoredCard[] = [];
 	#boards = new Map<BoardId, StoredBoard>();
 	#runs: readonly StoredRun[] = [];
-	/** When something new to tell was first seen, by run. */
-	readonly #news = new Map<string, number>();
 	/** The jobs under way, by card, each with what stops it. */
 	readonly #jobs = new Map<string, AbortController>();
 	/** The last landing asked per repository: the next waits for it. */
@@ -316,176 +303,49 @@ class Engine {
 		this.#runs = rows.filter((row) => row.body.state === "active");
 	}
 
-	/**
-	 * Tells orchestrators what happened to their runs' cards: news is gathered for a moment, so ten cards ending
-	 * together are one message, and what runs along quietly is none.
-	 */
+	/** Decisions go directly to Inbox. Only a completed run wakes its lead. */
 	async #tellRuns(root: Root): Promise<void> {
 		const cards = new Map(this.#cards.map((row) => [row.card, row.body]));
-		for (const row of this.#runs) {
-			if (this.#rests(row.board)) continue;
-			const { news, now, over } = newsOf(row.body, row.told, cards);
-			if (news.length === 0 && !over) {
-				this.#news.delete(row.run);
-				// A card that went back to work asks for nothing now: forgotten here, its next offer is news again.
-				if (row.body.cards.some((card) => now[card] === "" && (row.told[card] ?? "") !== ""))
-					await (await root.get(BoardStore, {})).toldRun(
-						{ board: row.board, run: row.run, told: now, seq: row.seq },
+		const store = await root.get(BoardStore, {});
+		for (const { board, run, body } of this.#runs) {
+			if (this.#rests(board)) continue;
+			const text = runResult(body, cards);
+			if (text === undefined) {
+				const still = standsStill(
+					body,
+					this.#cards.filter((r) => r.board === board).map((r) => r.body),
+					this.#desks()
+						.filter((r) => r.board === board)
+						.map((r) => r.body),
+				);
+				const blocked = still.entries().next().value;
+				if (blocked) {
+					const [card, reason] = blocked;
+					const why = `Nothing of “${body.title}” can move: ${reason}.`;
+					await this.#change({ board, card }, ({ body: current }) =>
+						current.problem ||
+						current.rest ||
+						current.asking ||
+						current.job ||
+						current.run === "busy" ||
+						current.stage === "done"
+							? undefined
+							: { body: { problem: problem("stalled", why) }, entries: [event(why)] },
+					);
+				}
+				continue;
+			}
+			const { session } = await store.orchestrator({ board }, root);
+			if (session !== null) {
+				const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+				if (state && !state.archived)
+					await (await root.get(CardAgent, { session })).say(
+						{ board, author: THE_BOARD, text, pictures: [], requestId: `complete:${run}` },
 						root,
 					);
-				continue;
 			}
-			const since = this.#news.get(row.run) ?? Date.now();
-			this.#news.set(row.run, since);
-			if (!over && Date.now() - since < GATHER_MS) continue;
-			const store = await root.get(BoardStore, {});
-			const { session } = await store.orchestrator({ board: row.board }, root);
-			const [state] =
-				session === null ? [] : await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
-			// Without its orchestrator a run still goes on; the news waits for the next one.
-			if (session === null || state === undefined || state.archived) continue;
-			const seq = row.seq + 1;
-			await (await root.get(CardAgent, { session })).say(
-				{
-					board: row.board,
-					author: THE_BOARD,
-					text: runNews(row.body, news, cards, over),
-					pictures: [],
-					requestId: `run:${row.run}:${seq}`,
-				},
-				root,
-			);
-			await store.toldRun({ board: row.board, run: row.run, told: now, seq }, root);
-			if (over) await store.endRun({ board: row.board, run: row.run, state: "done" }, root);
-			this.#news.delete(row.run);
+			await store.endRun({ board, run, state: "done" }, root);
 		}
-	}
-
-	/**
-	 * Sees to it that nothing of a run lies undecided: an orchestrator that rests although a card of its run waits for its
-	 * judgment is reminded, and after `NUDGES` reminders, or when it can't work at all, the card goes to people as it is.
-	 */
-	async #watchLeads(root: Root): Promise<void> {
-		const store = await root.get(BoardStore, {});
-		for (const row of this.#runs) {
-			if (this.#rests(row.board)) continue;
-			const { session } = await store.orchestrator({ board: row.board }, root);
-			const desks = new Map<CardId, Desk>(
-				this.#desks().flatMap((each) => (each.board === row.board ? [[each.card, each.body]] : [])),
-			);
-			const first = judgedFirst({
-				cards: this.#cards.filter((each) => each.board === row.board).map((each) => each.body),
-				runs: [row.body],
-				desks: [...desks.values()],
-				orchestrator: { session },
-			});
-			if (session !== null && first.size === 0) {
-				await this.#moveOn(row, [...desks.values()], session, store, root);
-				continue;
-			}
-			if (session === null) {
-				this.#resting.delete(row.run);
-				continue;
-			}
-			const waiting = this.#cards.filter((each) => first.has(each.card));
-			const pass = async (why: string) => {
-				this.#resting.delete(row.run);
-				for (const { board: at, card } of waiting) {
-					await store.setDesk({ board: at, card, change: { handed: true, note: why } }, root);
-					await this.#change({ board: at, card }, () => ({ entries: [event(why)] }));
-				}
-			};
-			const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
-			if (state === undefined || state.archived) {
-				await pass("The lead is gone, so this comes to you unchecked.");
-				continue;
-			}
-			const facts = (await this.#facts([session], root)).get(session);
-			// Not told yet, or at work: its turn may still decide.
-			const told = waiting.every((each) => (row.told[each.card] ?? "") !== "");
-			if (!told || facts === undefined || facts.busy > 0) {
-				this.#resting.delete(row.run);
-				continue;
-			}
-			// Tried again by itself first (`#lead`).
-			if (facts.run === "failed" && (this.#leadTries.get(session)?.tries ?? 0) < RETRY_MS.length) continue;
-			if (facts.run === "failed") {
-				await pass(
-					`The lead's run failed${facts.reason === undefined ? "" : ` (${facts.reason})`}, so this comes to you unchecked.`,
-				);
-				continue;
-			}
-			const since = this.#resting.get(row.run) ?? Date.now();
-			this.#resting.set(row.run, since);
-			if (Date.now() - since < soon(REST_MS)) continue;
-			const nudges = Math.max(...waiting.map((each) => desks.get(each.card)?.nudges ?? 0));
-			if (nudges >= NUDGES) {
-				await pass(`The lead didn't judge this after ${NUDGES} reminders, so it comes to you unchecked.`);
-				continue;
-			}
-			this.#resting.delete(row.run);
-			for (const { board: at, card } of waiting) {
-				await store.setDesk({ board: at, card, change: { nudges: nudges + 1 } }, root);
-				await this.#change({ board: at, card }, () => ({
-					entries: [event(`Reminded the lead to judge this (${nudges + 1} of ${NUDGES}).`)],
-				}));
-			}
-			await (await root.get(CardAgent, { session })).say(
-				{
-					board: row.board,
-					author: THE_BOARD,
-					text: nudge(
-						row.body,
-						waiting.map((each) => each.body),
-					),
-					pictures: [],
-					requestId: `nudge:${row.run}:${waiting.map((each) => each.card).join(",")}:${nudges + 1}:${since}`,
-				},
-				root,
-			);
-		}
-	}
-
-	/** A run in which nothing can move is its orchestrator's to sort out, then a person's: it never just lies there. */
-	async #moveOn(row: StoredRun, desks: readonly Desk[], session: SessionId, store: Store, root: Root): Promise<void> {
-		const cards = this.#cards.filter((each) => each.board === row.board).map((each) => each.body);
-		const still = standsStill(row.body, cards, desks);
-		const [first] = still.keys();
-		const facts = still.size === 0 ? undefined : (await this.#facts([session], root)).get(session);
-		// A lead that is archived or gone sorts nothing out: straight to a person.
-		const [state] =
-			first === undefined ? [] : await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
-		const gone = first !== undefined && (state === undefined || state.archived);
-		if (first === undefined || (!gone && (facts === undefined || facts.busy > 0))) {
-			this.#resting.delete(row.run);
-			return;
-		}
-		const since = this.#resting.get(row.run) ?? Date.now();
-		this.#resting.set(row.run, since);
-		if (Date.now() - since < soon(REST_MS)) return;
-		this.#resting.delete(row.run);
-		const at = { board: row.board, card: first };
-		const nudges = desks.find((desk) => desk.card === first)?.nudges ?? 0;
-		if (gone || nudges >= NUDGES) {
-			const why = `Nothing of “${row.body.title}” can move: ${still.get(first)}. The lead didn't sort it out.`;
-			await store.setDesk({ ...at, change: { handed: true, note: why } }, root);
-			await this.#change(at, () => ({ body: { problem: problem("stalled", why) }, entries: [event(why)] }));
-			return;
-		}
-		await store.setDesk({ ...at, change: { nudges: nudges + 1 } }, root);
-		await this.#change(at, () => ({
-			entries: [event(`Told the lead that nothing can move (${nudges + 1} of ${NUDGES}).`)],
-		}));
-		await (await root.get(CardAgent, { session })).say(
-			{
-				board: row.board,
-				author: THE_BOARD,
-				text: standstill(row.body, still, new Map(cards.map((card) => [card.id, card]))),
-				pictures: [],
-				requestId: `still:${row.run}:${first}:${nudges + 1}:${since}`,
-			},
-			root,
-		);
 	}
 
 	/** Sets agents going again whose run failed, once their wait is over. */
@@ -495,7 +355,13 @@ class Engine {
 			if (!desk.retryAt || desk.retryAt > Date.now() || this.#rests(board)) continue;
 			const row = this.#cards.find((each) => each.card === card);
 			await store.setDesk({ board, card, change: { retryAt: 0 } }, root);
-			if (row === undefined || row.body.stage !== "working" || row.body.run !== "failed" || row.body.job !== null)
+			if (
+				row === undefined ||
+				row.body.rest ||
+				row.body.stage !== "working" ||
+				row.body.run !== "failed" ||
+				row.body.job !== null
+			)
 				continue;
 			const { session } = row.body;
 			if (session === null) continue;
@@ -857,14 +723,14 @@ class Engine {
 	}
 
 	/**
-	 * Gives every card a session as soon as it exists, so it shows in the sidebar from the start, named after what it
-	 * waits for; and keeps the names of all of them right.
+	 * Give delegated work a session. Checklist entries in the task chat need no separate seat.
 	 */
 	async #seats(root: Root): Promise<void> {
 		const store = await root.get(BoardStore, {});
 		const things = await root.get(Things, {});
 		const byId = new Map(this.#cards.map((row) => [row.card, row.body]));
 		const desks = new Map(this.#desks().map((row) => [row.card, row.body]));
+		const delegated = new Set(this.#runs.map((row) => row.board));
 		for (const { board: id, card, body, inner } of this.#cards) {
 			const board = this.#boards.get(id);
 			if (board === undefined || this.#away.has(board.workspace) || body.archived || body.worker !== "agent")
@@ -874,7 +740,10 @@ class Engine {
 			let desk = desks.get(card);
 			// One that failed before it had a session needs one too: that is where people are asked.
 			const waits =
-				body.session === null && body.job === null && (body.stage === "backlog" || body.problem !== null);
+				body.session === null &&
+				body.job === null &&
+				(body.problem !== null ||
+					(body.stage === "backlog" && (!this.#leadDesk(id).seat || body.autoStart || delegated.has(id))));
 			if (waits && !desk?.seat) {
 				desk = await store.desk(at, root);
 				if (!desk.seat) {
@@ -954,22 +823,15 @@ class Engine {
 
 	/**
 	 * Sees to it that whatever needs people is an open request of theirs, in Pi's Inbox: offered work, questions and
-	 * failures the lead passed on or that never were the lead's. One whose matter changed since is taken back and asked anew.
+	 * failures. One whose matter changed since is taken back and asked anew.
 	 */
 	async #askPeople(root: Root): Promise<void> {
 		const store = await root.get(BoardStore, {});
-		const desks = new Map(this.#desks().map((row) => [row.card, row.body]));
 		for (const [id, board] of this.#boards) {
 			if (this.#away.has(board.workspace)) continue;
 			const mine = this.#cards.filter((row) => row.board === id);
 			if (!mine.some((row) => needsPeople(row.body))) continue;
 			const { session: lead } = await store.orchestrator({ board: id }, root);
-			const first = judgedFirst({
-				cards: mine.map((row) => row.body),
-				runs: this.#runs.filter((row) => row.board === id).map((row) => row.body),
-				desks: mine.flatMap((row) => desks.get(row.card) ?? []),
-				orchestrator: { session: lead },
-			});
 			for (const { card } of mine) {
 				if (this.#reacting.has(card)) continue;
 				const at = { board: id, card };
@@ -977,8 +839,7 @@ class Engine {
 				const row = await store.card(at, root);
 				const desk = await store.desk(at, root);
 				if (row === null || !needsPeople(row.body)) continue;
-				const mayAsk = !first.has(card) || desk.handed;
-				const asked = mayAsk ? askOf(row, desk, board) : undefined;
+				const asked = askOf(row, desk, board);
 				if (row.inner.request !== "") {
 					if (asked === undefined || (desk.about ?? "") !== asked.about) this.#dropReview(row);
 					continue;
@@ -1073,7 +934,7 @@ class Engine {
 			.finally(() => this.#offers.delete(row.card));
 	}
 
-	/** Looks after the leads themselves: one whose run failed is tried again, one that stopped before it began is asked. */
+	/** Looks after the leads themselves: retry genuine failures, never idle sessions. */
 	async #leads(root: Root): Promise<void> {
 		const store = await root.get(BoardStore, {});
 		for (const [board, row] of this.#boards) {
@@ -1111,26 +972,6 @@ class Engine {
 			}
 			if (facts.run !== "idle") continue;
 			this.#leadTries.delete(session);
-			const cards = this.#cards.filter((each) => each.board === board && !each.body.archived);
-			const planned = cards.some(({ body }) => body.stage !== "backlog" || body.autoStart || body.job !== null);
-			const { seat: chat, begun } = this.#leadDesk(board);
-			// Grown from a chat, it starts when a person says so.
-			if (row.goal === "" || planned || facts.answeredAt === 0 || (chat && begun !== true)) {
-				this.#resting.delete(`lead:${session}`);
-				continue;
-			}
-			if (await (await root.get(CardAgent, { session })).asking({}, root)) continue;
-			const since = this.#resting.get(`lead:${session}`) ?? Date.now();
-			this.#resting.set(`lead:${session}`, since);
-			if (Date.now() - since < soon(REST_MS)) continue;
-			const desk = await store.desk({ board, card: LEAD }, root);
-			if (desk.nudges >= NUDGES) {
-				await this.#leadAsk(row, session, "nothing", "The lead stopped and nothing of this is under way.", root);
-				continue;
-			}
-			this.#resting.delete(`lead:${session}`);
-			await store.setDesk({ board, card: LEAD, change: { nudges: desk.nudges + 1 } }, root);
-			await say(NOTHING_YET, `begin:${desk.nudges + 1}`);
 		}
 	}
 
@@ -1574,7 +1415,6 @@ class Engine {
 			try {
 				await this.#asServer((root) => this.#look(root), this.#life);
 				await this.#asServer((root) => this.#tellRuns(root), this.#life);
-				await this.#asServer((root) => this.#watchLeads(root), this.#life);
 				await this.#asServer((root) => this.#retry(root), this.#life);
 				await this.#asServer((root) => this.#seats(root), this.#life);
 				await this.#asServer((root) => this.#nameLeads(root), this.#life);
@@ -1696,7 +1536,7 @@ class Engine {
 					(await (await root.get(CardAgent, { session: row.body.session! })).asking({}, root))
 				: false;
 		const paused = this.#rests(row.board);
-		const failed = working && run === "failed";
+		const failed = working && !row.body.rest && run === "failed";
 		const tries = desk.tries ?? 0;
 		// Without a model every try fails alike.
 		const wait = failed && facts.reason !== "no_model" && tries < RETRIES ? (RETRY_MS[tries] ?? LATER_MS) : undefined;
@@ -1720,7 +1560,7 @@ class Engine {
 				if (body.job !== null || (body.stage === "working") !== working) return undefined;
 				const base = { run, asking };
 				const judged = Math.max(inner.judged, facts.answeredAt);
-				if (!working || body.archived) {
+				if (!working || body.archived || body.rest) {
 					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
 					return { body: base, inner: { judged } };
 				}
@@ -1750,12 +1590,6 @@ class Engine {
 					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
 					return { body: base, inner: { judged } };
 				}
-				if (!inner.reminded)
-					return {
-						body: base,
-						inner: { judged, reminded: true },
-						entries: [entry(BOARD, "event", REMINDER, "pending")],
-					};
 				return {
 					body: {
 						...base,
@@ -1879,19 +1713,19 @@ class Engine {
 							body: { problem: problem("stopped", now.body.problem.text) },
 							inner: { request: "" },
 						};
-					if (outcome.kind === "declined")
+					if (outcome.kind === "declined") {
+						// Dismissing an Inbox item is not an instruction to redo the work.
 						return {
-							body: { ...moved(now.body, board.statuses, "working"), problem: null },
-							inner: { request: "", reminded: false },
-							entries: [
-								entry(
-									{ kind: "person", person: outcome.by, name: outcome.name ?? "Someone" },
-									"comment",
-									outcome.why ?? "Not like this. Ask what should change.",
-									"pending",
-								),
-							],
+							body: {
+								...moved(now.body, board.statuses, "working"),
+								asking: false,
+								rest: "paused" as const,
+								progress: "Paused · Inbox item dismissed",
+							},
+							inner: { request: "" },
+							entries: [event(outcome.why || "Paused after dismissal.")],
 						};
+					}
 					// Expired or closed: the card stays in review, and in To do.
 					return { inner: { request: "" } };
 				},
@@ -1971,9 +1805,6 @@ function unsavedWords({ dirty, ahead, top }: Pick<Unsaved, "dirty" | "ahead" | "
 	return `${[...count(dirty.length, "uncommitted file"), ...count(ahead, "unmerged commit")].join(" and ")} in ${top.split("/").at(-1)}`;
 }
 
-const NOTHING_YET =
-	"You ended your turn, but nothing of this task is under way: no subtask is queued, nothing runs, and you asked nobody anything. Make the subtasks and start the run now, or ask a person what you need to know.";
-
 const NOTHING_ASKED = {
 	options: [] as string[],
 	recommended: null,
@@ -2028,7 +1859,7 @@ function askOf(
 			more: [note === "" ? "" : `**The lead says:** ${note}`, more].filter((part) => part !== "").join("\n\n"),
 			words: desk.carry !== "ask",
 		};
-		return { type: Trouble.name, input, about: `ask:${question}:${note}`.slice(0, 400) };
+		return { type: Trouble.name, input, about: `ask:${JSON.stringify(input)}` };
 	}
 	const changed = desk.changed || oneLine(body.summary, 160) || "Done, without a word on what changed.";
 	const lead = oneLine(note, 200);

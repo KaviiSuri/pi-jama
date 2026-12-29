@@ -53,9 +53,7 @@ ${parts.join("\n")}
 ${files.length === 0 ? "" : `\nLook at the attachments first: pictures come with this message, and \`${TOOLS}__attachment\` opens any of them.\n`}
 ${project !== undefined ? IN_WORKTREE(project) : hasFolder ? IN_PLACE : NO_FOLDER}
 
-When you are done, test your work, then offer it with \`${TOOLS}__ready\`. If anything visible changed, attach screenshots: people judge the pictures. Its \`changed\` and \`tests\` are one line each: they are what people decide by.
-If you can't go on, don't just stop: ask with \`${TOOLS}__ask\`, or name the subtasks you have to wait for with \`${TOOLS}__block\`. If there turns out to be nothing to change, use \`${TOOLS}__finish\`.
-Tell people where you are with \`${TOOLS}__progress\` when you start a new part. \`api("${TOOLS}")\` lists every tool.`;
+Test and offer committed changes with ${TOOLS}__ready (changed and tests: one line each). Attach screenshots for visible changes. Finish only when complete without changes. Use ${TOOLS}__ask once for a human step or ${TOOLS}__wait_for to park without a request. Never submit missing observations for review.`;
 }
 
 const IN_PLACE = "You work in the project's own folder, which others may use too. Touch only what this subtask needs.";
@@ -80,7 +78,9 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 		case "working": {
 			const waits =
 				blockers.length === 0 ? "" : ` It waits for ${blockers.map((each) => `#${each.number}`).join(", ")}.`;
-			return `${head} You are working on it.${waits} End by using ready, block, finish or ask.`;
+			if (card.rest)
+				return `${head} ${card.progress}. Only resume on new evidence or explicit instruction; use progress to resume.`;
+			return `${head}${waits} Report via board tools: ready for code review, finish if done without changes, block for dependencies, ask for human input or wait_for to park. No direct messages.`;
 		}
 		case "backlog":
 			return head;
@@ -98,5 +98,3 @@ export function handedBack(why: "conflict" | "checks" | "dirty", base: string, t
 			return `Landing stopped. ${text}\n\nCommit what belongs to the subtask, remove what doesn't, and use ready again.`;
 	}
 }
-
-export const REMINDER = `You stopped, but the subtask still says you are working. If you are finished, use \`${TOOLS}__ready\` (or \`${TOOLS}__finish\` if there is nothing to land). If you need something, ask with \`${TOOLS}__ask\` or use \`${TOOLS}__block\`. Otherwise go on.`;

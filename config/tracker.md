@@ -17,7 +17,7 @@ A **task** is a spec with its own labels and comments. Its **subtasks** are the 
 | assign to yourself, claim | `claim` |
 | close, resolve | `close` with a last `comment` |
 
-Publishing and labelling start nobody, `ready-for-agent` included. When a person says to start: `start({})`, before any code.
+Publishing and labelling start nobody, `ready-for-agent` included. Start with `start({})` before any code: one worker owns the checklist. Only use `start({split:true})` if the person requests delegation.
 
 A subtask an agent works on isn't closed by you: a person approves it.
 

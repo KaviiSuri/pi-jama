@@ -279,7 +279,7 @@ await ${NS}ready({ board, card: mine.id, changed: "Added b, ran nothing", tests:
 	});
 });
 
-it("sends changes back to the agent, reminds a silent one once, then calls it stalled", async () => {
+it("sends changes back to the agent, flags a silent one without another generation", async () => {
 	await script([
 		turn(
 			`await tools.bash({ command: "echo x > b && git add b && git commit -qm x" }); await ${NS}ready({ board, card: mine.id, changed: "First", tests: "Ran them" }); return 1;`,
@@ -298,7 +298,7 @@ it("sends changes back to the agent, reminds a silent one once, then calls it st
 	assert.equal(stalled.stage, "working");
 	const said = await transcript(stalled.session!);
 	assert.ok(said.includes("Make it y"));
-	assert.equal(said.match(/You stopped, but the subtask still says/g)?.length, 1);
+	assert.doesNotMatch(said, /You stopped, but the subtask still says/);
 	await as(owner, async (ctx) => {
 		const row = await asked(ctx, /stopped without offering/);
 		assert.match(JSON.stringify(row.input), /"again":true/);
@@ -497,7 +497,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 	]);
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
-		assert.match((await until(read.orchestrator, () => true, ctx)).guide, /Questions from agents/);
+		assert.match((await until(read.orchestrator, () => true, ctx)).guide, /Delegate only independent work/);
 		await write.tell({ id: "one", text: "Make both files" }, ctx);
 	});
 	const session = await as(
@@ -506,6 +506,17 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 			(await until((await held(ctx)).read.orchestrator, (now) => now.session !== null, within("its session", ctx)))
 				.session!,
 	);
+	await as(owner, async (ctx) => {
+		const { read, write } = await held(ctx);
+		await until(
+			read.cards,
+			(cards) => cards.length === 2 && cards.every((c) => c.run === "idle" && (c.asking || c.stage === "review")),
+			within("both decisions", ctx),
+		);
+		await asked(ctx, /Red or blue/);
+		await asked(ctx, /weak/);
+		await write.tell({ id: "judge", text: "Please check both now" }, ctx);
+	});
 	const [plainCard, asks] = await as(owner, async (ctx) =>
 		until(
 			(await held(ctx)).read.cards,
@@ -520,8 +531,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 		assert.equal(run!.state, "active");
 		const { entries } = await read.card({ card: asks!.id }, ctx);
 		assert.ok(entries.some((each) => each.text === "Blue" && each.author.kind === "agent"));
-		// The question went away with its answer; the reviews are the orchestrator's until it hands them over.
-		assert.equal((await waiting(ctx)).length, 0);
+		await asked(ctx, /good/);
 		await manage.land({ card: plainCard!.id }, ctx);
 		await manage.land({ card: asks!.id }, ctx);
 		await until(read.runs, (now) => now[0]?.state === "done", within("the end", ctx));
@@ -685,7 +695,7 @@ it("abandons a card: its agent stops, its work stays on its branch, and taking i
 	assert.ok(existsSync(join(again.worktree, "half.txt")));
 });
 
-it("asks people about a run's card once its orchestrator hands it over, with its words", async () => {
+it("allows a requested lead note after review is already visible", async () => {
 	const lead = (code: string, agent: string) =>
 		turn(`if (mine === undefined) { ${code} } else { ${agent} } return 1;`);
 	await script([
@@ -701,11 +711,13 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	await as(owner, async (ctx) => (await held(ctx)).write.tell({ id: "one", text: "Make a file" }, ctx));
 	await as(owner, async (ctx) => {
 		const { read, manage } = await held(ctx);
+		await asked(ctx, /Did x/);
+		await (await held(ctx)).write.tell({ id: "annotate", text: "Check this change" }, ctx);
 		const [desk] = await until(read.desks, (now) => now[0]?.handed === true, within("the hand-over", ctx));
 		assert.equal(desk!.note, "Broke it, the test caught it.");
 		assert.equal(desk!.model, "faux-1");
 		assert.equal(desk!.nudges, 0);
-		const row = await asked(ctx);
+		const row = await asked(ctx, /Broke it/);
 		assert.match(JSON.stringify(row.input), /"changed":"Did x".*"lead":"Broke it, the test caught it\."/);
 		const [card] = await until(read.cards, () => true, ctx);
 		await manage.land({ card: card!.id }, ctx);
@@ -716,8 +728,8 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	});
 });
 
-it("reminds an orchestrator that rests with a card undecided, then asks people itself (slow)", async () => {
-	// Two reminders, each after the 10 s an orchestrator may rest (`REST_MS`).
+it("routes review directly and never wakes an idle lead", async () => {
+	process.env.KANBANESTRATOR_HASTE = "50";
 	await script([
 		turn(
 			`if (mine === undefined) { const made = (await ${NS}create({ board, cards: [{ title: "One", begin: "backlog" }] })).cards; await ${NS}run({ board, title: "One", goal: "A file", cards: made }); }
@@ -728,18 +740,15 @@ else { await tools.bash({ command: "echo x > x && git add . && git commit -qm x"
 	await as(owner, async (ctx) => (await held(ctx)).write.tell({ id: "one", text: "Make a file" }, ctx));
 	await as(owner, async (ctx) => {
 		const { read } = await held(ctx);
-		const [desk] = await until(read.desks, (now) => now[0]?.handed === true, within("people are asked", ctx));
-		assert.equal(desk!.nudges, 2);
-		assert.match(desk!.note, /comes to you unchecked/);
-		const [card] = await until(read.cards, () => true, ctx);
-		assert.equal(card!.stage, "review");
-		assert.match(JSON.stringify((await asked(ctx)).input), /unchecked/);
+		await asked(ctx, /Did x/);
 		const { session } = await until(read.orchestrator, () => true, ctx);
-		assert.equal((await transcript(session!)).match(/stands still/g)?.length, 2);
+		await new Promise((resolve) => setTimeout(resolve, 1300));
+		assert.equal((await waiting(ctx)).length, 1);
+		assert.doesNotMatch(await transcript(session!), /stands still|offered for review/);
 	});
 });
 
-it("tells the orchestrator of a card offered again after a person sent it back", async () => {
+it("replaces the Inbox review when a person sends a card back", async () => {
 	const lead = (code: string, agent: string) =>
 		turn(`if (mine === undefined) { ${code} } else { ${agent} } return 1;`);
 	const offer = `await tools.bash({ command: "echo x >> x && git add . && git commit -qm x" }); await ${NS}ready({ board, card: mine.id, changed: "Did x", tests: "Ran them" });`;
@@ -759,12 +768,18 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	await as(owner, async (ctx) => (await held(ctx)).write.tell({ id: "one", text: "Make a file" }, ctx));
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
-		await until(read.desks, (now) => now[0]?.handed === true, within("the first hand-over", ctx));
-		const [card] = await until(read.cards, (now) => now[0]?.run === "idle", within("the agent's rest", ctx));
+		const first = await asked(ctx, /Did x/);
+		const [card] = await until(read.cards, (now) => now[0]?.run === "idle", within("idle", ctx));
 		await write.requestChanges({ card: card!.id, text: "Once more" }, ctx);
-		await until(read.desks, (now) => now[0]?.handed === false, within("the card back at work", ctx));
-		const [desk] = await until(read.desks, (now) => now[0]?.handed === true, within("the second hand-over", ctx));
-		assert.equal(desk!.nudges, 0, "told of it, not reminded");
+		for (let i = 0; i < 200; i++) {
+			const rows = await waiting(ctx);
+			if (rows.length === 1 && rows[0]!.request !== first.request) {
+				assert.match(JSON.stringify(rows[0]!.input), /Did x/);
+				return;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		assert.fail("No replacement review");
 	});
 });
 
@@ -907,7 +922,7 @@ it("stops its agents when it is paused, and resuming sets them going where they 
 	assert.equal(said.match(/"Median too"/g)?.length, 1, "what a person wrote gets there, once");
 });
 
-it("tells the orchestrator when nothing of its run can move, then a person", async () => {
+it("routes a dead dependency to the person without waking the lead", async () => {
 	process.env.KANBANESTRATOR_HASTE = "20";
 	await script([
 		turn(
@@ -927,7 +942,7 @@ it("tells the orchestrator when nothing of its run can move, then a person", asy
 		const two = cards.find((card) => card.title === "Two")!;
 		assert.match(two.problem!.text, /it waits for #1, and it isn't queued/);
 		const { session } = await until(read.orchestrator, () => true, ctx);
-		assert.equal((await transcript(session!)).match(/nothing of it runs/g)?.length, 2);
+		assert.doesNotMatch(await transcript(session!), /nothing of it runs/);
 		await write.stopRun({ run: (await until(read.runs, () => true, ctx))[0]!.id }, ctx);
 	});
 });
@@ -976,7 +991,7 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 		const row = await asked(ctx);
 		const said = row.input as { line: string; options: string[]; recommended: number; more: string };
 		assert.deepEqual([said.line, said.options, said.recommended], ["Which color?", ["Red", "Blue"], 1]);
-		assert.match(said.more, /I'd take blue/);
+		assert.match(said.more, /Both exist already/);
 		await answer(row, { again: false, text: "Blue" }, ctx);
 		const [card] = await until(read.cards, (now) => now[0]?.stage === "done", within("the end", ctx));
 		const talk = await transcript(card!.session!);
@@ -1076,16 +1091,17 @@ it("tries a lead again whose run failed, then asks a person, as often as that is
 	});
 });
 
-it("reminds a lead that stops before anything is under way, then asks a person", async () => {
+it("does not restart an idle lead", async () => {
 	process.env.KANBANESTRATOR_HASTE = "50";
 	await script(["I had a look around."]);
 	await as(owner, async (ctx) => {
 		const { read, write, settings } = await held(ctx);
 		await settings.setGoal({ goal: "Something" }, ctx);
 		await write.tell({ id: "one", text: "Go" }, ctx);
-		await asked(ctx, /nothing of this is under way/);
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		assert.equal((await waiting(ctx)).length, 0);
 		const { session } = await until(read.orchestrator, () => true, ctx);
-		assert.equal((await transcript(session!)).match(/nothing of this task is under way/g)?.length, 2);
+		assert.doesNotMatch(await transcript(session!), /nothing of this task is under way/);
 	});
 });
 
@@ -1124,5 +1140,61 @@ it("says so when the repository's checkout hook fails, and runs it again on the 
 		await answer(row, { again: true }, ctx);
 		await until(read.cards, (now) => now[0]?.stage === "done", within("the end", ctx));
 		assert.equal(sh("wc -l < hook.log"), "2");
+	});
+});
+
+it("parks an external wait, releases capacity and resumes on person input", async () => {
+	await script([
+		turn(`await ${NS}wait_for({board,card:mine.id,reason:"evidence",text:"Locked phone"});return 1;`),
+		"Waiting.",
+		turn(`await ${NS}finish({board,card:mine.id,summary:"Observed"});return 1;`),
+		"Done.",
+	]);
+	await as(owner, async (ctx) => {
+		const { write, settings } = await held(ctx);
+		await settings.setAtOnce({ atOnce: 1 }, ctx);
+		const [id, other] = await write.create(
+			{ cards: [plain("First", { begin: "now" }), plain("Second", { begin: "now" })] },
+			ctx,
+		);
+		for (const card of [id!, other!])
+			await waitCard(card, (c) => c.rest === "evidence" && c.run === "idle", "parked");
+		assert.equal((await waiting(ctx)).length, 0);
+		await write.comment({ card: id!, text: "Evidence received", toAgent: true }, ctx);
+		await waitCard(id!, (c) => c.stage === "done", "resumed");
+		assert.equal((await waiting(ctx)).length, 0);
+	});
+});
+
+it("dismissal parks the question without inventing an operator decision", async () => {
+	await script([turn(`await ${NS}ask({board,card:mine.id,question:"Is the phone locked?"});return 1;`), "Waiting."]);
+	await as(owner, async (ctx) => {
+		const { write } = await held(ctx);
+		const [id] = await write.create({ cards: [plain("Lock", { begin: "now" })] }, ctx);
+		const { request } = await asked(ctx, /Is the phone locked/);
+		await withTicks(await ctx.get(Request, { request: request as never }), "respond")!.decline({}, ctx);
+		const card = await waitCard(id!, (c) => c.rest === "paused" && c.run === "idle", "parked after dismissal");
+		assert.equal(card.asking, false);
+		assert.equal(card.problem, null);
+		assert.doesNotMatch(await transcript(card.session!), /Not like this|You stopped/);
+	});
+});
+
+it("blocks direct peer messages from Code Mode on the same board", async () => {
+	await script([
+		turn(
+			`if(mine.number===2){const peer=all.find(c=>c.number===1);try{await tools.pi__agent_to_agent__messages__send({session:peer.session,message:"bypass"});}catch(e){await ${NS}comment({board,card:mine.id,text:String(e)});}}await ${NS}wait_for({board,card:mine.id,reason:"paused",text:"Manual"});return 1;`,
+		),
+		"Paused.",
+	]);
+	await as(owner, async (ctx) => {
+		const { read, write } = await held(ctx);
+		const [a] = await write.create({ cards: [plain("A", { begin: "now" })] }, ctx);
+		const first = await waitCard(a!, (c) => c.rest === "paused", "parked");
+		const [b] = await write.create({ cards: [plain("B", { begin: "now" })] }, ctx);
+		await waitCard(b!, (c) => c.rest === "paused", "second parked");
+		const { entries } = await read.card({ card: b! }, ctx);
+		assert.match(entries.map((e) => e.text).join(" "), /Use the board for this session/);
+		assert.doesNotMatch(await transcript(first.session!), /"author":\{"kind":"agent"/);
 	});
 });

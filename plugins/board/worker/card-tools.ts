@@ -6,6 +6,7 @@ import {
 	lastName,
 	nullable,
 	obj,
+	oneOf,
 	opt,
 	str,
 	until,
@@ -309,6 +310,19 @@ export function attachment() {
 	});
 }
 
+export function waitFor() {
+	return defineTool({
+		name: "wait-for",
+		description: `Park your subtask without a review, question or reminder. Use evidence for an external result already requested or paused to stop until resumed. State what is missing. Resume with progress after new input. ${OWN}`,
+		parameters: obj({ ...oneCard, reason: oneOf("evidence", "paused"), text: str({ min: 1, max: 180 }) }),
+		structuredOutputSchema: obj({}),
+		execute: async ({ board: id, card, ...input }, _api, context) => {
+			await chord(async (ctx) => (await work(id, ctx)).waitFor({ card, ...input }, ctx), context);
+			return answered({});
+		},
+	});
+}
+
 export function progress() {
 	return defineTool({
 		name: "progress",
@@ -363,7 +377,7 @@ export function ask() {
 	return defineTool({
 		name: "ask",
 		description:
-			`Asks what you can't settle yourself (${FROM}). The lead answers it or passes it on to a person; either way the answer ` +
+			`Asks what you can't settle yourself (${FROM}). This goes directly to Inbox. The answer ` +
 			`comes to this conversation. End your turn after it. ${OWN}`,
 		parameters: obj({ ...oneCard, ...AskFields }),
 		structuredOutputSchema: obj({}),

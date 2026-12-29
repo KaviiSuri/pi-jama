@@ -318,7 +318,7 @@ export const messages = boardPlugin.messages({
 			"A subtask that begins when unblocked needs `blockedBy`. Name the subtasks it waits for, or begin it now.",
 		waitsForThem: (names: string) => `Waits for ${names}`,
 		errorNothingAsked: "This subtask asks for nothing now: it is neither in review, asking nor stuck.",
-		errorSentBack: "You set this subtask's agent going too often without a person's word. Hand it over now.",
+		errorSentBack: "This subtask is paused or has reached its wake limit. Wait for a person.",
 		retryAt: (time: string) => `Trying again at ${time}`,
 		resume: "Resume",
 		pauseBoard: "Pause",

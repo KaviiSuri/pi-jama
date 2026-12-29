@@ -18,7 +18,7 @@ import { ABANDONED, AT_ONCE_MAX, type Card, type CardId, STAGES, type Status } f
 import { messages } from "../../messages.ts";
 import { inColumn, isAbandoned, markOf, orderFor, queueOf, shownIn } from "../../shared/cards.ts";
 import styles from "../board.module.css";
-import { type BoardHeld, deskOf, firstOf } from "../board-hold.ts";
+import { type BoardHeld, deskOf } from "../board-hold.ts";
 import { byIdOf, CardMenu, isFull, mayMove, type Run } from "../card/actions.tsx";
 import { ChangeLink } from "../card/change-link.tsx";
 import { PullRequestState } from "../card/pull-request.tsx";
@@ -61,16 +61,16 @@ export function BoardScreen({ held, workspace, board, name, open, onOpen, onSett
 	const [archive, setArchive] = useState(false);
 	const byId = byIdOf(held);
 	const [abandoned, setAbandoned] = useState(false);
-	const judged = useMemo(() => firstOf(held), [held]);
+
 	const cards = useMemo(() => {
 		const base = drag === undefined ? stored : drag.frozen;
 		// Each in the column it shows in, which may not be the one it is in.
 		return base.map((card) => ({
 			...card,
-			status: shownIn(card, info.statuses, judged),
+			status: shownIn(card, info.statuses),
 			...moving.get(card.id),
 		}));
-	}, [stored, drag, moving, info.statuses, judged]);
+	}, [stored, drag, moving, info.statuses]);
 	const statuses = useMemo(
 		() =>
 			STAGES.flatMap((stage) => info.statuses.filter((status) => status.stage === stage)).filter(
@@ -90,7 +90,7 @@ export function BoardScreen({ held, workspace, board, name, open, onOpen, onSett
 		const write = held.can.write;
 		if (card === undefined || write === undefined || !mayMove(card, status, held)) return;
 		// Dropped where it shows already, though that isn't its own column: nothing to change.
-		if (card.status !== status.id && shownIn(card, info.statuses, judged) === status.id) return;
+		if (card.status !== status.id && shownIn(card, info.statuses) === status.id) return;
 		const column = inColumn(stored, card.status);
 		const next = column[column.findIndex((each) => each.id === id) + 1]?.id ?? "";
 		if (card.status === status.id && (before === next || before === id)) return;
@@ -134,8 +134,7 @@ export function BoardScreen({ held, workspace, board, name, open, onOpen, onSett
 	const firstWorking = statuses.find((status) => status.stage === "working")?.id;
 	const dragged = drag === undefined ? undefined : byId.get(drag.card);
 	const put = cards.filter((card) => card.archived);
-	const needing = (status: Status) =>
-		inColumn(cards, status.id).some((card) => !judged.has(card.id) && NEEDING.includes(markOf(card, byId)));
+	const needing = (status: Status) => inColumn(cards, status.id).some((card) => NEEDING.includes(markOf(card, byId)));
 	// A phone shows one column: at first the one that needs someone, or else where the work is.
 	const [first] = useState(
 		() =>
@@ -601,7 +600,7 @@ const Tile = memo(function Tile({
 	onArchive: (card: Card) => void;
 }) {
 	const { t } = useMessages(messages);
-	const shown = shownOf(card, byId, t, firstOf(held).has(card.id));
+	const shown = shownOf(card, byId, t);
 	const write = held.can.write;
 	const seen = useSeen();
 	const desk = deskOf(held, card.id);

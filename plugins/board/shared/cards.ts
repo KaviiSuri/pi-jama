@@ -44,11 +44,11 @@ export function statusOf(statuses: readonly Status[], stage: Stage): string {
 
 /**
  * The column a card shows in. Its own, but for what people look at a board for: what waits for them is in the review
- * column whatever stage it is in, what the lead still looks at (`first`) isn't, and a card told to start is shaped.
+ * column whatever stage it is in, and a card told to start is shaped.
  */
-export function shownIn(card: Card, statuses: readonly Status[], first: ReadonlySet<CardId>): string {
+export function shownIn(card: Card, statuses: readonly Status[]): string {
 	if (card.stage === "done" || card.archived) return card.status;
-	const yours = needsPeople(card) && !first.has(card.id);
+	const yours = needsPeople(card);
 	if (yours) return card.stage === "review" ? card.status : statusOf(statuses, "review");
 	if (card.stage === "review") return statusOf(statuses, "working");
 	const shaped = card.stage === "backlog" && card.autoStart && statuses.some((status) => status.id === SHAPED);
@@ -136,6 +136,7 @@ export function takesPlace(card: Card, byId: ReadonlyMap<CardId, Card>): boolean
 		card.worker === "agent" &&
 		!card.archived &&
 		!card.asking &&
+		!card.rest &&
 		card.problem === null &&
 		unblocked(card, byId)
 	);
@@ -201,7 +202,6 @@ export type Mark =
 	| "stalled"
 	| "stopped"
 	| "review"
-	| "judging"
 	| "working"
 	| "blocked"
 	| "queued"
@@ -215,6 +215,7 @@ export function markOf(card: Card, byId: ReadonlyMap<CardId, Card>): Mark {
 		return "failed";
 	}
 	if (card.asking) return "asking";
+	if (card.rest && card.stage === "working") return "blocked";
 	if (card.job !== null) return "working";
 	if (card.stage === "review") return "review";
 	if (card.run === "busy") return "running";
@@ -252,24 +253,6 @@ export function asksNow(card: Card): boolean {
 }
 
 /**
- * The cards whose decision the orchestrator looks at first: those of its active runs it has neither judged nor passed
- * on. Until then they are no work for people. A board without an orchestrator has none.
- */
-export function judgedFirst(given: {
-	readonly cards: readonly Card[];
-	readonly runs: readonly Run[];
-	readonly desks: readonly Desk[];
-	readonly orchestrator: { readonly session: string | null };
-}): ReadonlySet<CardId> {
-	if (given.orchestrator.session === null) return new Set();
-	const handed = new Set(given.desks.filter((desk) => desk.handed).map((desk) => desk.card));
-	const led = new Set(given.runs.filter((run) => run.state === "active").flatMap((run) => run.cards));
-	return new Set(
-		given.cards.filter((card) => led.has(card.id) && !handed.has(card.id) && asksNow(card)).map((card) => card.id),
-	);
-}
-
-/**
  * Why nothing of a run can move any more, by card; none while anything runs, is about to, or waits for a person. Worked
  * out from the cards as they are, so nobody has to say it.
  */
@@ -279,7 +262,8 @@ export function standsStill(run: Run, cards: readonly Card[], desks: readonly De
 	/** Why `card` can't go on; `undefined`: it can, or it is over. */
 	const why = (card: Card, seen: ReadonlySet<CardId>): string | undefined => {
 		if (card.stage === "done" || card.job !== null || card.run === "busy" || retried.has(card.id)) return undefined;
-		if (card.problem !== null || card.asking || card.stage === "review" || card.worker !== "agent") return undefined;
+		if (card.problem !== null || card.rest || card.asking || card.stage === "review" || card.worker !== "agent")
+			return undefined;
 		if (card.stage === "backlog" && !card.autoStart) return "it isn't queued";
 		for (const id of card.blockedBy) {
 			const other = byId.get(id);
@@ -302,11 +286,11 @@ export function standsStill(run: Run, cards: readonly Card[], desks: readonly De
 	return still;
 }
 
-/** What `person` has to do on a board, the most urgent first; `first`: cards the orchestrator still looks at. */
-export function todoOf(cards: readonly Card[], person: string, first: ReadonlySet<CardId> = new Set()): Card[] {
+/** What `person` has to do on a board, the most urgent first. */
+export function todoOf(cards: readonly Card[], person: string): Card[] {
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const rank = (card: Card): number => {
-		if (card.archived || first.has(card.id)) return 0;
+		if (card.archived) return 0;
 		const mark = markOf(card, byId);
 		const mine = card.responsible === null || card.responsible.person === person;
 		if (mine && mark === "asking") return 1;

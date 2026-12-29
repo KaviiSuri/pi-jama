@@ -1,28 +1,15 @@
 // Talking to a board's orchestrator: its one long session beside the board, and before that the field whose first
 // message makes it. Also the strip of its runs above the columns.
 
-import { Button } from "@earendil-works/elanor-react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
-import {
-	CloseIcon,
-	DockToRightIcon,
-	EditIcon,
-	ErrorLine,
-	OpenInFullIcon,
-	SmartToyIcon,
-	useAction,
-	useNarrowViewport,
-	usePageSlot,
-} from "@earendil-works/pi-roam/v1/web";
-import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
+import { ErrorLine, useAction } from "@earendil-works/pi-roam/v1/web";
 import { useRef } from "react";
 import { isAbandoned, isDone, markOf } from "../../shared/cards.ts";
 import styles from "../board.module.css";
-import { type BoardHeld, firstOf } from "../board-hold.ts";
+import type { BoardHeld } from "../board-hold.ts";
 import { byIdOf } from "../card/actions.tsx";
 import { useT } from "../card-state.ts";
-import { Composer, type DraftNow, useDraft } from "../parts/composer.tsx";
-import { Wide } from "../slots.ts";
+import type { DraftNow } from "../parts/composer.tsx";
 
 /** Sends a draft to the orchestrator; a retry of the same words says them once. */
 export function useTell(held: BoardHeld, draft: DraftNow, told: () => void) {
@@ -64,14 +51,9 @@ export function Runs({ held }: { held: BoardHeld }) {
 					t("runDone", done, run.cards.length),
 					...(given > 0 ? [t("runAbandoned", given)] : []),
 					...(count("running", "working") > 0 ? [t("runRunning", count("running", "working"))] : []),
-					...(cards.some((card) => firstOf(held).has(card.id))
-						? [t("runJudging", cards.filter((card) => firstOf(held).has(card.id)).length)]
-						: []),
 					...(count("queued", "blocked") > 0 ? [t("queuedCount", count("queued", "blocked"))] : []),
 				];
-				const first = firstOf(held);
-				const judging = cards.filter((card) => first.has(card.id)).length;
-				const needs = count("asking", "review", "failed", "stalled", "stopped") - judging;
+				const needs = count("asking", "review", "failed", "stalled", "stopped");
 				const write = held.can.write;
 				return (
 					<section aria-label={run.title} className={styles.run} data-run={run.id} key={run.id} title={run.goal}>
