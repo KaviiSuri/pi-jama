@@ -17,8 +17,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { Card } from "../../derived/board/contract.ts";
-import { hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../../derived/board/shared/cards.ts";
+import type { Card } from "../board/contract.ts";
+import { hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../board/shared/cards.ts";
 import type { Root } from "../../lib/option-server.ts";
 import { type Comment, Task } from "./contract.ts";
 import { columnOf, isFinished, isStarted, startWords, subtaskColumnOf, subtasksOf, wholeText } from "./facts.ts";

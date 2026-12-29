@@ -11,7 +11,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { type Card, SHAPED } from "../../derived/board/contract.ts";
+import { type Card, SHAPED } from "../board/contract.ts";
 import { admitPresent, type Root } from "../../lib/option-server.ts";
 import { SessionTasks, Task } from "./contract.ts";
 import { isStarted } from "./facts.ts";

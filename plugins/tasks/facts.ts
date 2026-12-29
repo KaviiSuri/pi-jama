@@ -8,7 +8,7 @@ import {
 	type Desk,
 	SHAPED,
 	type Status,
-} from "../../derived/board/contract.ts";
+} from "../board/contract.ts";
 import {
 	asksNow,
 	isAbandoned,
@@ -18,7 +18,7 @@ import {
 	markOf,
 	needsPeople,
 	shownIn,
-} from "../../derived/board/shared/cards.ts";
+} from "../board/shared/cards.ts";
 import type { Comment, Tracked } from "./contract.ts";
 
 export type State =

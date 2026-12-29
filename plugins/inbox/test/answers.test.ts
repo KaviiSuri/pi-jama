@@ -37,7 +37,7 @@ import {
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 
 const ROOT = await setupCopy();
 type Root = Ctx<PiRoamPrincipal>;

@@ -37,8 +37,8 @@ import {
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type BoardId, BoardKind, FIRST_CONFIG } from "../../../derived/board/contract.ts";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { type BoardId, BoardKind, FIRST_CONFIG } from "../../board/contract.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { InWorktree, WithWorktree } from "../../worktree/contract.ts";
 import { ProjectBoard, ProjectLead, SessionTasks, Task, type TaskInput, TaskNotes, ToBacklog } from "../contract.ts";
 import { chatColumnOf } from "../facts.ts";

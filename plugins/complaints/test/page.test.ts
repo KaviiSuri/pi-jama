@@ -7,7 +7,7 @@ import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { openPage, owner, TEST_MODEL_PROVIDER, testHarness } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { ComplaintsPage } from "../contract.ts";
 
 const ROOT = await setupCopy();

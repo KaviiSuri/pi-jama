@@ -12,7 +12,7 @@ import {
 import { CodingRailActions, CodingRailRows } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { appRoute } from "../../derived/board/contract.web.ts";
+import { appRoute } from "../board/contract.web.ts";
 import { addStartOption } from "../../lib/option-web.tsx";
 import { Asks, askFor } from "./asks.tsx";
 import { BoardButton } from "./board-button.tsx";

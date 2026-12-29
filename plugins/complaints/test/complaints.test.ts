@@ -18,7 +18,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { Box, ComplaintTools, groupsOf } from "../contract.ts";
 
 const ROOT = await setupCopy();

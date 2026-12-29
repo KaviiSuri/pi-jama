@@ -1,4 +1,4 @@
-// A task: a place below its project. It comes with a board (the derived plugin's), which holds its goal, its lead, its
+// A task: a place below its project. It comes with a board, which holds its goal, its lead, its
 // subtasks and its limits, so nothing of one task is shared with another. What an issue tracker has beside that, its
 // labels, comments and whether it is closed, is this plugin's.
 import {

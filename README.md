@@ -57,13 +57,13 @@ Agents can report setup problems with `kavii__complaints__triage__complain` with
 | `plugins/inbox` | The Inbox row and Home tile, short questions, and bringing answers back to the agent |
 | `plugins/complaints` | The complaint box: a tool for every agent, a few lines in its prompt that say when to use it, and the *Complaints* page in the sidebar |
 | `plugins/look` | Tokyo Night and Haze |
-| `derived/` | The task board: our changes to Kanbanestrator, see below |
+| [`plugins/board`](plugins/board) | Task board, agents and diff viewer |
 | `vendor.txt` | Single folders of other people's plugins, pinned: generative UI, worktrees for chats, Mac alerts, annotations, secrets, archive suggestions, chat names, Ardia, pull requests, Neovim |
 | `plugins.txt` | Whole plugin repositories, pinned: Claude through the Claude Code sign-in |
 | `config/where.md`, `tracker.md` | What every agent is told besides my global `AGENTS.md`; how skills use Tasks |
 | `config/hooks` | Setup scripts for new worktrees, see below |
 
-Git ignores `derived/board`, `vendor` and `local`; `setup` fetches the first two. Sign-ins, data and logs are in `~/Library`, never here.
+Git ignores `vendor` and `local`; `setup` fetches external plugins. Sign-ins, data and logs are in `~/Library`, never here.
 
 ## Setup scripts for new worktrees
 
@@ -75,11 +75,9 @@ It uses the dispatcher of [bb-plugin-worktree-setup](https://github.com/KaviiSur
 
 A project's ⋯ › *Clean up worktrees…* lists the worktrees Pi Roam made, for chats and subtasks, in every project. Whoever makes one leaves a note in git's own folder for it (`lib/worktree-mark.ts`); without that note it is never listed, so BB's and those made by hand can't be removed here. Safe means nothing uncommitted, every commit on a remote or in the main branch, no ignored file that differs from the main checkout's, and no chat in it. Anything else asks by name for what would be lost. Branches stay. A branch that was squash-merged counts as not pushed once GitHub deleted it.
 
-## The task board isn't ours
+## Task board
 
-The installer fetches [Kanbanestrator](https://github.com/mitsuhiko/pi-kanban-orchestrator) by Armin Ronacher at `08610b4`. The upstream repository has no redistribution license. This repo does not include the checkout or a conventional patch. `derived/edits.json` records edit positions and inserted lines; `derived/removed.txt` lists files to remove. `bin/board get` verifies the reconstructed Git tree before installing it. Tasks and Pulls depend on this board.
-
-Work on it in `derived/board` (a clone of its own), commit there, then `bin/board save`.
+Edit `plugins/board` directly. It is part of this repository, based on [Kanbanestrator](https://github.com/mitsuhiko/pi-kanban-orchestrator/tree/08610b4941c2c4698ab8ecd8c06512c44f0277ad) by Armin Ronacher. The same commit can change the board and Tasks. No separate checkout or generation step is needed.
 
 ## What was checked in the outside plugins
 

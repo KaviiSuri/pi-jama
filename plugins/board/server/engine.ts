@@ -1,0 +1,2085 @@
+// What happens by itself, on the server for the plugin's life: the cards' jobs (start, land, watch a pull request, clean
+// up, archive), delivering words to agents, following their sessions and reviews, and starting cards nothing blocks.
+//
+// Everything it does is written on the card first (`job`, a pending entry, a request's id), so after a restart it goes
+// on from there; each job looks at what exists before it makes or removes anything. One job runs per card at a time,
+// and one landing per repository.
+
+import type { FolderPath } from "@earendil-works/pi-roam/v1";
+import {
+	type Context,
+	type Ctx,
+	contribute,
+	epochNow,
+	type FacetHost,
+	idOf,
+	isChordError,
+	type PiRoamPrincipal,
+	type RequestId,
+	reportError,
+	type SessionId,
+	type Static,
+	sessionOf,
+	ThingsList,
+	until,
+	Workspace,
+	type WorkspaceId,
+	withAbortSignal,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type { InputAuthor, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { makeWorkspace, RequestOutcomeOf, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
+import {
+	AgentConversation,
+	AgentKind,
+	SessionControl,
+	SessionDefaultsKind,
+	type SessionSummary,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
+import type { BoardId, Card, CardFile, CardId, Desk, Entry, Job, Problem } from "../contract.ts";
+import { AT_ONCE_ALL, IMAGE_TYPES, Review, Trouble } from "../contract.ts";
+import { CardAgent } from "../own.ts";
+import { boardPlugin } from "../plugin.ts";
+import {
+	BOARD,
+	entry,
+	event,
+	isAbandoned,
+	judgedFirst,
+	LEAD,
+	moved,
+	needsPeople,
+	problem,
+	queueOf,
+	sessionName,
+	standsStill,
+	takesPlace,
+	unblocked,
+} from "../shared/cards.ts";
+import { withNotes } from "../shared/notes.ts";
+import { newsOf, nudge, runNews, standstill } from "../shared/orchestrator.ts";
+import { assignment, handedBack, REMINDER } from "../shared/prompt.ts";
+import { countOf, readChanges } from "./changes.ts";
+import { filesBetween } from "./diff.ts";
+import { FileBox } from "./files.ts";
+import {
+	baseBranch,
+	broughtHome,
+	carryOver,
+	failingChecks,
+	GitProblem,
+	land,
+	makeWorktree,
+	mergePullRequest,
+	offerPullRequest,
+	type Place,
+	preciousIgnored,
+	publishIn,
+	pullRequestState,
+	type Repo,
+	type Run,
+	removeWorktree,
+	repoOf,
+	runCommands,
+	saveWork,
+	slug,
+	type Unsaved,
+	unsavedIn,
+	workState,
+	worktreePath,
+} from "./git.ts";
+import { runOn } from "./machine.ts";
+import {
+	BoardStore,
+	type Changed,
+	changeCard,
+	type Store,
+	type StoredBoard,
+	type StoredCard,
+	type StoredDesk,
+	type StoredRun,
+} from "./store.ts";
+
+/** More cards and boards than a Pi holds. */
+const MANY = 100_000;
+/** How often sessions' states are looked at (a read from memory), and an open pull request. */
+const LOOK_MS = 1_500;
+const PR_MS = 60_000;
+/** The same while its checks run and somebody waits for them; how long they may take, and to appear at all. */
+const CHECKS_MS = 10_000;
+const CHECKS_MAX_MS = 20 * 60_000;
+const CHECKS_APPEAR_MS = 25_000;
+/** How often red checks send a card back to its agent before a person hears of it. */
+const REDONE = 2;
+/** How long a run's news is gathered into one message. */
+const GATHER_MS = 3_000;
+/**
+ * How long an orchestrator may rest with something of its run undecided before the board reminds it, and how often it
+ * does before the card goes to people as it is.
+ */
+const REST_MS = 10_000;
+const NUDGES = 2;
+/**
+ * A run that failed is tried again by itself: soon at first, then every half hour for long enough to outlast a plan's
+ * five-hour limit. From the fourth failure on somebody is told as well.
+ */
+const RETRY_MS = [30_000, 120_000, 600_000];
+const LATER_MS = 1_800_000;
+const RETRIES = 15;
+/** Tests can't wait that long: they divide these waits. */
+const soon = (ms: number) => ms / Number(process.env.KANBANESTRATOR_HASTE ?? 1);
+/** Uploads nobody used are forgotten after a day. */
+const LOOSE_MS = 24 * 60 * 60 * 1000;
+
+/** What an agent that waited is told. */
+const UNBLOCKED =
+	"Every subtask you waited for is done. Bring the base branch into yours if you need their work, then go on.";
+
+type Root = Ctx<PiRoamPrincipal>;
+type At = { readonly board: BoardId; readonly card: CardId };
+
+export function serveEngine(host: FacetHost<PiRoamPrincipal>): void {
+	contribute(host, boardPlugin.id("engine"), (self) => {
+		const store = self.get(BoardStore, {});
+		const runtime = self.registry(ServerRuntime);
+		const keep = self.registry(MachineConnections);
+		const cards = self.liveQuery(store.cards.all, {}, { first: MANY });
+		const boards = self.liveQuery(store.boards.all, {}, { first: MANY });
+		const runs = self.liveQuery(store.runs.all, {}, { first: MANY });
+		const changes = self.liveQuery(store.changes.all, {}, { first: MANY });
+		const desks = self.liveQuery(store.desks.all, {}, { first: MANY });
+		const limit = self.liveQuery(store.limit.all, {}, { first: 1 });
+		const outbox = self.liveQuery(store.outbox.pending, {}, { first: 200 });
+		self.onLive(async (life) => {
+			const engine = new Engine(
+				(fn, ctx) => runtime.value.host.root(fn, ctx),
+				() => keep.value,
+				new FileBox(runtime.value.dataDir),
+				(card) => changes.value.rows.some((row) => row.card === card),
+				() => desks.value.rows,
+				() => limit.value.rows[0]?.atOnce ?? AT_ONCE_ALL,
+				life,
+			);
+			const follow = async <T>(
+				source: { readonly value: T },
+				seen: (now: T) => void,
+				next: (now: T) => Promise<unknown>,
+			) => {
+				for (;;) {
+					const now = source.value;
+					seen(now);
+					await next(now);
+				}
+			};
+			try {
+				await Promise.all([
+					follow(
+						cards,
+						({ rows }) => engine.seeCards(rows),
+						(seen) => until(cards, (now) => now !== seen, life),
+					),
+					follow(
+						runs,
+						({ rows }) => engine.seeRuns(rows),
+						(seen) => until(runs, (now) => now !== seen, life),
+					),
+					follow(
+						boards,
+						({ rows }) => engine.seeBoards(rows),
+						(seen) => until(boards, (now) => now !== seen, life),
+					),
+					follow(
+						outbox,
+						({ rows }) => engine.deliver(rows),
+						(seen) => until(outbox, (now) => now !== seen, life),
+					),
+					engine.look(),
+				]);
+			} catch (error) {
+				if (life.abortSignal?.aborted !== true) throw error;
+			}
+		});
+	});
+}
+
+type AsServer = <T>(fn: (root: Root) => Promise<T>, ctx: Context) => Promise<T>;
+
+/** A board's repository and a card's place in it, ready to use. */
+type Ground = { readonly run: Run; readonly repo: Repo; readonly place: Place };
+
+class Engine {
+	readonly #asServer: AsServer;
+	readonly #keep: () => MachineKeep;
+	readonly #box: FileBox;
+	/** Whether a card's changes were ever counted. */
+	readonly #known: (card: CardId) => boolean;
+	readonly #desks: () => readonly StoredDesk[];
+	/** How many agents work at once over all boards. */
+	readonly #limit: () => number;
+	/** The places of boards that are archived: nothing of theirs moves until they are back. */
+	#away: ReadonlySet<WorkspaceId> = new Set();
+	/** How often in a row each lead's run failed, and when it is tried again. */
+	readonly #leadTries = new Map<SessionId, { tries: number; at: number; judged: number }>();
+	/** What each board's lead itself asks people, while it is open. */
+	readonly #leadAsks = new Map<
+		BoardId,
+		{ readonly about: string; readonly stop: AbortController; request: RequestId | undefined }
+	>();
+	/** Boards grown from a chat whose queued cards may start: the chat has no unsaved work, or it may be left out. */
+	readonly #clear = new Set<BoardId>();
+	/** Since when each run's orchestrator rests with something undecided. */
+	readonly #resting = new Map<string, number>();
+	readonly #life: Context;
+	/** What each card's changes were last counted for, and the counting under way, one after the other. */
+	readonly #counted = new Map<CardId, string>();
+	#counting: Promise<void> = Promise.resolve();
+	#cards: readonly StoredCard[] = [];
+	#boards = new Map<BoardId, StoredBoard>();
+	#runs: readonly StoredRun[] = [];
+	/** When something new to tell was first seen, by run. */
+	readonly #news = new Map<string, number>();
+	/** The jobs under way, by card, each with what stops it. */
+	readonly #jobs = new Map<string, AbortController>();
+	/** The last landing asked per repository: the next waits for it. */
+	readonly #landings = new Map<string, Promise<unknown>>();
+	/** Pull requests being opened or watched until their checks are through. */
+	readonly #offers = new Set<CardId>();
+	readonly #deliveries = new Map<string, Promise<void>>();
+	readonly #reviews = new Map<string, AbortController>();
+	/** Cards being written by a reaction to a change, so one change reacts once. */
+	readonly #reacting = new Set<string>();
+	/** Queued cards told to start whose rows don't show it yet: they count, so no place is given twice. */
+	readonly #starting = new Set<string>();
+
+	constructor(
+		asServer: AsServer,
+		keep: () => MachineKeep,
+		box: FileBox,
+		known: (card: CardId) => boolean,
+		desks: () => readonly StoredDesk[],
+		limit: () => number,
+		life: Context,
+	) {
+		this.#limit = limit;
+		this.#asServer = asServer;
+		this.#keep = keep;
+		this.#box = box;
+		this.#known = known;
+		this.#desks = desks;
+		this.#life = life;
+	}
+
+	// ------------------------------------------------------------ what changed
+
+	seeBoards(rows: readonly StoredBoard[]): void {
+		this.#boards = new Map(rows.map((row) => [row.board, row]));
+		this.#react();
+	}
+
+	seeCards(rows: readonly StoredCard[]): void {
+		this.#cards = rows;
+		const wanted = new Set<string>();
+		for (const row of rows) {
+			const { job } = row.body;
+			if (job !== null) {
+				wanted.add(row.card);
+				if (!this.#jobs.has(row.card)) this.#begin(row, job);
+			}
+			if (row.inner.request !== "" && !this.#reviews.has(row.inner.request))
+				this.#followReview(row, row.inner.request);
+		}
+		// A job a person stopped is gone from its card: what it runs ends.
+		for (const [card, stop] of this.#jobs) if (!wanted.has(card)) stop.abort();
+		const open = new Set(rows.map((row) => row.inner.request));
+		for (const [request, stop] of this.#reviews)
+			if (!open.has(request)) {
+				stop.abort();
+				this.#reviews.delete(request);
+			}
+		this.#react();
+	}
+
+	/** What is known of a board's lead, or of the chat that may become it. */
+	#leadDesk(board: BoardId): Partial<Desk> {
+		return this.#desks().find((row) => row.board === board && row.card === LEAD)?.body ?? {};
+	}
+
+	/** Whether nothing of a board moves now: paused, archived with its place, or gone. */
+	#rests(board: BoardId): boolean {
+		const row = this.#boards.get(board);
+		return row === undefined || row.config.paused || this.#away.has(row.workspace);
+	}
+
+	seeRuns(rows: readonly StoredRun[]): void {
+		this.#runs = rows.filter((row) => row.body.state === "active");
+	}
+
+	/**
+	 * Tells orchestrators what happened to their runs' cards: news is gathered for a moment, so ten cards ending
+	 * together are one message, and what runs along quietly is none.
+	 */
+	async #tellRuns(root: Root): Promise<void> {
+		const cards = new Map(this.#cards.map((row) => [row.card, row.body]));
+		for (const row of this.#runs) {
+			if (this.#rests(row.board)) continue;
+			const { news, now, over } = newsOf(row.body, row.told, cards);
+			if (news.length === 0 && !over) {
+				this.#news.delete(row.run);
+				// A card that went back to work asks for nothing now: forgotten here, its next offer is news again.
+				if (row.body.cards.some((card) => now[card] === "" && (row.told[card] ?? "") !== ""))
+					await (await root.get(BoardStore, {})).toldRun(
+						{ board: row.board, run: row.run, told: now, seq: row.seq },
+						root,
+					);
+				continue;
+			}
+			const since = this.#news.get(row.run) ?? Date.now();
+			this.#news.set(row.run, since);
+			if (!over && Date.now() - since < GATHER_MS) continue;
+			const store = await root.get(BoardStore, {});
+			const { session } = await store.orchestrator({ board: row.board }, root);
+			const [state] =
+				session === null ? [] : await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+			// Without its orchestrator a run still goes on; the news waits for the next one.
+			if (session === null || state === undefined || state.archived) continue;
+			const seq = row.seq + 1;
+			await (await root.get(CardAgent, { session })).say(
+				{
+					board: row.board,
+					author: THE_BOARD,
+					text: runNews(row.body, news, cards, over),
+					pictures: [],
+					requestId: `run:${row.run}:${seq}`,
+				},
+				root,
+			);
+			await store.toldRun({ board: row.board, run: row.run, told: now, seq }, root);
+			if (over) await store.endRun({ board: row.board, run: row.run, state: "done" }, root);
+			this.#news.delete(row.run);
+		}
+	}
+
+	/**
+	 * Sees to it that nothing of a run lies undecided: an orchestrator that rests although a card of its run waits for its
+	 * judgment is reminded, and after `NUDGES` reminders, or when it can't work at all, the card goes to people as it is.
+	 */
+	async #watchLeads(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (const row of this.#runs) {
+			if (this.#rests(row.board)) continue;
+			const { session } = await store.orchestrator({ board: row.board }, root);
+			const desks = new Map<CardId, Desk>(
+				this.#desks().flatMap((each) => (each.board === row.board ? [[each.card, each.body]] : [])),
+			);
+			const first = judgedFirst({
+				cards: this.#cards.filter((each) => each.board === row.board).map((each) => each.body),
+				runs: [row.body],
+				desks: [...desks.values()],
+				orchestrator: { session },
+			});
+			if (session !== null && first.size === 0) {
+				await this.#moveOn(row, [...desks.values()], session, store, root);
+				continue;
+			}
+			if (session === null) {
+				this.#resting.delete(row.run);
+				continue;
+			}
+			const waiting = this.#cards.filter((each) => first.has(each.card));
+			const pass = async (why: string) => {
+				this.#resting.delete(row.run);
+				for (const { board: at, card } of waiting) {
+					await store.setDesk({ board: at, card, change: { handed: true, note: why } }, root);
+					await this.#change({ board: at, card }, () => ({ entries: [event(why)] }));
+				}
+			};
+			const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+			if (state === undefined || state.archived) {
+				await pass("The lead is gone, so this comes to you unchecked.");
+				continue;
+			}
+			const facts = (await this.#facts([session], root)).get(session);
+			// Not told yet, or at work: its turn may still decide.
+			const told = waiting.every((each) => (row.told[each.card] ?? "") !== "");
+			if (!told || facts === undefined || facts.busy > 0) {
+				this.#resting.delete(row.run);
+				continue;
+			}
+			// Tried again by itself first (`#lead`).
+			if (facts.run === "failed" && (this.#leadTries.get(session)?.tries ?? 0) < RETRY_MS.length) continue;
+			if (facts.run === "failed") {
+				await pass(
+					`The lead's run failed${facts.reason === undefined ? "" : ` (${facts.reason})`}, so this comes to you unchecked.`,
+				);
+				continue;
+			}
+			const since = this.#resting.get(row.run) ?? Date.now();
+			this.#resting.set(row.run, since);
+			if (Date.now() - since < soon(REST_MS)) continue;
+			const nudges = Math.max(...waiting.map((each) => desks.get(each.card)?.nudges ?? 0));
+			if (nudges >= NUDGES) {
+				await pass(`The lead didn't judge this after ${NUDGES} reminders, so it comes to you unchecked.`);
+				continue;
+			}
+			this.#resting.delete(row.run);
+			for (const { board: at, card } of waiting) {
+				await store.setDesk({ board: at, card, change: { nudges: nudges + 1 } }, root);
+				await this.#change({ board: at, card }, () => ({
+					entries: [event(`Reminded the lead to judge this (${nudges + 1} of ${NUDGES}).`)],
+				}));
+			}
+			await (await root.get(CardAgent, { session })).say(
+				{
+					board: row.board,
+					author: THE_BOARD,
+					text: nudge(
+						row.body,
+						waiting.map((each) => each.body),
+					),
+					pictures: [],
+					requestId: `nudge:${row.run}:${waiting.map((each) => each.card).join(",")}:${nudges + 1}:${since}`,
+				},
+				root,
+			);
+		}
+	}
+
+	/** A run in which nothing can move is its orchestrator's to sort out, then a person's: it never just lies there. */
+	async #moveOn(row: StoredRun, desks: readonly Desk[], session: SessionId, store: Store, root: Root): Promise<void> {
+		const cards = this.#cards.filter((each) => each.board === row.board).map((each) => each.body);
+		const still = standsStill(row.body, cards, desks);
+		const [first] = still.keys();
+		const facts = still.size === 0 ? undefined : (await this.#facts([session], root)).get(session);
+		// A lead that is archived or gone sorts nothing out: straight to a person.
+		const [state] =
+			first === undefined ? [] : await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+		const gone = first !== undefined && (state === undefined || state.archived);
+		if (first === undefined || (!gone && (facts === undefined || facts.busy > 0))) {
+			this.#resting.delete(row.run);
+			return;
+		}
+		const since = this.#resting.get(row.run) ?? Date.now();
+		this.#resting.set(row.run, since);
+		if (Date.now() - since < soon(REST_MS)) return;
+		this.#resting.delete(row.run);
+		const at = { board: row.board, card: first };
+		const nudges = desks.find((desk) => desk.card === first)?.nudges ?? 0;
+		if (gone || nudges >= NUDGES) {
+			const why = `Nothing of “${row.body.title}” can move: ${still.get(first)}. The lead didn't sort it out.`;
+			await store.setDesk({ ...at, change: { handed: true, note: why } }, root);
+			await this.#change(at, () => ({ body: { problem: problem("stalled", why) }, entries: [event(why)] }));
+			return;
+		}
+		await store.setDesk({ ...at, change: { nudges: nudges + 1 } }, root);
+		await this.#change(at, () => ({
+			entries: [event(`Told the lead that nothing can move (${nudges + 1} of ${NUDGES}).`)],
+		}));
+		await (await root.get(CardAgent, { session })).say(
+			{
+				board: row.board,
+				author: THE_BOARD,
+				text: standstill(row.body, still, new Map(cards.map((card) => [card.id, card]))),
+				pictures: [],
+				requestId: `still:${row.run}:${first}:${nudges + 1}:${since}`,
+			},
+			root,
+		);
+	}
+
+	/** Sets agents going again whose run failed, once their wait is over. */
+	async #retry(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (const { board, card, body: desk } of this.#desks()) {
+			if (!desk.retryAt || desk.retryAt > Date.now() || this.#rests(board)) continue;
+			const row = this.#cards.find((each) => each.card === card);
+			await store.setDesk({ board, card, change: { retryAt: 0 } }, root);
+			if (row === undefined || row.body.stage !== "working" || row.body.run !== "failed" || row.body.job !== null)
+				continue;
+			const { session } = row.body;
+			if (session === null) continue;
+			await (await root.get(CardAgent, { session })).say(
+				{ board, author: THE_BOARD, text: TRY_AGAIN, pictures: [], requestId: `retry:${card}:${desk.retryAt}` },
+				root,
+			);
+			// At work as of now: a run that fails again at once is a new failure, not the old one still showing.
+			await this.#change({ board, card }, () => ({
+				body: { problem: null, run: "busy" },
+				inner: { reminded: false },
+			}));
+		}
+	}
+
+	/** Wakes agents that waited, and starts queued cards while their boards have room. */
+	#react(): void {
+		const byId = new Map(this.#cards.map((row) => [row.card, row.body]));
+		const rows = new Map(this.#cards.map((row) => [row.card, row]));
+		const byBoard = new Map<BoardId, Card[]>();
+		for (const row of this.#cards) {
+			const { body, inner } = row;
+			if (body.stage !== "backlog" || !body.autoStart) this.#starting.delete(row.card);
+			byBoard.set(row.board, [...(byBoard.get(row.board) ?? []), body]);
+			if (inner.request !== "" && !needsPeople(body)) this.#dropReview(row);
+			if (!inner.waiting || body.archived || body.job !== null || body.stage !== "working") continue;
+			if (!unblocked(body, byId) || this.#rests(row.board)) continue;
+			this.#once(row, ({ inner: now }) =>
+				now.waiting
+					? { inner: { waiting: false }, entries: [entry(BOARD, "comment", UNBLOCKED, "pending")] }
+					: undefined,
+			);
+		}
+		// Every board has its own number of agents, and all of them together one more.
+		let everywhere =
+			this.#limit() - this.#cards.filter(({ body }) => takesPlace(body, byId) || this.#starting.has(body.id)).length;
+		for (const [board, cards] of byBoard) {
+			const row = this.#boards.get(board);
+			if (row === undefined || this.#rests(board)) continue;
+			const queue = queueOf(cards, row.statuses).filter((card) => unblocked(card, byId));
+			// One started a moment ago may still show as queued here, and takes its place all the same.
+			const starting = queue.filter((card) => this.#starting.has(card.id)).length;
+			let room = row.atOnce - cards.filter((card) => takesPlace(card, byId)).length - starting;
+			for (const card of queue) {
+				if (room <= 0 || everywhere <= 0) break;
+				const at = rows.get(card.id);
+				if (at === undefined || this.#starting.has(card.id) || this.#reacting.has(card.id)) continue;
+				const { seat: chat = null } = this.#leadDesk(board);
+				if (chat !== null && card.session !== chat && !this.#clear.has(board)) continue;
+				room -= 1;
+				everywhere -= 1;
+				this.#starting.add(card.id);
+				this.#once(at, ({ body: now }) =>
+					now.stage === "backlog" && now.autoStart && now.job === null && !now.archived
+						? { body: { ...moved(now, row.statuses, "working"), autoStart: false, job: newJob("start") } }
+						: undefined,
+				);
+			}
+		}
+	}
+
+	/** Closes the review of a card that moved on without its answer, so nobody is asked any more. */
+	#dropReview(row: StoredCard): void {
+		if (this.#reacting.has(row.card)) return;
+		this.#reacting.add(row.card);
+		const { request } = row.inner;
+		const { session } = row.body;
+		void this.#asServer(async (root) => {
+			// Whoever raised it takes it back: the card's agent, or the orchestrator that passed the card on.
+			const store = await root.get(BoardStore, {});
+			const lead = (await store.orchestrator({ board: row.board }, root)).session;
+			const { seat = null } = await store.desk(keyOf(row), root);
+			for (const asker of [session, seat, lead])
+				if (asker !== null)
+					await (await root.get(CardAgent, { session: asker }))
+						.withdraw({ request: request as RequestId }, root)
+						.catch(() => null);
+			await changeCard(
+				await root.get(BoardStore, {}),
+				keyOf(row),
+				(now) => (now.inner.request === request ? { inner: { request: "" } } : undefined),
+				root,
+			);
+		}, this.#life)
+			.catch((error: unknown) => this.#report("closing a review", error))
+			.finally(() => this.#reacting.delete(row.card));
+	}
+
+	#once(at: At, change: (now: StoredCard) => Changed | undefined): void {
+		if (this.#reacting.has(at.card)) return;
+		this.#reacting.add(at.card);
+		void this.#change(at, change)
+			.catch((error: unknown) => {
+				this.#starting.delete(at.card);
+				this.#report("a subtask's change", error);
+			})
+			.finally(() => this.#reacting.delete(at.card));
+	}
+
+	#report(what: string, error: unknown): void {
+		if (this.#life.abortSignal?.aborted !== true) reportError(`kanbanestrator: ${what}`, error, this.#life);
+	}
+
+	#change(at: At, change: (now: StoredCard) => Changed | undefined, ctx = this.#life): Promise<StoredCard> {
+		return this.#asServer(async (root) => changeCard(await root.get(BoardStore, {}), keyOf(at), change, root), ctx);
+	}
+
+	// ------------------------------------------------------------ jobs
+
+	#begin(row: StoredCard, job: Job): void {
+		const stop = new AbortController();
+		this.#jobs.set(row.card, stop);
+		const ctx = withAbortSignal(stop.signal, this.#life);
+		const at = keyOf(row);
+		void this.#asServer((root) => this.#run(at, job.kind, root), ctx)
+			.catch(async (error: unknown) => {
+				// The server stops: the job stays on its card. Stopped by a person: their change said so already.
+				if (ctx.abortSignal?.aborted === true) return;
+				if (!(error instanceof GitProblem) && !isChordError(error))
+					this.#report(`${job.kind} of subtask ${row.card}`, error);
+				await this.#change(at, (now) =>
+					now.body.job?.kind === job.kind
+						? { body: { job: null, problem: problem(job.kind, wordsOf(error)) } }
+						: undefined,
+				);
+			})
+			.catch((error: unknown) => this.#report("a job's end", error))
+			.finally(() => {
+				this.#jobs.delete(row.card);
+				// Another job may have been written while this one ended.
+				const now = this.#cards.find((each) => each.card === row.card);
+				if (now !== undefined && now.body.job !== null && this.#life.abortSignal?.aborted !== true) {
+					const next = now.body.job;
+					if (next.since !== job.since) this.#begin(now, next);
+				}
+			});
+	}
+
+	async #run(at: At, kind: Job["kind"], root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		const [row, board] = await Promise.all([store.card(at, root), store.board({ board: at.board }, root)]);
+		if (row === null || board === null || row.body.job?.kind !== kind) return;
+		switch (kind) {
+			case "start":
+				return this.#start(row, board, store, root);
+			case "land":
+				return this.#land(row, board, store, root);
+			case "pr":
+				return this.#watchPullRequest(row, board, store, root);
+			case "cleanup":
+				return this.#cleanUp(row, board, store, root);
+			case "archive":
+				return this.#archive(row, board, store, root);
+		}
+	}
+
+	#step(store: Store, at: At, step: Job["step"], root: Root): Promise<StoredCard> {
+		return changeCard(
+			store,
+			keyOf(at),
+			(now) =>
+				now.body.job === null || now.body.job.step === step
+					? undefined
+					: { body: { job: { ...now.body.job, step } } },
+			root,
+		);
+	}
+
+	/** Programs on the board's machine, in the board's repository; `undefined`: the board has no repository. */
+	async #repo(board: StoredBoard, root: Root): Promise<{ run: Run; repo: Repo } | undefined> {
+		if (board.location === null) return undefined;
+		const things = await root.get(Things, {});
+		const run = await runOn(things, this.#keep(), board.workspace, board.location.machine, root);
+		const repo = await repoOf(run, board.location.folder);
+		return repo === undefined ? undefined : { run, repo };
+	}
+
+	/** Where a started card works in its repository; `undefined`: it has no worktree. */
+	async #ground(row: StoredCard, board: StoredBoard, root: Root): Promise<Ground | undefined> {
+		if (row.body.branch === "") return undefined;
+		const at = await this.#repo(board, root);
+		if (at === undefined) throw new GitProblem("The board's folder is no git repository any more.");
+		return { ...at, place: { path: row.body.worktree, branch: row.body.branch, base: row.inner.base } };
+	}
+
+	async #start(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		const at = keyOf(row);
+		let card = row;
+		const ground = await this.#repo(board, root);
+		let folder = board.location;
+		// The chat the task grew from takes it on: what it did so far comes along.
+		const chat = card.body.session;
+		if (chat !== null) await this.#idle(chat, store, at, root);
+		if (ground !== undefined && board.location !== null) {
+			const { run, repo } = ground;
+			const base = card.inner.base || (await baseBranch(run, repo, board.config.base));
+			const desk = await store.desk(at, root);
+			const work = chat === null ? undefined : await this.#workOf(chat, board, root);
+			const there = work?.linked === true && work.branch !== "" && work.branch !== base ? work : undefined;
+			if (there !== undefined && card.body.branch === "") {
+				// It has a worktree and a branch of its own already.
+				card = await changeCard(
+					store,
+					at,
+					() => ({ body: { branch: there.branch, worktree: there.top }, inner: { base, repo: repo.common } }),
+					root,
+				);
+			} else if (there === undefined && work !== undefined && work.dirty.length > 0 && desk.carry === undefined) {
+				const ask = {
+					question: `${unsavedWords({ ...work, ahead: 0 })}. Take that along into the task's own worktree?`.slice(
+						0,
+						160,
+					),
+					options: [TAKE_ALONG, "Leave it there"],
+					recommended: 0,
+					because: "This chat works in that folder.",
+					more: work.dirty.join("\n").slice(0, 3_000),
+				};
+				await store.setDesk({ ...at, change: { carry: "ask", ask } }, root);
+				await changeCard(store, at, () => ({ body: { job: null, asking: true } }), root);
+				return;
+			}
+			if (card.body.branch === "") {
+				const name = `${card.body.number}-${slug(card.body.title)}`;
+				// Written before it is made: a restart finds what this one left.
+				card = await changeCard(
+					store,
+					at,
+					() => ({
+						body: { branch: `subtask/${name}`, worktree: worktreePath(repo, board.config.worktrees, name) },
+						inner: { base, repo: repo.common },
+					}),
+					root,
+				);
+			}
+			await this.#step(store, at, "worktree", root);
+			const place = { path: card.body.worktree, branch: card.body.branch, base };
+			const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
+			await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
+			if (work !== undefined && work.top !== place.path && desk.carry === "take") {
+				await carryOver(run, work.top, place.path, `task ${at.card}`);
+				await store.setDesk({ ...at, change: { carry: "leave" } }, root);
+			}
+			// The same folder below the worktree as the board's below the repository.
+			const inside = `${place.path}/${repo.prefix}`.replace(/\/$/, "");
+			folder = { machine: board.location.machine, folder: inside as FolderPath };
+			if (work?.top !== place.path && row.body.worktree === "" && board.config.setup.length > 0) {
+				await this.#step(store, at, "setup", root);
+				const failed = await runCommands(run, inside, board.config.setup);
+				if (failed !== undefined) throw new GitProblem(`Setting up the worktree failed. ${failed}`);
+			}
+		}
+
+		await this.#step(store, at, "session", root);
+		const things = await root.get(Things, {});
+		if (chat !== null) await this.#seated(chat, folder, undefined, root);
+		if (card.body.session === null) {
+			const person = card.body.responsible?.person ?? board.owner;
+			const desk = await store.desk({ board: at.board, card: at.card }, root);
+			const model = desk.model === "" ? undefined : await this.#model(board.workspace, desk, root);
+			const seated = await this.#seated(desk.seat ?? null, folder, model, root);
+			const made =
+				seated ??
+				sessionOf(
+					(
+						await makeWorkspace(
+							things,
+							SessionWorkspace,
+							{
+								workspace: board.workspace,
+								name: card.body.title.slice(0, 200),
+								input: {
+									nameFromFirstMessage: false,
+									...(folder === null ? {} : { location: { kind: "folder" as const, location: folder } }),
+									...(model === undefined ? {} : { model }),
+								},
+								by: { kind: "person", person },
+							},
+							root,
+						)
+					).workspace,
+				);
+			card = await changeCard(store, at, () => ({ body: { session: made, run: "idle" } }), root);
+			await store.setDesk(
+				{ ...at, change: { seat: null, ...(seated === null ? { named: card.body.title } : {}) } },
+				root,
+			);
+		}
+		const session = card.body.session;
+		if (session === null) return;
+		const [entries, files, all] = await Promise.all([
+			store.entries(at, root),
+			store.files(at, root),
+			store.cardsNow({ board: at.board }, root),
+		]);
+		const text = assignment({
+			board: at.board,
+			card: card.body,
+			description: card.inner.description,
+			entries,
+			files,
+			before: all.filter((each) => card.body.blockedBy.includes(each.card)).map((each) => each.body),
+			project: card.body.branch === "" ? undefined : ground?.repo.top,
+			hasFolder: board.location !== null,
+		});
+		const agent = await root.get(CardAgent, { session });
+		await agent.say(
+			{
+				board: at.board,
+				author: THE_BOARD,
+				text,
+				pictures: picturesOf(files),
+				requestId: `assignment:${at.card}`,
+			},
+			root,
+		);
+		await changeCard(
+			store,
+			at,
+			() => ({ body: { job: null, problem: null, run: "busy" }, entries: [event("Work started.")] }),
+			root,
+		);
+	}
+
+	/** A session's agent, its main conversation and where that works. */
+	async #agentOf(session: SessionId, root: Root) {
+		const list = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+		const [row] = (await until(list.list, (now) => now.rows.length > 0, root)).rows;
+		const thing = row === undefined ? undefined : idOf(AgentKind, row);
+		if (thing === undefined) return undefined;
+		const agent = await root.get(AgentKind.contract, { workspace: session, thing });
+		const configure = withTicks(agent, "configure");
+		const main = await until(agent.main, (key) => key !== null, root);
+		if (configure === undefined || main === null) return undefined;
+		const { rows } = await until(agent.settings, () => true, root);
+		const own = rows.find((each) => each.conversation === main)?.location;
+		return { configure, main, location: own ?? (await until(agent.location, () => true, root)) };
+	}
+
+	/** Puts a card's waiting session to work: in its folder, with its model. `null`: it has none any more. */
+	async #seated(
+		session: SessionId | null,
+		folder: StoredBoard["location"],
+		model: ModelChoice | undefined,
+		root: Root,
+	): Promise<SessionId | null> {
+		if (session === null) return null;
+		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+		if (state === undefined || state.archived) return null;
+		const agent = await this.#agentOf(session, root);
+		if (agent === undefined) return null;
+		const { configure, main } = agent;
+		if (folder !== null) await configure.moveLocation({ conversation: main, location: folder }, root);
+		if (model !== undefined) {
+			await configure.setModel({ model }, root);
+			await configure.setModel({ conversation: main, model }, root);
+		}
+		return session;
+	}
+
+	/**
+	 * Gives every card a session as soon as it exists, so it shows in the sidebar from the start, named after what it
+	 * waits for; and keeps the names of all of them right.
+	 */
+	async #seats(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		const things = await root.get(Things, {});
+		const byId = new Map(this.#cards.map((row) => [row.card, row.body]));
+		const desks = new Map(this.#desks().map((row) => [row.card, row.body]));
+		for (const { board: id, card, body, inner } of this.#cards) {
+			const board = this.#boards.get(id);
+			if (board === undefined || this.#away.has(board.workspace) || body.archived || body.worker !== "agent")
+				continue;
+			const at = { board: id, card };
+			const name = sessionName(body, byId);
+			let desk = desks.get(card);
+			// One that failed before it had a session needs one too: that is where people are asked.
+			const waits =
+				body.session === null && body.job === null && (body.stage === "backlog" || body.problem !== null);
+			if (waits && !desk?.seat) {
+				desk = await store.desk(at, root);
+				if (!desk.seat) {
+					const person = body.responsible?.person ?? board.owner;
+					const { workspace } = await makeWorkspace(
+						things,
+						SessionWorkspace,
+						{
+							workspace: board.workspace,
+							name,
+							input: {
+								nameFromFirstMessage: false,
+								...(board.location === null
+									? {}
+									: { location: { kind: "folder" as const, location: board.location } }),
+							},
+							by: { kind: "person", person },
+						},
+						root,
+					);
+					await store.setDesk({ ...at, change: { seat: sessionOf(workspace), named: name } }, root);
+				}
+				continue;
+			}
+			// Given up before it began: its place in the sidebar goes with it.
+			if (body.stage === "done" && inner.request === "" && desk?.seat) {
+				await this.#archiveSession(desk.seat, board.workspace, root).catch(() => undefined);
+				await store.setDesk({ ...at, change: { seat: null } }, root);
+				continue;
+			}
+			const session = body.session ?? desk?.seat ?? null;
+			if (session === null || body.stage === "done" || (desk?.named ?? "") === name) continue;
+			const rename = withTicks(await root.get(Workspace, { workspace: session }), "rename");
+			await rename?.setName({ name }, root).catch(() => undefined);
+			await store.setDesk({ ...at, change: { named: name } }, root);
+		}
+	}
+
+	/** Calls a chat that leads subtasks “Lead”, once; one a person gave a name of their own keeps it. */
+	async #nameLeads(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (const [board, row] of this.#boards) {
+			const { seat: chat, named } = this.#leadDesk(board);
+			if (!chat || named !== undefined || this.#away.has(row.workspace)) continue;
+			if ((await store.orchestrator({ board }, root)).session !== chat) continue;
+			const place = await root.get(Workspace, { workspace: chat });
+			const { name } = await until(place.info, () => true, root);
+			const main = (await this.#agentOf(chat, root))?.main;
+			if (main === undefined) continue;
+			// Pi names a chat after its first message, and the auto-title plugin gives it a better name later.
+			const talk = withTicks(await root.get(AgentConversation, { session: chat, conversation: main }), "read");
+			const { items } = (await talk?.entries({ limit: 10, order: "ascending" }, root)) ?? { items: [] };
+			type Part = { readonly type: string; readonly text?: string };
+			type Shown = {
+				readonly model?: readonly { readonly role: string; readonly content: string | readonly Part[] }[];
+			};
+			const [first] = (items as readonly Shown[])
+				.flatMap((entry) => (entry.model ?? []).filter((message) => message.role === "user"))
+				.map(({ content }) =>
+					(typeof content === "string" ? [content] : content.map((part) => part.text ?? ""))
+						.filter((text) => !text.startsWith("<sender"))
+						.join(" ")
+						.replace(/\s+/g, " ")
+						.trim(),
+				);
+			const native = first !== undefined && name !== "" && first.startsWith(name.replace(/…$/, "").trim());
+			const automatic = native || (await (await root.get(CardAgent, { session: chat })).titled({}, root)) === name;
+			if (automatic) await withTicks(place, "rename")?.setName({ name: "Lead" }, root);
+			await store.setDesk({ board, card: LEAD, change: { named: automatic ? "Lead" : name } }, root);
+		}
+	}
+
+	/** Raises a request in a session, as its agent would. */
+	async #raise(session: SessionId, type: string, input: unknown, key: string, root: Root): Promise<RequestId> {
+		return (await root.get(CardAgent, { session })).raise({ type, input, key }, root);
+	}
+
+	/**
+	 * Sees to it that whatever needs people is an open request of theirs, in Pi's Inbox: offered work, questions and
+	 * failures the lead passed on or that never were the lead's. One whose matter changed since is taken back and asked anew.
+	 */
+	async #askPeople(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		const desks = new Map(this.#desks().map((row) => [row.card, row.body]));
+		for (const [id, board] of this.#boards) {
+			if (this.#away.has(board.workspace)) continue;
+			const mine = this.#cards.filter((row) => row.board === id);
+			if (!mine.some((row) => needsPeople(row.body))) continue;
+			const { session: lead } = await store.orchestrator({ board: id }, root);
+			const first = judgedFirst({
+				cards: mine.map((row) => row.body),
+				runs: this.#runs.filter((row) => row.board === id).map((row) => row.body),
+				desks: mine.flatMap((row) => desks.get(row.card) ?? []),
+				orchestrator: { session: lead },
+			});
+			for (const { card } of mine) {
+				if (this.#reacting.has(card)) continue;
+				const at = { board: id, card };
+				// As stored now: what the engine saw may be a moment old.
+				const row = await store.card(at, root);
+				const desk = await store.desk(at, root);
+				if (row === null || !needsPeople(row.body)) continue;
+				const mayAsk = !first.has(card) || desk.handed;
+				const asked = mayAsk ? askOf(row, desk, board) : undefined;
+				if (row.inner.request !== "") {
+					if (asked === undefined || (desk.about ?? "") !== asked.about) this.#dropReview(row);
+					continue;
+				}
+				const session = row.body.session ?? desk.seat ?? lead;
+				if (asked === undefined || session === null) continue;
+				// Work for a pull request: people see it with its checks, so those come first.
+				if (
+					asked.type === Review.name &&
+					board.config.publish === "pr" &&
+					row.body.branch !== "" &&
+					!desk.offered
+				) {
+					this.#offer(row);
+					continue;
+				}
+				const asks = (desk.asks ?? 0) + 1;
+				const request = await this.#raise(session, asked.type, asked.input, `${card}:${asks}`, root);
+				await store.setDesk({ ...at, change: { asks, about: asked.about } }, root);
+				await this.#change(at, (now) => (now.inner.request === "" ? { inner: { request } } : undefined));
+			}
+		}
+	}
+
+	/** Opens a card's pull request, or brings it up to date, and waits for its checks. Red ones go back to its agent. */
+	#offer(row: StoredCard): void {
+		if (this.#offers.has(row.card)) return;
+		this.#offers.add(row.card);
+		const at = keyOf(row);
+		void this.#asServer(async (root) => {
+			const store = await root.get(BoardStore, {});
+			const board = await store.board({ board: at.board }, root);
+			const ground = board === null ? undefined : await this.#ground(row, board, root);
+			if (board === null || ground === undefined) return;
+			const { run, repo, place } = ground;
+			if ((await publishIn(run, repo, board.config.publish)) !== "pr") {
+				await store.setDesk({ ...at, change: { offered: true } }, root);
+				return;
+			}
+			const answer = await offerPullRequest(run, place, { title: row.body.title, body: row.body.summary });
+			if ("error" in answer) {
+				await store.setDesk({ ...at, change: { offered: true, checks: "none" } }, root);
+				await this.#change(at, () => ({ entries: [event(answer.error)] }));
+				return;
+			}
+			await this.#change(at, (now) => ({
+				body: { pr: answer.url },
+				entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
+			}));
+			const began = Date.now();
+			let { checks, verdict } = await pullRequestState(run, repo, answer.url);
+			for (;;) {
+				const waited = Date.now() - began;
+				const appearing = checks === "none" && waited < soon(CHECKS_APPEAR_MS);
+				if (!(checks === "pending" || appearing) || waited > CHECKS_MAX_MS) break;
+				await store.setDesk({ ...at, change: { checks, verdict } }, root);
+				await sleep(soon(CHECKS_MS), root);
+				// Sent back or settled meanwhile.
+				if ((await store.card(at, root))?.body.stage !== "review") return;
+				({ checks, verdict } = await pullRequestState(run, repo, answer.url));
+			}
+			const redone = (await store.desk(at, root)).redone ?? 0;
+			if (checks === "failing" && redone < REDONE) {
+				const failed = await failingChecks(run, repo, answer.url);
+				await store.setDesk(
+					{ ...at, change: { checks, verdict, redone: redone + 1, handed: false, note: "" } },
+					root,
+				);
+				await this.#change(at, (now) =>
+					now.body.stage !== "review" || now.body.job !== null
+						? undefined
+						: {
+								body: { ...moved(now.body, board.statuses, "working"), problem: null },
+								inner: { reminded: false },
+								entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
+							},
+				);
+				return;
+			}
+			await store.setDesk({ ...at, change: { offered: true, checks, verdict } }, root);
+		}, this.#life)
+			.catch(async (error: unknown) => {
+				if (this.#life.abortSignal?.aborted === true) return;
+				// People are asked all the same: approving says what is wrong.
+				await this.#asServer(
+					async (root) => (await root.get(BoardStore, {})).setDesk({ ...at, change: { offered: true } }, root),
+					this.#life,
+				);
+				await this.#change(at, () => ({ entries: [event(wordsOf(error))] }));
+			})
+			.catch((error: unknown) => this.#report("a pull request", error))
+			.finally(() => this.#offers.delete(row.card));
+	}
+
+	/** Looks after the leads themselves: one whose run failed is tried again, one that stopped before it began is asked. */
+	async #leads(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (const [board, row] of this.#boards) {
+			if (this.#rests(board)) continue;
+			const { session } = await store.orchestrator({ board }, root);
+			if (session === null) continue;
+			const facts = (await this.#facts([session], root)).get(session);
+			if (facts === undefined || facts.busy > 0) continue;
+			const say = async (text: string, key: string) =>
+				void (await (
+					await root.get(CardAgent, { session })
+				).say({ board, author: THE_BOARD, text, pictures: [], requestId: `lead:${session}:${key}` }, root));
+			const tried = this.#leadTries.get(session);
+			if (facts.run === "failed") {
+				if (tried === undefined || tried.judged !== facts.answeredAt) {
+					// Without a model every try fails alike.
+					const tries = facts.reason === "no_model" ? RETRY_MS.length : (tried?.tries ?? 0);
+					const wait = RETRY_MS[tries] ?? 0;
+					this.#leadTries.set(session, { tries, at: Date.now() + soon(wait), judged: facts.answeredAt });
+					continue;
+				}
+				if (tried.tries < RETRY_MS.length) {
+					if (Date.now() < tried.at) continue;
+					const tries = tried.tries + 1;
+					this.#leadTries.set(session, {
+						tries,
+						at: Date.now() + soon(RETRY_MS[tries] ?? 0),
+						judged: facts.answeredAt,
+					});
+					await say(TRY_AGAIN, `again:${facts.answeredAt}:${tries}:${Date.now()}`);
+					continue;
+				}
+				await this.#leadAsk(row, session, "failed", failure(facts.reason), root);
+				continue;
+			}
+			if (facts.run !== "idle") continue;
+			this.#leadTries.delete(session);
+			const cards = this.#cards.filter((each) => each.board === board && !each.body.archived);
+			const planned = cards.some(({ body }) => body.stage !== "backlog" || body.autoStart || body.job !== null);
+			const { seat: chat, begun } = this.#leadDesk(board);
+			// Grown from a chat, it starts when a person says so.
+			if (row.goal === "" || planned || facts.answeredAt === 0 || (chat && begun !== true)) {
+				this.#resting.delete(`lead:${session}`);
+				continue;
+			}
+			if (await (await root.get(CardAgent, { session })).asking({}, root)) continue;
+			const since = this.#resting.get(`lead:${session}`) ?? Date.now();
+			this.#resting.set(`lead:${session}`, since);
+			if (Date.now() - since < soon(REST_MS)) continue;
+			const desk = await store.desk({ board, card: LEAD }, root);
+			if (desk.nudges >= NUDGES) {
+				await this.#leadAsk(row, session, "nothing", "The lead stopped and nothing of this is under way.", root);
+				continue;
+			}
+			this.#resting.delete(`lead:${session}`);
+			await store.setDesk({ board, card: LEAD, change: { nudges: desk.nudges + 1 } }, root);
+			await say(NOTHING_YET, `begin:${desk.nudges + 1}`);
+		}
+	}
+
+	/**
+	 * Before subtasks of a task that grew from a chat start: what that chat did and nobody landed isn't in what they
+	 * start from. Then a person says whether they go without it; saved meanwhile, they start by themselves.
+	 */
+	async #unsaved(root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (const [board, row] of this.#boards) {
+			const { seat: chat = null, left, about } = this.#leadDesk(board);
+			if (chat === null || this.#rests(board)) continue;
+			const cards = this.#cards.filter((each) => each.board === board).map((each) => each.body);
+			const byId = new Map(cards.map((card) => [card.id, card]));
+			const next = queueOf(cards, row.statuses).some((card) => card.session !== chat && unblocked(card, byId));
+			if (!next) this.#clear.delete(board);
+			if (!next || this.#clear.has(board)) continue;
+			const work = left === true ? undefined : await this.#workOf(chat, row, root).catch(() => undefined);
+			const ask = (line: string, more = "") =>
+				this.#leadAsk(row, chat, "unsaved", line, root, { options: [LEAVE_OUT], again: false, more });
+			if (work !== undefined && (work.dirty.length > 0 || work.ahead > 0)) {
+				await ask(`${unsavedWords(work)}: the subtasks would start without that.`, work.dirty.join("\n"));
+				continue;
+			}
+			if (about === "unsaved") {
+				await ask("Saved meanwhile.");
+				const request = this.#leadAsks.get(board)?.request;
+				if (request !== undefined)
+					await (await root.get(CardAgent, { session: chat })).withdraw({ request }, root).catch(() => null);
+				await store.setDesk({ board, card: LEAD, change: { about: "" } }, root);
+			}
+			this.#clear.add(board);
+			this.#react();
+		}
+	}
+
+	/** What `session` has where it works that the board's base doesn't. */
+	async #workOf(session: SessionId, board: StoredBoard, root: Root): Promise<Unsaved | undefined> {
+		const ground = await this.#repo(board, root);
+		const at = (await this.#agentOf(session, root))?.location;
+		if (ground === undefined || !at || at.machine !== board.location?.machine) return undefined;
+		const { run, repo } = ground;
+		const base = await baseBranch(run, repo, board.config.base);
+		const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
+		return unsavedIn(run, repo, at.folder, base, remote);
+	}
+
+	/** Asks people about a lead that can't go on, once per matter; their answer goes to it. */
+	async #leadAsk(
+		row: StoredBoard,
+		session: SessionId,
+		about: string,
+		line: string,
+		root: Root,
+		more: Partial<Static<typeof Trouble.input>> = {},
+	): Promise<void> {
+		const { board } = row;
+		const open = this.#leadAsks.get(board);
+		if (open?.about === about) return;
+		open?.stop.abort();
+		const stop = new AbortController();
+		const asking: { about: string; stop: AbortController; request: RequestId | undefined } = {
+			about,
+			stop,
+			request: undefined,
+		};
+		this.#leadAsks.set(board, asking);
+		const input: Static<typeof Trouble.input> = {
+			...NOTHING_ASKED,
+			board,
+			card: "",
+			place: row.workspace,
+			title: "Lead",
+			line: line.slice(0, 200),
+			again: true,
+			words: true,
+			...more,
+		};
+		const store = await root.get(BoardStore, {});
+		const desk = await store.desk({ board, card: LEAD }, root);
+		// One still open from before a restart is the same request; one that was settled is asked anew.
+		const asks = (desk.asks ?? 0) + (desk.about === about ? 0 : 1);
+		const request = await this.#raise(session, Trouble.name, input, `lead:${asks}`, root);
+		asking.request = request;
+		await store.setDesk({ board, card: LEAD, change: { asks, about } }, root);
+		let declined = false;
+		void this.#asServer(
+			async (server) => {
+				const ref = await server.get(RequestOutcomeOf, { request });
+				const outcome = await until(ref.outcome, (now) => now.kind !== "open", server);
+				// Declined: left as it is, and not asked again.
+				declined = outcome.kind === "declined";
+				if (declined) return;
+				const again = await server.get(BoardStore, {});
+				await again.setDesk({ board, card: LEAD, change: { about: "" } }, server);
+				if (outcome.kind !== "resolved") return;
+				const answer = outcome.result as Static<typeof Trouble.answer>;
+				const who = outcome.answers[0];
+				this.#leadTries.delete(session);
+				await again.setDesk({ board, card: LEAD, change: { nudges: 0 } }, server);
+				if (!answer.again && answer.text === LEAVE_OUT) {
+					await again.setDesk({ board, card: LEAD, change: { left: true } }, server);
+					return;
+				}
+				await (await server.get(CardAgent, { session })).say(
+					{
+						board,
+						author:
+							answer.again || who === undefined
+								? THE_BOARD
+								: { kind: "person", person: who.person, name: who.name ?? "Someone" },
+						text: answer.again ? TRY_AGAIN : answer.text,
+						pictures: [],
+						requestId: `lead:${request}`,
+					},
+					server,
+				);
+			},
+			withAbortSignal(stop.signal, this.#life),
+		)
+			.catch((error: unknown) => {
+				if (stop.signal.aborted !== true) this.#report("a lead's request", error);
+			})
+			.finally(() => {
+				if (this.#leadAsks.get(board)?.stop === stop && !declined) this.#leadAsks.delete(board);
+			});
+	}
+
+	/** The model a card names, from the provider the project's sessions use. */
+	async #model(workspace: WorkspaceId, desk: Desk, root: Root) {
+		const list = await root.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from: "" });
+		const [row] = (await until(list.list, (now) => now.rows.length > 0, root)).rows;
+		const thing = row === undefined ? undefined : idOf(SessionDefaultsKind, row);
+		if (thing === undefined) return undefined;
+		const read = withTicks(await root.get(SessionDefaultsKind.contract, { workspace, thing }), "read");
+		const usual = read === undefined ? null : (await until(read.defaults, () => true, root)).model;
+		if (usual === null) return undefined;
+		return {
+			...usual,
+			model: desk.model as typeof usual.model,
+			...(desk.thinking === "" ? {} : { thinking: desk.thinking as typeof usual.thinking }),
+		};
+	}
+
+	async #land(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		const at = keyOf(row);
+		await this.#idle(row.body.session, store, at, root);
+		const ground = await this.#ground(row, board, root);
+		if (ground === undefined) return this.#landed(row, store, "", "", "", root);
+		// One landing per repository: each lands on what the one before left.
+		const before = this.#landings.get(ground.repo.common) ?? Promise.resolve();
+		let release = () => {};
+		const mine = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		this.#landings.set(
+			ground.repo.common,
+			before.then(() => mine),
+		);
+		try {
+			await Promise.race([before, aborted(root)]);
+			root.abortSignal?.throwIfAborted();
+			const answer = await land(ground.run, ground.repo, ground.place, {
+				shape: board.config.shape,
+				publish: await publishIn(ground.run, ground.repo, board.config.publish),
+				checks: board.config.checks,
+				title: row.body.title,
+				body: row.body.summary,
+				step: async (step) => void (await this.#step(store, at, step, root)),
+			});
+			switch (answer.kind) {
+				case "landed": {
+					const files = await filesBetween(ground.run, ground.repo.top, answer.from, answer.commit).catch(
+						() => undefined,
+					);
+					if (files !== undefined)
+						await store.setChanges({ board: at.board, card: at.card, body: countOf(at.card, files) }, root);
+					return await this.#landed(row, store, answer.commit, answer.tip, answer.note ?? "", root);
+				}
+				case "nothing":
+					return await this.#landed(row, store, "", answer.tip, "", root);
+				case "pr":
+					await changeCard(
+						store,
+						at,
+						(now) => ({
+							body: { pr: answer.url, job: { ...newJob("pr"), step: "waiting" } },
+							inner: { landedTip: answer.tip },
+							entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
+						}),
+						root,
+					);
+					return;
+				case "agent":
+					await changeCard(
+						store,
+						at,
+						(now) => ({
+							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
+							inner: { reminded: false },
+							entries: [
+								entry(BOARD, "comment", handedBack(answer.why, ground.place.base, answer.text), "pending"),
+							],
+						}),
+						root,
+					);
+					return;
+				case "person":
+					throw new GitProblem(answer.text);
+			}
+		} finally {
+			release();
+		}
+	}
+
+	/** Writes that a card is done (`commit` `""`: it had nothing to land), then cleans up. */
+	async #landed(row: StoredCard, store: Store, commit: string, tip: string, note: string, root: Root): Promise<void> {
+		const board = await store.board({ board: row.board }, root);
+		if (board === null) return;
+		await changeCard(
+			store,
+			keyOf(row),
+			(now) => ({
+				body: {
+					...moved(now.body, board.statuses, "done"),
+					landed: commit === "" ? null : { commit, base: now.inner.base, at: epochNow(), note },
+					job: newJob("cleanup"),
+					problem: null,
+					progress: "",
+					asking: false,
+				},
+				inner: { landedTip: tip, waiting: false },
+				entries: [
+					event(
+						commit === ""
+							? "Done."
+							: `Landed in ${now.inner.base} as ${commit.slice(0, 10)}.${now.inner.landedBy === "" ? "" : ` Approved by ${now.inner.landedBy}.`}`,
+					),
+				],
+			}),
+			root,
+		);
+	}
+
+	async #watchPullRequest(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		const ground = await this.#ground(row, board, root);
+		if (ground === undefined) return;
+		const { run, repo, place } = ground;
+		// Whoever approved it here approved the merge: it happens as soon as its checks allow it.
+		const began = Date.now();
+		for (;;) {
+			const { state, commit, checks, verdict } = await pullRequestState(run, repo, row.body.pr);
+			await store.setDesk({ board: row.board, card: row.card, change: { checks, verdict } }, root);
+			if (state === "MERGED") {
+				const note = await broughtHome(run, repo, place, commit);
+				return this.#landed(row, store, commit, row.inner.landedTip, note, root);
+			}
+			if (state === "OPEN") {
+				if (checks === "failing") {
+					const failed = await failingChecks(run, repo, row.body.pr);
+					await changeCard(
+						store,
+						keyOf(row),
+						(now) => ({
+							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
+							inner: { reminded: false },
+							entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
+						}),
+						root,
+					);
+					return;
+				}
+				// Checks of a push just made take a moment to appear.
+				const settled = checks === "passing" || (checks === "none" && Date.now() - began > soon(CHECKS_APPEAR_MS));
+				if (settled) {
+					const refused = await mergePullRequest(run, repo, row.body.pr, board.config.shape, row.inner.landedTip);
+					if (refused !== undefined && verdict !== "required") throw new GitProblem(refused);
+					if (refused === undefined) continue;
+				}
+				await sleep(soon(checks === "pending" || !settled ? CHECKS_MS : PR_MS), root);
+				continue;
+			}
+			if (state === "CLOSED")
+				throw new GitProblem(
+					"The pull request was closed without merging. Land the subtask again to open a new one, or archive it.",
+				);
+			await sleep(PR_MS, root);
+		}
+	}
+
+	async #cleanUp(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		const at = keyOf(row);
+		const abandoned = isAbandoned(row.body);
+		if (abandoned && row.body.session !== null) {
+			const { session } = row.body;
+			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
+			// Nobody needs to answer it any more.
+			await (await root.get(CardAgent, { session })).dropQuestions({}, root).catch(() => null);
+		}
+		let left = "";
+		await this.#idle(row.body.session, store, at, root);
+		const ground = await this.#ground(row, board, root);
+		if (ground !== undefined) {
+			const { run, repo, place } = ground;
+			const state = await workState(run, repo, place, row.inner.landedTip);
+			if (state.dirty.length > 0 && !abandoned)
+				throw new GitProblem(`The worktree still has changes that didn't land:\n${state.dirty.join("\n")}`);
+			if (state.exists && row.body.job?.work !== "discard") {
+				const precious = await preciousIgnored(run, repo, place);
+				if (precious.length > 0)
+					throw new GitProblem(
+						`Removing the worktree would delete files git ignores, which differ from the project's:\n${precious.join("\n")}\nCopy what you need from ${place.path}.`,
+					);
+			}
+			await this.#step(store, at, "removing", root);
+			if (row.body.session !== null && board.location !== null)
+				await this.#moveSession(row.body.session, place.path, board.location, root);
+			if (abandoned) {
+				// Work given up isn't work thrown away: it stays on its branch, and going on with the card finds it there.
+				const work = state.dirty.length > 0 || state.ahead > 0;
+				if (state.dirty.length > 0) await saveWork(run, place);
+				await removeWorktree(run, repo, place, { tip: state.tip, keepBranch: work });
+				if (work) left = `Its work is on the branch ${place.branch}.`;
+			} else await removeWorktree(run, repo, place, { tip: row.inner.landedTip });
+		}
+		if (board.config.archiveSessions && row.body.session !== null)
+			await this.#archiveSession(row.body.session, board.workspace, root);
+		await changeCard(
+			store,
+			at,
+			() => ({
+				body: { job: null, problem: null, branch: "", worktree: "" },
+				entries: left === "" ? [] : [event(left)],
+			}),
+			root,
+		);
+	}
+
+	async #archive(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		const at = keyOf(row);
+		const { session } = row.body;
+		if (session !== null) {
+			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
+			await this.#idle(session, store, at, root);
+		}
+		const ground = await this.#ground(row, board, root);
+		let left = "";
+		if (ground !== undefined) {
+			const { run, repo, place } = ground;
+			const work = row.body.job?.work;
+			const state = await workState(run, repo, place, row.inner.landedTip);
+			if ((state.dirty.length > 0 || state.ahead > 0) && work === undefined) {
+				const what = [
+					...(state.ahead > 0 ? [`${state.ahead} commit${state.ahead === 1 ? "" : "s"}`] : []),
+					...(state.dirty.length > 0
+						? [`${state.dirty.length} uncommitted file${state.dirty.length === 1 ? "" : "s"}`]
+						: []),
+				].join(" and ");
+				throw new GitProblem(`This subtask has work that never landed: ${what} on ${place.branch}.`);
+			}
+			await this.#step(store, at, "removing", root);
+			if (work === "keep" && state.dirty.length > 0) await saveWork(run, place);
+			if (session !== null && board.location !== null)
+				await this.#moveSession(session, place.path, board.location, root);
+			const keepBranch = work === "keep";
+			await removeWorktree(run, repo, place, { tip: state.tip, force: work === "discard", keepBranch });
+			if (keepBranch) left = ` Its work is on the branch ${place.branch}.`;
+			else if (work === "discard" && state.tip !== "") left = ` Its last commit was ${state.tip}.`;
+		}
+		if (session !== null) await this.#archiveSession(session, board.workspace, root);
+		await changeCard(
+			store,
+			at,
+			() => ({
+				body: { archived: true, job: null, problem: null, worktree: "", branch: "", asking: false, progress: "" },
+				inner: { waiting: false, request: "" },
+				entries: [event(`Archived.${left}`)],
+			}),
+			root,
+		);
+	}
+
+	// ------------------------------------------------------------ sessions
+
+	/** Waits until the session's agents work no more. */
+	async #idle(session: SessionId | null, store: Store, at: At, root: Root): Promise<void> {
+		if (session === null) return;
+		for (;;) {
+			const facts = await this.#facts([session], root);
+			if ((facts.get(session)?.busy ?? 0) === 0) return;
+			await this.#step(store, at, "waiting", root);
+			await sleep(LOOK_MS, root);
+		}
+	}
+
+	async #facts(sessions: readonly SessionId[], root: Root): Promise<Map<SessionId, SessionSummary>> {
+		const things = await root.get(Things, {});
+		const rows = await things.factsOf({ rows: [...sessions] }, root);
+		// The sessions plugin publishes its rows' summaries in this shape.
+		return new Map(
+			rows.flatMap(({ row, summary }) => (summary === null ? [] : [[row as SessionId, summary as SessionSummary]])),
+		);
+	}
+
+	/** Moves whoever of `session` works in `from` to the board's folder. */
+	async #moveSession(
+		session: SessionId,
+		from: string,
+		to: NonNullable<StoredBoard["location"]>,
+		root: Root,
+	): Promise<void> {
+		const things = await root.get(Things, {});
+		const [state] = await things.archivedOf({ workspaces: [session] }, root);
+		if (state === undefined || state.archived) return;
+		const list = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+		const [row] = (await until(list.list, (now) => now.rows.length > 0, root)).rows;
+		const thing = row === undefined ? undefined : idOf(AgentKind, row);
+		if (thing === undefined) return;
+		const agent = await root.get(AgentKind.contract, { workspace: session, thing });
+		const configure = withTicks(agent, "configure");
+		if (configure === undefined) return;
+		const main = await until(agent.main, (key) => key !== null, root);
+		if (main === null) return;
+		const inside = (folder: string) => folder === from || folder.startsWith(`${from}/`);
+		const settings = await until(agent.settings, () => true, root);
+		for (const setting of settings.rows)
+			if (setting.conversation !== main && setting.location && inside(setting.location.folder))
+				await configure.moveLocation({ conversation: setting.conversation, location: null }, root);
+		await configure.moveLocation({ conversation: main, location: to }, root);
+	}
+
+	async #archiveSession(session: SessionId, parent: WorkspaceId, root: Root): Promise<void> {
+		const move = withTicks(await root.get(Workspace, { workspace: parent }), "move");
+		await move?.archiveWorkspace({ workspace: session, archived: true }, root);
+	}
+
+	/** Follows the cards' sessions: running or not, asking or not, and agents that stop without a word. */
+	async look(): Promise<never> {
+		let swept = 0;
+		for (;;) {
+			try {
+				await this.#asServer((root) => this.#look(root), this.#life);
+				await this.#asServer((root) => this.#tellRuns(root), this.#life);
+				await this.#asServer((root) => this.#watchLeads(root), this.#life);
+				await this.#asServer((root) => this.#retry(root), this.#life);
+				await this.#asServer((root) => this.#seats(root), this.#life);
+				await this.#asServer((root) => this.#nameLeads(root), this.#life);
+				await this.#asServer((root) => this.#leads(root), this.#life);
+				await this.#asServer((root) => this.#unsaved(root), this.#life);
+				await this.#asServer((root) => this.#askPeople(root), this.#life);
+				if (Date.now() - swept > 60 * 60 * 1000) {
+					swept = Date.now();
+					await this.#asServer(async (root) => {
+						const store = await root.get(BoardStore, {});
+						const before = (Date.now() - LOOSE_MS) as ReturnType<typeof epochNow>;
+						await this.#box.remove(await store.dropLoose({ before }, root));
+					}, this.#life);
+				}
+			} catch (error) {
+				this.#report("following sessions", error);
+			}
+			await sleep(LOOK_MS, this.#life);
+		}
+	}
+
+	/**
+	 * Counts what cards changed: each time their agent stops, and once for landed ones counted never. Reading a
+	 * worktree takes git a moment, so it is one card after the other and nothing waits for it.
+	 */
+	#count(): void {
+		for (const { board, card, body, inner } of this.#cards) {
+			if (body.archived || body.job !== null) continue;
+			const landed = body.stage === "done" ? body.landed : null;
+			if (landed !== null ? this.#known(card) : body.branch === "" || body.stage === "done") continue;
+			if (body.run === "busy" && this.#counted.has(card)) continue;
+			const now = `${body.run}:${inner.judged}:${body.stage}`;
+			if (this.#counted.get(card) === now) continue;
+			this.#counted.set(card, now);
+			this.#counting = this.#counting
+				.then(() =>
+					this.#asServer(async (root) => {
+						const store = await root.get(BoardStore, {});
+						const [row, at] = await Promise.all([
+							store.card({ board, card }, root),
+							store.board({ board }, root),
+						]);
+						if (row !== null && at !== null)
+							await readChanges(store, await root.get(Things, {}), this.#keep(), row, at, root);
+					}, this.#life),
+				)
+				// Shown when someone opens the changes: a count that fails is no news by itself.
+				.catch(() => undefined);
+		}
+	}
+
+	/** Which boards' places are archived: read again and again, as nothing tells the engine. */
+	async #whereabouts(root: Root): Promise<void> {
+		const places = [...new Set([...this.#boards.values()].map((row) => row.workspace))];
+		if (places.length === 0) return;
+		const states = await (await root.get(Things, {})).archivedOf({ workspaces: places }, root);
+		const live = new Set(states.filter((state) => !state.archived).map((state) => state.workspace));
+		const away = places.filter((place) => !live.has(place));
+		if (away.length === this.#away.size && away.every((place) => this.#away.has(place))) return;
+		this.#away = new Set(away);
+		this.#react();
+	}
+
+	async #look(root: Root): Promise<void> {
+		await this.#whereabouts(root);
+		this.#count();
+		const rows = this.#cards.filter((row) => row.body.session !== null && !row.body.archived);
+		if (rows.length === 0) return;
+		const facts = await this.#facts(
+			rows.map((row) => row.body.session!),
+			root,
+		);
+		for (const row of rows) {
+			const now = facts.get(row.body.session!);
+			if (now === undefined) continue;
+			if (this.#away.has(this.#boards.get(row.board)?.workspace ?? ("" as WorkspaceId))) continue;
+			// Asked before it began: only a person's answer moves it on, whatever its chat does meanwhile.
+			if (this.#desks().some((desk) => desk.card === row.card && desk.body.carry === "ask")) continue;
+			const run = now.busy > 0 ? "busy" : now.run;
+			const answered = now.answeredAt > row.inner.judged;
+			const { body } = row;
+			if (run === "busy") {
+				// At work again, whatever was wrong before.
+				const cleared = body.problem !== null && ["stalled", "stopped", "agent"].includes(body.problem.kind);
+				if (body.run !== run || body.asking || cleared)
+					this.#once(row, () => ({ body: { run, asking: false, ...(cleared ? { problem: null } : {}) } }));
+				// It went on after asking: answered some other way.
+				if (body.asking)
+					await (await root.get(BoardStore, {})).setDesk(
+						{ board: row.board, card: row.card, change: { ask: null } },
+						root,
+					);
+				if (body.stage === "working" && this.#desks().some((desk) => desk.card === row.card && desk.body.handed))
+					await (await root.get(BoardStore, {})).setDesk(
+						{ board: row.board, card: row.card, change: { handed: false, note: "", nudges: 0 } },
+						root,
+					);
+				continue;
+			}
+			// While a job runs, its end decides what comes next: judged right after it, never on what was before.
+			if (body.job !== null) continue;
+			// An open question stays until its answer starts a run: no need to wake the session to ask again.
+			if (body.run === run && !answered) continue;
+			if (this.#reacting.has(row.card)) continue;
+			await this.#judge(row, run, now, root).catch((error: unknown) =>
+				this.#report(`subtask ${row.card}'s session`, error),
+			);
+		}
+	}
+
+	/** A session stopped working: what that means for its card. */
+	async #judge(row: StoredCard, run: Card["run"], facts: SessionSummary, root: Root): Promise<void> {
+		const working = row.body.stage === "working";
+		const store = await root.get(BoardStore, {});
+		const desk = await store.desk({ board: row.board, card: row.card }, root);
+		const asking =
+			run === "idle" && working
+				? (desk.ask ?? null) !== null ||
+					(await (await root.get(CardAgent, { session: row.body.session! })).asking({}, root))
+				: false;
+		const paused = this.#rests(row.board);
+		const failed = working && run === "failed";
+		const tries = desk.tries ?? 0;
+		// Without a model every try fails alike.
+		const wait = failed && facts.reason !== "no_model" && tries < RETRIES ? (RETRY_MS[tries] ?? LATER_MS) : undefined;
+		if (failed ? wait !== undefined : tries > 0)
+			await store.setDesk(
+				{
+					board: row.board,
+					card: row.card,
+					change:
+						wait === undefined
+							? { tries: 0, retryAt: 0 }
+							: { tries: tries + 1, retryAt: Math.round(Date.now() + soon(wait)) },
+				},
+				root,
+			);
+		await changeCard(
+			store,
+			keyOf(row),
+			({ body, inner }) => {
+				// Something happened since the session was asked: the next look judges the card as it is then.
+				if (body.job !== null || (body.stage === "working") !== working) return undefined;
+				const base = { run, asking };
+				const judged = Math.max(inner.judged, facts.answeredAt);
+				if (!working || body.archived) {
+					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
+					return { body: base, inner: { judged } };
+				}
+				if (wait !== undefined && tries < RETRY_MS.length)
+					return {
+						body: base,
+						inner: { judged },
+						entries: [
+							event(
+								`The agent's run failed${facts.reason === undefined ? "" : ` (${facts.reason})`}. Trying again in ${wait < 60_000 ? `${wait / 1000} s` : `${wait / 60_000} min`} (${tries + 1} of ${RETRY_MS.length}).`,
+							),
+						],
+					};
+				if (run === "stopped" && paused && desk.held === true) return { body: base, inner: { judged } };
+				if (run === "failed")
+					return {
+						body: { ...base, problem: problem("agent", failure(facts.reason)) },
+						inner: { judged },
+					};
+				if (run === "stopped")
+					return {
+						body: { ...base, problem: problem("stopped", "Someone stopped the agent.") },
+						inner: { judged },
+					};
+				const quiet = asking || inner.waiting || facts.answeredAt <= inner.judged;
+				if (quiet) {
+					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
+					return { body: base, inner: { judged } };
+				}
+				if (!inner.reminded)
+					return {
+						body: base,
+						inner: { judged, reminded: true },
+						entries: [entry(BOARD, "event", REMINDER, "pending")],
+					};
+				return {
+					body: {
+						...base,
+						problem: problem("stalled", "The agent stopped without offering the subtask or asking for anything."),
+					},
+					inner: { judged },
+				};
+			},
+			root,
+		);
+	}
+
+	// ------------------------------------------------------------ words and reviews
+
+	/** Delivers pending entries to their cards' agents, in order per card. */
+	deliver(rows: readonly { readonly board: BoardId; readonly card: CardId; readonly id: string }[]): void {
+		for (const { board, card } of rows) {
+			if (this.#deliveries.has(card)) continue;
+			const done = this.#asServer((root) => this.#deliver({ board, card }, root), this.#life)
+				.catch((error: unknown) => this.#report(`delivering to subtask ${card}`, error))
+				.finally(() => {
+					this.#deliveries.delete(card);
+				});
+			this.#deliveries.set(card, done);
+		}
+	}
+
+	async #deliver(at: At, root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		for (;;) {
+			const pending = (await store.entries(at, root)).filter((each) => each.delivery === "pending");
+			const [next] = pending;
+			if (next === undefined) return;
+			const row = await store.card(at, root);
+			const session = row?.body.session ?? null;
+			if (row === null || session === null) {
+				// Before the start: part of the assignment.
+				await store.delivered({ ...at, id: next.id }, root);
+				continue;
+			}
+			const files = (await store.files(at, root)).filter((file) => file.entry === next.id);
+			const leads = (await store.orchestrator({ board: at.board }, root)).session;
+			const listed = files.map((file) => `- ${file.name} (attachment ${file.id}, ${file.mime})`).join("\n");
+			const agent = await root.get(CardAgent, { session });
+			await agent.say(
+				{
+					board: at.board,
+					author: authorOf(next.author, leads),
+					text: listed === "" ? next.text : `${next.text}\n\nAttached to subtask ${at.card}:\n${listed}`,
+					pictures: picturesOf(files),
+					requestId: `entry:${next.id}`,
+				},
+				root,
+			);
+			await store.delivered({ ...at, id: next.id }, root);
+		}
+	}
+
+	/** Follows a review request until it settles; withdraws it once its card moved on without it. */
+	#followReview(row: StoredCard, request: string): void {
+		const stop = new AbortController();
+		this.#reviews.set(request, stop);
+		const ctx = withAbortSignal(stop.signal, this.#life);
+		const at = keyOf(row);
+		void this.#asServer(async (root) => {
+			const ref = await root.get(RequestOutcomeOf, { request: request as RequestId });
+			const outcome = await until(ref.outcome, (now) => now.kind !== "open", root);
+			const board = await (await root.get(BoardStore, {})).board({ board: at.board }, root);
+			if (board === null) return;
+			const store = await root.get(BoardStore, {});
+			// Comments the person wrote on lines go along with their answer.
+			const answered = outcome.kind === "resolved" ? outcome.answers[0]?.person : undefined;
+			const mine = (await store.notesNow(at, root)).filter(
+				(note) => !note.sent && note.author.kind === "person" && note.author.person === answered,
+			);
+			const carrying = (await store.desk(at, root)).carry === "ask" && outcome.kind !== "closed";
+			if (carrying) {
+				const taken =
+					outcome.kind === "resolved" && (outcome.result as { text?: string }).text === TAKE_ALONG
+						? "take"
+						: "leave";
+				await store.setDesk({ ...at, change: { carry: taken, ask: null } }, root);
+				await changeCard(
+					store,
+					at,
+					() =>
+						outcome.kind === "resolved"
+							? { body: { asking: false, job: newJob("start") }, inner: { request: "" } }
+							: // Not now: the task is as it was before it was started.
+								{ body: { asking: false, archived: true }, inner: { request: "" } },
+					root,
+				);
+				if (outcome.kind !== "resolved")
+					await store.setDesk({ board: at.board, card: LEAD, change: { begun: false } }, root);
+				return;
+			}
+			const after = await changeCard(
+				store,
+				at,
+				(now) => {
+					if (now.inner.request !== request) return undefined;
+					if (!needsPeople(now.body)) return { inner: { request: "" } };
+					if (outcome.kind === "resolved") {
+						const answer = outcome.result as Static<typeof Review.answer> | Static<typeof Trouble.answer>;
+						const who = outcome.answers[0];
+						const by = { kind: "person" as const, person: who!.person, name: who?.name ?? "Someone" };
+						if ("again" in answer)
+							return withRequest(answer.again ? goOn(now.body, by) : told(now.body, by, answer.text));
+						if (now.body.stage !== "review") return { inner: { request: "" } };
+						if (answer.land)
+							return { body: { job: newJob("land"), problem: null }, inner: { request: "", landedBy: by.name } };
+						return {
+							body: { ...moved(now.body, board.statuses, "working"), problem: null },
+							inner: { request: "", reminded: false },
+							entries: [entry(by, "comment", withNotes(answer.text, mine), "pending")],
+						};
+					}
+					// Left as it is: nobody is asked about it again.
+					if (outcome.kind === "declined" && now.body.problem !== null)
+						return {
+							body: { problem: problem("stopped", now.body.problem.text) },
+							inner: { request: "" },
+						};
+					if (outcome.kind === "declined")
+						return {
+							body: { ...moved(now.body, board.statuses, "working"), problem: null },
+							inner: { request: "", reminded: false },
+							entries: [
+								entry(
+									{ kind: "person", person: outcome.by, name: outcome.name ?? "Someone" },
+									"comment",
+									outcome.why ?? "Not like this. Ask what should change.",
+									"pending",
+								),
+							],
+						};
+					// Expired or closed: the card stays in review, and in To do.
+					return { inner: { request: "" } };
+				},
+				root,
+			);
+			if (outcome.kind === "resolved" || outcome.kind === "declined")
+				await store.setDesk({ ...at, change: { ask: null, handed: false, note: "", tries: 0, retryAt: 0 } }, root);
+			if (after.body.stage === "working" && mine.length > 0)
+				await store.sentNotes({ ...at, ids: mine.map((note) => note.id) }, root);
+		}, ctx).catch((error: unknown) => {
+			if (ctx.abortSignal?.aborted !== true) this.#report("a review", error);
+		});
+	}
+}
+
+/** The files an agent gets as pictures. */
+function picturesOf(files: readonly CardFile[]) {
+	return files.filter((file) => IMAGE_TYPES.includes(file.mime)).map(({ id, name, mime }) => ({ id, name, mime }));
+}
+
+/** What an agent hears after its run failed: nothing it did, so it looks where it stands and goes on. */
+const TRY_AGAIN =
+	"Your last run was cut off by an error outside your work. Look at where you stand (git status, the subtask's thread) and go on.";
+
+const THE_BOARD: InputAuthor = { kind: "plugin", plugin: boardPlugin.name, name: "task board" };
+
+/** Who a card's agent reads an entry as: people under the board's name, as they wrote on the card. */
+function authorOf(author: Entry["author"], leads: SessionId | null): InputAuthor {
+	const named = (name: string): InputAuthor => ({ ...THE_BOARD, name }) as InputAuthor;
+	if (author.kind === "person") return named(`${author.name} on the subtask`);
+	if (author.kind === "board") return THE_BOARD;
+	return named(author.session === leads ? "the lead" : "Another agent on the subtask");
+}
+
+function keyOf({ board, card }: At): At {
+	return { board, card };
+}
+
+/** What goes with a card whose problem people want tried again. */
+export function goOn(body: Card, by: Entry["author"]): Changed | undefined {
+	if (body.job !== null || body.problem === null) return undefined;
+	const { kind } = body.problem;
+	if (kind === "agent" || kind === "stalled" || kind === "stopped")
+		return {
+			body: { problem: null },
+			inner: { reminded: false },
+			entries: [entry(by, "event", "Go on with the subtask.", "pending")],
+		};
+	return {
+		body: {
+			job: kind === "cleanup" ? newJob("cleanup", "discard") : newJob(kind === "pr" ? "land" : kind),
+			problem: null,
+		},
+	};
+}
+
+/** What goes with a person's words to a card's agent that asked or got stuck. */
+function told(body: Card, by: Entry["author"], text: string): Changed {
+	return {
+		body: { asking: false, ...(body.session === null ? {} : { problem: null }) },
+		inner: { reminded: false },
+		entries: [entry(by, "comment", text, body.session === null ? "none" : "pending")],
+	};
+}
+
+const withRequest = (changed: Changed | undefined): Changed => ({
+	...changed,
+	inner: { ...changed?.inner, request: "" },
+});
+
+const TAKE_ALONG = "Take it along";
+const LEAVE_OUT = "Start without it";
+
+/** Unsaved work in a few words: how much of it, and where. */
+function unsavedWords({ dirty, ahead, top }: Pick<Unsaved, "dirty" | "ahead" | "top">): string {
+	const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n === 1 ? "" : "s"}`]);
+	return `${[...count(dirty.length, "uncommitted file"), ...count(ahead, "unmerged commit")].join(" and ")} in ${top.split("/").at(-1)}`;
+}
+
+const NOTHING_YET =
+	"You ended your turn, but nothing of this task is under way: no subtask is queued, nothing runs, and you asked nobody anything. Make the subtasks and start the run now, or ask a person what you need to know.";
+
+const NOTHING_ASKED = {
+	options: [] as string[],
+	recommended: null,
+	because: "",
+	more: "",
+	again: false,
+	words: false,
+} as const;
+
+const oneLine = (text: string, max: number) => {
+	const line =
+		text
+			.trim()
+			.split("\n")[0]
+			?.replace(/^[#>*\-\s]+/, "") ?? "";
+	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** What people are asked about a card, short first; `about` says when it is another matter. `undefined`: nothing yet. */
+function askOf(
+	{ card, body }: StoredCard,
+	desk: Desk,
+	{ board, workspace }: StoredBoard,
+): { readonly type: string; readonly input: unknown; readonly about: string } | undefined {
+	const at = { board, card, place: workspace, title: body.title };
+	const note = desk.note.trim();
+	if (body.problem !== null) {
+		const { kind, text } = body.problem;
+		const input: Static<typeof Trouble.input> = {
+			...NOTHING_ASKED,
+			...at,
+			line: oneLine(text, 200) || "Something went wrong.",
+			more: [text.trim().includes("\n") || text.length > 200 ? text : "", note]
+				.filter((part) => part !== "")
+				.join("\n\n"),
+			again: kind !== "archive",
+			words: body.session !== null,
+		};
+		return { type: Trouble.name, input, about: `${kind}:${text}:${note}`.slice(0, 400) };
+	}
+	if (body.asking) {
+		// Asked in its own session: that request is in the Inbox already.
+		if (!desk.ask) return undefined;
+		const { question, options = [], recommended = null, because = "", more = "" } = desk.ask;
+		const input: Static<typeof Trouble.input> = {
+			...NOTHING_ASKED,
+			...at,
+			line: question,
+			options,
+			recommended,
+			because,
+			more: [note === "" ? "" : `**The lead says:** ${note}`, more].filter((part) => part !== "").join("\n\n"),
+			words: desk.carry !== "ask",
+		};
+		return { type: Trouble.name, input, about: `ask:${question}:${note}`.slice(0, 400) };
+	}
+	const changed = desk.changed || oneLine(body.summary, 160) || "Done, without a word on what changed.";
+	const lead = oneLine(note, 200);
+	const input: Static<typeof Review.input> = {
+		...at,
+		changed,
+		tests: desk.tests ?? "",
+		pr: body.pr,
+		checks: body.pr === "" ? "none" : desk.checks,
+		lead,
+		more: [note === lead ? "" : note, body.summary].filter((part) => part !== "").join("\n\n---\n\n"),
+	};
+	return { type: Review.name, input, about: `review:${body.branch}:${body.summary}:${note}`.slice(0, 400) };
+}
+
+export function newJob(kind: Job["kind"], work?: Job["work"]): Job {
+	return { kind, step: "queued", since: epochNow(), ...(work === undefined ? {} : { work }) };
+}
+
+/** Why an agent's run failed, for people. */
+function failure(reason: string | undefined): string {
+	if (reason === "no_model")
+		return "The agent has no model. Choose one in the project's session defaults for new subtasks, or in this subtask's session, then retry.";
+	return `The agent's run failed${reason === undefined ? "" : ` (${reason})`}. Its session says more.`;
+}
+
+function wordsOf(error: unknown): Problem["text"] {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** Rejects once `ctx` ends. */
+function aborted(ctx: Context): Promise<never> {
+	return new Promise((_resolve, reject) => {
+		const signal = ctx.abortSignal;
+		if (signal?.aborted) reject(signal.reason);
+		signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+	});
+}
+
+function sleep(ms: number, ctx: Context): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const signal = ctx.abortSignal;
+		if (signal?.aborted) return reject(signal.reason);
+		const end = () => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", end);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", end, { once: true });
+	});
+}

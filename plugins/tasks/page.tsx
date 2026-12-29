@@ -19,8 +19,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { useEffect, useRef, useState } from "react";
-import type { BoardId } from "../../derived/board/contract.ts";
-import { type AppRoute, BoardFrame } from "../../derived/board/contract.web.ts";
+import type { BoardId } from "../board/contract.ts";
+import { type AppRoute, BoardFrame } from "../board/contract.web.ts";
 import { Unfinished } from "./after.tsx";
 import { useBoardOf, usePage } from "./board.ts";
 import { type Comment, Task, TaskNotes } from "./contract.ts";

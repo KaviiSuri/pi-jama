@@ -19,7 +19,7 @@ import {
 	type TestServer,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { markCommand } from "../../../lib/worktree-mark.ts";
 import { Cleanup, type Tree } from "../contract.ts";
 

@@ -18,7 +18,7 @@ import { ServerRuntime, Things, workspaceServer } from "@earendil-works/pi-roam/
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../../derived/board/contract.ts";
+import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../board/contract.ts";
 import { nameOf } from "../../lib/option.ts";
 import { admitPresent, type Root, serveStartOption } from "../../lib/option-server.ts";
 import { serveBoards } from "./boards.ts";
