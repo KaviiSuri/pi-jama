@@ -1,4 +1,4 @@
-import { Button } from "@earendil-works/elanor-react";
+import { Button, SideNavigation } from "@earendil-works/elanor-react";
 import { collect, defineFacet, mayMake, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
@@ -7,27 +7,60 @@ import {
 	SmartToyIcon,
 	useAction,
 	useLinks,
+	usePageView,
+	useRolePlaces,
 	useWatch,
 	useWorkspace,
 	workspacePage,
 } from "@earendil-works/pi-roam/v1/web";
-import { CodingRailRows, CodingRailSections, type RailRow } from "@earendil-works/pi-roam/v1/web/coding";
+import {
+	CodingRailRows,
+	CodingRailSections,
+	type RailModel,
+	type RailRow,
+	RailRowView,
+} from "@earendil-works/pi-roam/v1/web/coding";
 import { useSyncExternalStore } from "react";
 import styles from "./bots.module.css";
 import { Bot, BotView } from "./contract.ts";
-import { BotHome, labels, useBot } from "./home.tsx";
+import { BotChat, details, labels, useBot } from "./home.tsx";
 import { botsPlugin } from "./plugin.ts";
 import { Avatar, Studio } from "./studio.tsx";
 
-const messages = botsPlugin.messages({ en: { bot: "Bot", home: "Bot home" } });
+const messages = botsPlugin.messages({ en: { bot: "Bot", chat: "Chat", home: "Bot details" } });
 export default defineFacet((_host, self) => {
 	workspacePage(self, Bot, {
 		title: messages.message("bot"),
 		icon: SmartToyIcon,
-		views: [{ id: BotView, title: messages.message("home"), component: BotHome }],
+		views: [
+			{
+				id: BotView,
+				title: messages.message("chat"),
+				component: BotChat,
+				route: {
+					parse: (piece: readonly string[]) => ({ value: piece[0] === "details", inner: [] }),
+					format: (show: boolean) => (show ? ["details"] : []),
+				},
+			},
+		],
 	});
 	collect(self, CodingRailSections, [{ slot: "body", order: 30, part: botsPlugin.id("shelf"), component: Shelf }]);
-	collect(self, CodingRailRows, [{ kind: Bot.name, icon: BotIcon }]);
+	collect(self, CodingRailRows, [
+		{
+			kind: Bot.name,
+			icon: BotIcon,
+			line: BotStatus,
+			actions: [
+				{
+					id: botsPlugin.id("details"),
+					title: messages.message("home"),
+					order: 5,
+					icon: SmartToyIcon,
+					run: async (row, _ctx, links) => links.open({ kind: "workspace", workspace: row.workspace }, details),
+				},
+			],
+		},
+	]);
 	collect(self, MakeElsewhere, [{ kind: Bot.name, open: openStudio }]);
 	pageHold(self, StudioHost);
 	self.contribute(Translations, messages.translations);
@@ -69,14 +102,37 @@ function Create({ place }: { place: WorkspaceId }) {
 	);
 }
 
-function Shelf({ root }: { root: WorkspaceId }) {
-	const hold = useWorkspace(root, ["children"]);
+function Shelf({ root, model }: { root: WorkspaceId; model: RailModel }) {
+	const hold = useWorkspace(root, []);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const makes = useWatch(held?.can.present?.makes);
 	const create = held?.can.make && makes && mayMake(makes, Bot);
-	const bots =
-		held?.data.children.rows.filter((row) => row.kind === Bot.name && row.presence.kind === "present") ?? [];
-	if (!create && !bots.length) return null;
+	const places = useRolePlaces(root, { containers: true });
+	const parents = new Map<WorkspaceId, WorkspaceId[]>();
+	if (places.kind === "ready")
+		for (const bot of places.rows) {
+			if (bot.kind !== Bot.name || bot.workspace === root) continue;
+			const path = bot.path.slice(0, -1).map((part) => part.workspace);
+			const parent = path.at(-1);
+			if (parent) parents.set(parent, path);
+		}
+	// Use the built-in row and menu, but give the contact its icon instead of a tree disclosure.
+	const page = usePageView();
+	const contacts: RailModel = {
+		...model,
+		state: {
+			...model.state,
+			useSelected(row) {
+				const selected = model.state.useSelected(row);
+				return (
+					selected ||
+					("path" in page && page.path.findLast((part) => part.kind === Bot.name)?.workspace === row.workspace)
+				);
+			},
+		},
+		look: (row) => ({ ...model.look(row), lead: "icon" }),
+	};
+	if (!create && !parents.size) return null;
 	return (
 		<section aria-label="Bots" className={styles.shelf} data-bots-shelf="">
 			<header>
@@ -87,36 +143,47 @@ function Shelf({ root }: { root: WorkspaceId }) {
 					</Button>
 				)}
 			</header>
-			{bots.length > 0 && (
-				<div className={styles.strip}>
-					{bots.map((row) => (
-						<Shortcut key={row.workspace} workspace={row.workspace} name={row.name} />
-					))}
-				</div>
+			{parents.size > 0 && (
+				<SideNavigation.Root>
+					<SideNavigation.List>
+						{Array.from(parents, ([parent, path]) => (
+							<Contacts key={parent} parent={parent} path={path} model={contacts} />
+						))}
+					</SideNavigation.List>
+				</SideNavigation.Root>
 			)}
 		</section>
 	);
 }
-function Shortcut({ workspace, name }: { workspace: WorkspaceId; name: string }) {
-	const links = useLinks();
-	const { profile, state } = useBot(workspace);
-	const title = profile ? `${name} · ${labels[state]}` : name;
-	return (
-		<a aria-label={title} title={title} href={links.href({ kind: "workspace", workspace })} data-state={state}>
-			<span className={styles.face}>
-				{profile ? <Avatar look={profile.appearance} size={42} state={state} /> : <SmartToyIcon />}
-			</span>
-			<span className={styles.name}>{name}</span>
-		</a>
+// The native parent level supplies access, presence and menu facts even when folded in Places.
+function Contacts({ parent, path, model }: { parent: WorkspaceId; path: WorkspaceId[]; model: RailModel }) {
+	const level = model.source.useLevel(parent, path);
+	if (level.kind !== "ready") return null;
+	return model.level(level.value).places.map((row) =>
+		row.kind === "workspace" && row.workspaceKind === Bot.name && row.presence.kind === "present" ? (
+			<SideNavigation.Item key={row.workspace}>
+				<RailRowView row={row} model={model} />
+			</SideNavigation.Item>
+		) : null,
 	);
+}
+function BotStatus({ row }: { row: RailRow }) {
+	const { state, profile } = useBot(row.workspace);
+	return profile ? (
+		<small className={styles.status} data-state={state}>
+			{labels[state]}
+		</small>
+	) : null;
 }
 function BotIcon({ row }: { row: RailRow }) {
 	const { name, profile, state } = useBot(row.workspace);
 	return profile ? (
-		<span title={`${name ?? row.name} · ${labels[state]}`}>
+		<span data-bot-icon="" title={`${name ?? row.name} · ${labels[state]}`}>
 			<Avatar look={profile.appearance} size={24} state={state} />
 		</span>
 	) : (
-		<SmartToyIcon />
+		<span data-bot-icon="">
+			<SmartToyIcon />
+		</span>
 	);
 }

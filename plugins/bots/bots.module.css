@@ -18,35 +18,6 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
-.strip {
-	display: flex;
-	overflow-x: auto;
-	scroll-snap-type: x proximity;
-	scrollbar-width: thin;
-	padding: 0.2rem;
-}
-.strip a {
-	flex: 0 0 3.75rem;
-	min-inline-size: 0;
-	display: grid;
-	justify-items: center;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 0.175rem;
-	padding: 0.25rem;
-	scroll-snap-align: start;
-	border-radius: 0.625rem;
-	font: var(--semantic-typography-ui-secondary);
-	color: inherit;
-	text-decoration: none;
-}
-.strip a:focus-visible {
-	outline-offset: -2px;
-}
-.face {
-	display: grid;
-	place-items: center;
-	block-size: 42px;
-}
 .name {
 	min-inline-size: 0;
 	max-inline-size: 100%;
@@ -54,7 +25,6 @@
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
-.strip a:hover,
 .row:hover {
 	background: var(--bots-hover);
 }
@@ -175,4 +145,12 @@
 		inline-size: 76px;
 		block-size: 76px;
 	}
+}
+
+/* Places has no exclusion hook. Hide only the item whose own fold contains our
+   icon (not its ancestors or inert paths to shared children). */
+[data-coding-browse]:has([data-bots-shelf] ul)
+	[data-coding-places]
+	[data-coding-item]:has(> div > [data-coding-fold] [data-bot-icon]) {
+	display: none;
 }

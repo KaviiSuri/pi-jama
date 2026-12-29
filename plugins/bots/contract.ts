@@ -10,6 +10,7 @@ import {
 	str,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { InstructionsId } from "@earendil-works/pi-roam/v1/prompt";
 import { botsPlugin } from "./plugin.ts";
 
@@ -24,6 +25,7 @@ export const Bot = botsPlugin.workspace("bot", {
 	make: { atLeast: { people: editor, agents: admin } },
 	input: BotInput,
 });
+
 export const BotView = botsPlugin.view("bot");
 
 // Native Instructions may also be edited outside the bot page, without a length limit.
@@ -35,6 +37,9 @@ export const BotProfile = botsPlugin.remote("profile", {
 	hostAddress: () => Server(),
 	admission: obj({ thing: InstructionsId }),
 	state: { profile: Profile },
-	methods: { update: method(obj({ job: opt(Job), appearance: opt(Appearance), paused: opt(bool()) })) },
-	ticks: { edit: { gives: ["update"] } },
+	methods: {
+		openChat: method(obj({ model: opt(ModelChoice) }), obj({ session: opt(WorkspaceId) })),
+		update: method(obj({ job: opt(Job), appearance: opt(Appearance), paused: opt(bool()) })),
+	},
+	ticks: { chat: { gives: ["openChat"] }, edit: { gives: ["update"] } },
 });

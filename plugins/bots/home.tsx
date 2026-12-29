@@ -1,6 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
 import { mayMake, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -9,7 +8,6 @@ import {
 	DescriptionIcon,
 	EditIcon,
 	ErrorLine,
-	homePath,
 	NotAvailable,
 	SettingsIcon,
 	useAction,
@@ -20,8 +18,9 @@ import {
 	useWorkspace,
 	type WorkspaceViewProps,
 } from "@earendil-works/pi-roam/v1/web";
-import { markOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useMemo, useState } from "react";
+import { firstOffered, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
+import { markOf, TimeAgo, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useEffect, useMemo, useState } from "react";
 import styles from "./bots.module.css";
 import { type Appearance, BotProfile } from "./contract.ts";
 import { Avatar, Studio } from "./studio.tsx";
@@ -47,7 +46,7 @@ export function useBot(workspace: WorkspaceId) {
 				.sort((a, b) => b.touchedAt - a.touchedAt) ?? [],
 		[rows],
 	);
-	// A pause affects only the home shortcut. Keep live work and requests visible.
+	// A pause affects only automatic creation. Keep live work and requests visible.
 	const state: keyof typeof labels = chats.some((c) => c.needs)
 		? "needs"
 		: chats.some((c) => c.mark === "working")
@@ -58,9 +57,47 @@ export function useBot(workspace: WorkspaceId) {
 	return { name: place?.data.info.name, place, held, profile, chats, state, hold, bot };
 }
 
-export function BotHome({ workspace }: WorkspaceViewProps) {
-	return <Home key={workspace} workspace={workspace} />;
+export const details = { kind: "piece", piece: ["details"] } as const;
+export function BotChat({ workspace, route }: WorkspaceViewProps<readonly [], boolean>) {
+	if (route.value) return <Home key={workspace} workspace={workspace} />;
+	return <Open key={workspace} workspace={workspace} />;
 }
+function Open({ workspace }: { workspace: WorkspaceId }) {
+	const bot = useHeld(BotProfile, { workspace }, []);
+	const held = bot.kind === "ready" ? bot.held : undefined;
+	const chat = held?.can.chat;
+	// Match Pi’s start composer when no default model is configured. Resumes never change models.
+	const defaults = useNearestDefaults(workspace);
+	const offered = useSessionModels(workspace, "new");
+	const loading = defaults.kind === "loading" || offered.kind === "loading";
+	const models =
+		defaults.kind === "ready" && !defaults.defaults?.model && offered.kind === "ready" ? offered.rows : undefined;
+	const model = useMemo(() => firstOffered(models), [models]);
+	const links = useLinks();
+	const { overlap, error } = useAction(held);
+	useEffect(() => {
+		if (!chat || loading) return;
+		let active = true;
+		void overlap((ctx) => chat.openChat(model ? { model } : {}, ctx)).then((result) => {
+			if (!active || result.kind !== "done") return;
+			const { session } = result.value;
+			if (session) links.replace({ kind: "workspace", workspace: session });
+			else links.replace({ kind: "workspace", workspace }, details);
+		});
+		return () => {
+			active = false;
+		};
+	}, [chat, links, overlap, workspace, loading, model]);
+	if (bot.kind === "failed") return <ErrorLine text={bot.error} />;
+	if (bot.kind !== "loading" && !chat) return <NotAvailable />;
+	return error ? (
+		<div>
+			<ErrorLine text={error} />
+			<a href={links.href({ kind: "workspace", workspace }, details)}>Bot details</a>
+		</div>
+	) : null;
+}
+
 function Home({ workspace }: { workspace: WorkspaceId }) {
 	const { name, place, held, profile, chats, state, hold, bot } = useBot(workspace);
 	const links = useLinks();
@@ -110,14 +147,17 @@ function Home({ workspace }: { workspace: WorkspaceId }) {
 			<div className={styles.job}>{profile.job}</div>
 			<section>
 				<header>
-					<h2>Chats</h2>
-					{canStart && !profile.paused && (
-						<a className={styles.primary} href={homePath(["~new", workspace], CodingApp)}>
-							<AddIcon /> New chat
+					<h2>Chat history</h2>
+					{(chats.length > 0 || (canStart && !profile.paused)) && (
+						<a
+							className={styles.primary}
+							href={links.href({ kind: "workspace", workspace }, { kind: "piece", piece: [] })}
+						>
+							Open chat
 						</a>
 					)}
 				</header>
-				{!chats.length && <p>Each chat starts with the same job and its own history.</p>}
+				{!chats.length && <p>No visible chats.</p>}
 				{chats.map((chat) => (
 					<a
 						key={chat.workspace}
@@ -137,20 +177,38 @@ function Home({ workspace }: { workspace: WorkspaceId }) {
 						</small>
 					</a>
 				))}
-				{profile.paused && <p>New chats are paused on this page. Existing chats keep running.</p>}
+				{profile.paused && <p>Automatic chat creation is paused. Existing chats keep running.</p>}
 				{edit && (
 					<Button
 						hierarchy="tertiary"
 						density="compact"
 						disabled={action.pending}
-						title="Only affects new chats on this page. Existing chats keep running."
+						title="Only affects automatic chat creation. Existing chats keep running."
 						onClick={() => void action.run((ctx) => edit.update({ paused: !profile.paused }, ctx))}
 					>
-						{profile.paused ? "Resume new chats" : "Pause new chats here"}
+						{profile.paused ? "Resume automatic chat creation" : "Pause automatic chat creation"}
 					</Button>
 				)}
 				{!editing && <ErrorLine text={action.error} />}
 			</section>
+			{place.data.children.rows.some((row) => row.kind !== SessionWorkspace.name) && (
+				<section>
+					<header>
+						<h2>Places</h2>
+					</header>
+					{place.data.children.rows.map((row) =>
+						row.kind !== SessionWorkspace.name ? (
+							<a
+								key={row.workspace}
+								className={styles.row}
+								href={links.href({ kind: "workspace", workspace: row.workspace })}
+							>
+								{row.name}
+							</a>
+						) : null,
+					)}
+				</section>
+			)}
 			<Documents workspace={workspace} canMake={!!(place.can.make && makes && mayMake(makes, DocumentKind))} />
 			{editing && edit && rename && (
 				<Studio
@@ -184,7 +242,7 @@ function Documents({ workspace, canMake }: { workspace: WorkspaceId; canMake: bo
 	return (
 		<section>
 			<header>
-				<h2>Shared documents</h2>
+				<h2>Documents</h2>
 				{canMake && (
 					<Button density="compact" hierarchy="tertiary" iconStart={<AddIcon />} onClick={() => setAdding(true)}>
 						New document
