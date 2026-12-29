@@ -102,7 +102,9 @@ Work on it in `derived/board` (a clone of its own), commit there, then `bin/boar
 
 ```sh
 bin/pi-roam apply                         # after editing a plugin
-cd plugins/tasks && npx tsc -p . && node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit test/*.test.ts
+cd plugins/tasks && npx tsc -p . && node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit test/*.test.ts
 ```
+
+Keep the timeout: page waits have no deadline of their own, and only a test that times out names the wait it stopped in.
 
 Use `mise exec --` in front of `npx` and `node`. A stored table or a contract that a Pi has seen can't be edited in place ("a history edited in place"): add a version, or `bin/delete` a Pi that holds nothing.
