@@ -79,3 +79,96 @@ it("makes a private bot whose native job follows edits in either editor and reac
 		assert.equal(withTicks(remote, "edit"), undefined);
 	}, context);
 });
+
+it("resumes the same private session across tabs, reconnects, archive and restore", async (t) => {
+	const server = await testServer({ plugins: [fileURLToPath(new URL("..", import.meta.url))] }, context);
+	t.after(() => server.close(context));
+	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const me = await owner(server, context);
+	const input = { job: "Help", appearance: { shape: "round", color: "blue", face: "happy" } };
+	const { workspace, first, other } = await (await server.client(me, context)).root(async (ctx) => {
+		const home = await ctx.get(Workspace, { workspace: pi });
+		const { workspace } = await home.makeWorkspace!({ kind: Bot.name, name: "Milo", input }, ctx);
+		const place = await ctx.get(Workspace, { workspace });
+		const profile = await ctx.get(BotProfile, { workspace });
+		await profile.update!({ paused: true }, ctx);
+		assert.deepEqual(await profile.openChat!({}, ctx), {});
+		await profile.update!({ paused: false }, ctx);
+		const results = await Promise.all(Array.from({ length: 6 }, () => profile.openChat!({}, ctx)));
+		const first = results[0]?.session;
+		assert.ok(first && results.every((r) => r.session === first));
+		assert.equal((await until(place.children, (c) => c.rows.length > 0, ctx)).rows.length, 1);
+		const { workspace: other } = await place.makeWorkspace!(
+			{ kind: SessionWorkspace.name, name: "Debug", input: { shared: false } },
+			ctx,
+		);
+		assert.equal((await profile.openChat!({}, ctx)).session, first);
+		await place.archiveWorkspace!({ workspace: first, archived: true }, ctx);
+		assert.equal((await profile.openChat!({}, ctx)).session, other);
+		await place.archiveWorkspace!({ workspace: first, archived: false }, ctx);
+		return { workspace, first, other };
+	}, context);
+	await (await server.client(me, context)).root(async (ctx) => {
+		const profile = await ctx.get(BotProfile, { workspace });
+		assert.equal((await profile.openChat!({}, ctx)).session, other);
+		const place = await ctx.get(Workspace, { workspace });
+		assert.deepEqual(
+			new Set((await until(place.children, () => true, ctx)).rows.map((r) => r.workspace)),
+			new Set([first, other]),
+		);
+	}, context);
+	const editor = await person(server, { name: "Editor", in: [workspace], role: "editor" }, context);
+	await (await server.client(editor, context)).root(async (ctx) => {
+		const profile = await ctx.get(BotProfile, { workspace });
+		const mine = await profile.openChat!({}, ctx);
+		assert.ok(mine.session && mine.session !== first && mine.session !== other);
+		assert.deepEqual(await profile.openChat!({}, ctx), mine);
+	}, context);
+	await (await server.client(me, context)).root(async (ctx) => {
+		const profile = await ctx.get(BotProfile, { workspace });
+		assert.equal((await profile.openChat!({}, ctx)).session, other);
+	}, context);
+	const viewer = await person(server, { name: "Reader", in: [workspace], role: "viewer" }, context);
+	await (await server.client(viewer, context)).root(async (ctx) => {
+		const profile = await ctx.get(BotProfile, { workspace });
+		assert.deepEqual(await profile.openChat!({}, ctx), {});
+	}, context);
+});
+
+it("adopts legacy sessions deterministically, skips unrelated places and recovers after deletion", async (t) => {
+	const server = await testServer({ plugins: [fileURLToPath(new URL("..", import.meta.url))] }, context);
+	t.after(() => server.close(context));
+	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const client = await server.client(await owner(server, context), context);
+	await client.root(async (ctx) => {
+		const home = await ctx.get(Workspace, { workspace: pi });
+		const legacy = {
+			kind: Bot.name,
+			name: "Legacy",
+			input: { job: "Help", appearance: { shape: "round", color: "blue", face: "happy" } },
+		};
+		const { workspace } = await home.makeWorkspace!(legacy, ctx);
+		const bot = await ctx.get(Workspace, { workspace });
+		const nested = await bot.makeWorkspace!(legacy, ctx);
+		const first = await bot.makeWorkspace!({ kind: SessionWorkspace.name, name: "Old", input: {} }, ctx);
+		const second = await bot.makeWorkspace!({ kind: SessionWorkspace.name, name: "Debug", input: {} }, ctx);
+		const profile = await ctx.get(BotProfile, { workspace });
+		await profile.update!({ paused: true }, ctx);
+		assert.equal((await profile.openChat!({}, ctx)).session, first.workspace);
+		await bot.removeWorkspace!({ workspace: first.workspace }, ctx);
+		assert.equal((await profile.openChat!({}, ctx)).session, second.workspace);
+		await bot.archiveWorkspace!({ workspace: second.workspace, archived: true }, ctx);
+		assert.deepEqual(await profile.openChat!({}, ctx), {});
+		await profile.update!({ paused: false }, ctx);
+		const replacement = await profile.openChat!({}, ctx);
+		assert.ok(
+			replacement.session && replacement.session !== second.workspace && replacement.session !== nested.workspace,
+		);
+		await bot.archiveWorkspace!({ workspace: second.workspace, archived: false }, ctx);
+		assert.deepEqual(await profile.openChat!({}, ctx), replacement);
+		assert.equal(
+			(await until(bot.children, (c) => c.rows.length === 3, within("restored history", ctx))).rows.length,
+			3,
+		);
+	}, context);
+});
