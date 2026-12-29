@@ -23,6 +23,7 @@ type Row = {
 };
 export type Chat = {
 	facts: Facts;
+	snoozed: boolean;
 	readonly session: SessionId;
 	readonly name: string;
 	readonly column: Column;
@@ -49,6 +50,7 @@ export function useChats(rows: readonly Row[], lead: SessionId | null): readonly
 					return [
 						{
 							facts: presence,
+							snoozed: effective === "snoozed" && !mine.length,
 							session,
 							name,
 							column,
@@ -71,7 +73,7 @@ export function ChatCards({ chats }: { chats: readonly Chat[] }) {
 	return (
 		<>
 			{error && <small role="alert">{label("failed")}</small>}
-			{chats.map(({ session, name, mark, touchedAt, ask, facts }) => (
+			{chats.map(({ session, name, mark, touchedAt, ask, facts, snoozed }) => (
 				<div key={session} className={styles.card}>
 					<a
 						className={styles.chatLink}
@@ -98,11 +100,13 @@ export function ChatCards({ chats }: { chats: readonly Chat[] }) {
 								type="button"
 								onClick={() => void write({ ...facts, row: session }, mark === "unread" ? "read" : "unread")}
 							>
-								{label(mark === "unread" ? "read" : "markUnread")}
+								{label(snoozed ? "wake" : mark === "unread" ? "read" : "markUnread")}
 							</button>
-							<button type="button" onClick={() => void write({ ...facts, row: session }, "snooze")}>
-								{label("snooze")}
-							</button>
+							{ask === undefined && facts.attention !== "needs-you" && (
+								<button type="button" onClick={() => void write({ ...facts, row: session }, "snooze")}>
+									{label(snoozed ? "reschedule" : "snooze")}
+								</button>
+							)}
 						</div>
 					)}
 				</div>

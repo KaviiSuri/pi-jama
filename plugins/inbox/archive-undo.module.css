@@ -1,0 +1,32 @@
+.toast {
+	position: fixed;
+	inset-block-end: 1rem;
+	inset-inline-start: 1rem;
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	max-inline-size: min(26rem, calc(100vw - 2rem));
+	box-sizing: border-box;
+	padding: 0.55rem 0.8rem;
+	background: var(--semantic-color-background-surface, Canvas);
+	border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+	border-radius: 0.6rem;
+	box-shadow: 0 3px 14px #0002;
+	font: var(--semantic-typography-ui-secondary);
+}
+.toast span {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.toast button {
+	background: none;
+	border: none;
+	color: var(--semantic-color-icon-information);
+	cursor: pointer;
+	font: inherit;
+}
+.toast button:hover {
+	text-decoration: underline;
+}

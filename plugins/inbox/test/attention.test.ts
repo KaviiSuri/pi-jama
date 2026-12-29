@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { Attention, type Facts, group, override, reminder, status } from "../attention.ts";
+import { Attention, canUndo, type Facts, group, override, reminder, status, wakeOrder } from "../attention.ts";
 
 const chat: Facts = { summary: { answeredAt: 42 }, marks: {}, attention: "none" };
 function marked(until: number) {
@@ -33,4 +33,25 @@ it("keeps decisions intact and excludes them, failures, snoozes and progress fro
 	const groups = group(rows, requests, (r) => r.kind);
 	assert.deepEqual(groups, { unread: [rows[1]], failed: [rows[2]], snoozed: [rows[4]] });
 	assert.equal(requests.length, 3);
+});
+it("surfaces requests and refuses stale snooze undo", () => {
+	const row = marked(100);
+	const undo = { id: "chat", until: 100, previous: undefined, answerAt: 42 };
+	assert.equal(canUndo(row, undo, 90), true);
+	for (const changed of [
+		marked(101),
+		marked(0),
+		{ ...row, summary: { answeredAt: 45 } },
+		{ ...row, attention: "needs-you" as const },
+	])
+		assert.equal(canUndo(changed, undo, 90), false);
+	assert.equal(canUndo(row, undo, 100), false);
+	assert.equal(status({ ...row, attention: "needs-you" }, "unread", 90), "unread");
+	const waiting = { ...row, row: "one" };
+	const another = { ...marked(95), row: "two" };
+	const earlier = { ...marked(92), row: "three" };
+	const groups = group([waiting, another, earlier], [{ conversation: { session: "one" } }], (r) =>
+		status(r, "idle", 90),
+	);
+	assert.deepEqual(groups.snoozed.sort(wakeOrder), [earlier, another]);
 });

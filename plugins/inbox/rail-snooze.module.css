@@ -1,0 +1,13 @@
+/* Hide the whole item, including its menu and status. Keep the native pin and
+   never hide a parent place just because one of its children is snoozed. */
+[data-coding-places] [data-coding-item-of="session"]:has(a[data-inbox-mark="snoozed"]),
+[data-coding-pinned-item]:has(a[data-inbox-mark="snoozed"]) {
+	display: none;
+}
+
+/* Keep the section when a trailing More item can reveal additional pins. */
+[data-coding-pinned]:has([data-coding-pinned-item]):not(
+		:has(li:not([data-coding-pinned-item]), a[data-coding-row]:not([data-inbox-mark="snoozed"]))
+	) {
+	display: none;
+}

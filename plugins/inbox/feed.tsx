@@ -1,11 +1,12 @@
 import type { SelectionRow, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { createPortal, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { markOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { answer, group, reminder, status } from "./attention.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { answer, canUndo, group, reminder, type SnoozeUndo, status, wakeOrder } from "./attention.ts";
 import styles from "./inbox.module.css";
-import { type Action, useClock, useMarks } from "./marks.ts";
+import { type Action, snoozeEvent, useClock, useMarks } from "./marks.ts";
 import { messages } from "./messages.ts";
+import { wakeLabel } from "./picker.tsx";
 import { useRequests } from "./requests.ts";
 import { useSessions } from "./sessions.ts";
 import { useInboxTarget } from "./target.ts";
@@ -22,6 +23,8 @@ function follow(fn: () => void) {
 }
 type Feed = {
 	ready: boolean;
+	snoozed: Row[];
+	asked: Set<string | undefined>;
 	byId: Map<string, Row>;
 	now: number;
 	count: number | undefined;
@@ -46,7 +49,9 @@ export function can(id: string, action: Action) {
 		? kind === "idle" || kind === "snoozed"
 		: action === "read"
 			? kind === "unread" || kind === "snoozed"
-			: kind === "unread" || kind === "idle";
+			: !current.asked.has(id) &&
+				row.attention !== "needs-you" &&
+				(kind === "unread" || kind === "idle" || kind === "snoozed");
 }
 export async function change(id: string, action: Action) {
 	const row = current?.byId.get(id);
@@ -64,10 +69,13 @@ export function FeedHold() {
 	const feed = useMemo(() => {
 		const now = tick;
 		const groups = group(sessions, requests ?? [], (row) => state(row, now));
+		groups.snoozed.sort(wakeOrder);
+		const asked = new Set<string | undefined>(requests?.map((r) => r.conversation?.session));
 		const count = requests === undefined ? undefined : requests.length + groups.failed.length + groups.unread.length;
 		return {
 			byId: new Map<string, Row>(sessions.map((row) => [row.row, row])),
 			now,
+			asked,
 			count,
 			change: write,
 			ready,
@@ -76,13 +84,25 @@ export function FeedHold() {
 	}, [tick, sessions, requests, write, ready]);
 	const rail = useMemo(() => {
 		const marks = new Map<string, string>();
-		for (const row of sessions) {
-			const kind = state(row, tick);
-			if (kind === "snoozed" || (kind === "unread" && markOf(row) === "idle")) marks.set(row.row, kind);
+		for (const row of feed.snoozed) marks.set(row.row, "snoozed");
+		for (const row of feed.unread) {
+			if (markOf(row) === "idle") marks.set(row.row, "unread");
 		}
 		return marks;
-	}, [sessions, tick]);
+	}, [feed]);
 	const target = useInboxTarget(rail);
+	const [undo, setUndo] = useState<SnoozeUndo>();
+	useEffect(() => {
+		const receive = (event: Event) => setUndo((event as CustomEvent<SnoozeUndo>).detail);
+		window.addEventListener(snoozeEvent, receive);
+		return () => window.removeEventListener(snoozeEvent, receive);
+	}, []);
+	useEffect(() => {
+		if (!undo) return;
+		const timer = setTimeout(() => setUndo(undefined), 7000);
+		return () => clearTimeout(timer);
+	}, [undo]);
+	const last = undo && feed.byId.get(undo.id);
 	useLayoutEffect(() => {
 		publish(feed);
 	}, [feed]);
@@ -119,6 +139,25 @@ export function FeedHold() {
 	}, []);
 	return (
 		<>
+			{undo &&
+				last &&
+				!feed.asked.has(last.row) &&
+				canUndo(last, undo, tick) &&
+				createPortal(
+					<div aria-live="polite" className={styles.undo}>
+						{t("snoozed")} · {wakeLabel(undo.until)}{" "}
+						<button
+							type="button"
+							onClick={() => {
+								setUndo(undefined);
+								if (canUndo(last, undo, Date.now())) void write(last, { restore: undo.previous });
+							}}
+						>
+							{t("undo")}
+						</button>
+					</div>,
+					document.body,
+				)}
 			{error &&
 				createPortal(
 					<button type="button" aria-live="assertive" className={styles.error} onClick={() => setError(false)}>
@@ -140,52 +179,58 @@ export function FeedHold() {
 	);
 }
 
-function Section({ title, rows, action }: { title: string; rows: Row[]; action?: Action }) {
+export function SnoozedRail() {
+	const feed = useFeed();
+	const { t } = useMessages(messages);
+	if (!feed?.snoozed.length) return null;
+	return (
+		<details className={styles.shelf}>
+			<summary>
+				{t("snoozed")} · {feed.snoozed.length}
+			</summary>
+			<Section title={t("snoozed")} rows={feed.snoozed} action="unread" rail />
+		</details>
+	);
+}
+
+function Section({ title, rows, action, rail }: { title: string; rows: Row[]; action?: Action; rail?: boolean }) {
 	const links = useLinks();
 	const write = useFeed()?.change;
-	const { t, locale } = useMessages(messages);
+	const { t } = useMessages(messages);
 	if (!rows.length || !write) return null;
 	return (
 		<section className={styles.section} aria-label={title}>
-			<div className={styles.heading}>
-				<strong>
-					{title} · {rows.length}
-				</strong>
-				{action === "read" && (
-					<button
-						type="button"
-						onClick={async () => {
-							for (const row of rows) await write(row, "read");
-						}}
-					>
-						{t("allRead")}
-					</button>
-				)}
-			</div>
+			{!rail && (
+				<div className={styles.heading}>
+					<strong>
+						{title} · {rows.length}
+					</strong>
+					{action === "read" && (
+						<button
+							type="button"
+							onClick={async () => {
+								for (const row of rows) await write(row, "read");
+							}}
+						>
+							{t("allRead")}
+						</button>
+					)}
+				</div>
+			)}
 			{rows.map((row) => (
 				<div className={styles.chat} key={row.row} data-inbox-chat={row.row}>
 					<a href={links.href({ kind: "workspace", workspace: row.row })}>
 						<span>{row.name}</span>
-						<small>
-							{action === "unread" ? (
-								new Date(reminder(row) ?? 0).toLocaleString(locale, {
-									weekday: "short",
-									hour: "numeric",
-									minute: "2-digit",
-								})
-							) : (
-								<TimeAgo at={row.touchedAt} />
-							)}
-						</small>
+						<small>{action === "unread" ? wakeLabel(reminder(row) ?? 0) : <TimeAgo at={row.touchedAt} />}</small>
 					</a>
 					{action && (
 						<button type="button" onClick={() => void change(row.row, action)}>
 							{action === "read" ? t("read") : t("wake")}
 						</button>
 					)}
-					{action === "read" && (
+					{action && (
 						<button type="button" onClick={() => void change(row.row, "snooze")}>
-							{t("snooze")}
+							{t(action === "read" ? "snooze" : "reschedule")}
 						</button>
 					)}
 				</div>
@@ -202,18 +247,20 @@ export function HeaderActions({ session }: { session: string }) {
 	useEffect(() => {
 		if (!row || !feed?.ready || opened.current === session) return;
 		opened.current = session;
-		if (reminder(row) !== undefined && can(session, "read")) void change(session, "read");
+		if (reminder(row) !== undefined && state(row, Date.now()) === "unread" && can(session, "read"))
+			void change(session, "read");
 	}, [row, session, feed?.ready]);
 	if (!row || (!can(session, "read") && !can(session, "unread"))) return null;
-	const action = can(session, "read") ? "read" : "unread";
+	const snoozed = state(row, Date.now()) === "snoozed";
+	const action = !snoozed && can(session, "read") ? "read" : "unread";
 	return (
 		<span className={styles.controls}>
 			<button type="button" onClick={() => void change(session, action)}>
-				{action === "read" ? t("read") : t("markUnread")}
+				{snoozed ? t("wake") : action === "read" ? t("read") : t("markUnread")}
 			</button>
 			{can(session, "snooze") && (
 				<button type="button" onClick={() => void change(session, "snooze")}>
-					{t("snooze")}
+					{t(snoozed ? "reschedule" : "snooze")}
 				</button>
 			)}
 		</span>

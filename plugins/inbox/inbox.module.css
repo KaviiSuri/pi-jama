@@ -103,9 +103,6 @@
 	z-index: 1000;
 }
 @media (width < 48rem) {
-	.controls button + button {
-		display: none;
-	}
 	.chat {
 		flex-wrap: wrap;
 	}
@@ -126,4 +123,53 @@
 	block-size: 0.5rem;
 	border-radius: 50%;
 	background: var(--semantic-color-icon-information);
+}
+.shelf {
+	margin-inline: 0.5rem;
+	font: var(--semantic-typography-ui-secondary);
+}
+.shelf summary {
+	cursor: pointer;
+	padding: 0.55rem 0.25rem;
+	color: var(--semantic-color-text-secondary);
+}
+.shelf .section {
+	margin: 0;
+}
+.shelf .chat {
+	flex-wrap: wrap;
+	gap: 0 0.65rem;
+}
+.shelf .chat a {
+	flex-basis: 100%;
+}
+.shelf .chat a span {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.controls {
+	flex-wrap: wrap;
+}
+.undo {
+	position: fixed;
+	bottom: 1rem;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 1000;
+	background: Canvas;
+	color: CanvasText;
+	border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	border-radius: 0.6rem;
+	padding: 0.6rem 1rem;
+	box-shadow: 0 0.2rem 1rem #0002;
+	font: var(--semantic-typography-ui-secondary);
+}
+.undo button {
+	cursor: pointer;
+	margin-inline-start: 0.75rem;
+	color: var(--semantic-color-icon-information);
+	border: none;
+	background: transparent;
+	font: inherit;
 }

@@ -27,6 +27,7 @@ export function reminder(row: Facts): number | undefined {
 export type Status = "failed" | "working" | "unread" | "idle";
 export function status(row: Facts, native: Status, now: number): Status | "snoozed" {
 	if (native === "failed" || native === "working") return native;
+	if (row.attention === "needs-you") return native;
 	const until = reminder(row);
 	return until === undefined ? native : until > now ? "snoozed" : "unread";
 }
@@ -43,4 +44,13 @@ export function group<T extends { row: string }>(
 		if (kind !== "idle" && kind !== "working") groups[kind].push(row);
 	}
 	return groups;
+}
+
+export function wakeOrder(a: Facts, b: Facts) {
+	return (reminder(a) ?? Infinity) - (reminder(b) ?? Infinity);
+}
+
+export type SnoozeUndo = { id: string; until: number; previous: number | undefined; answerAt: number };
+export function canUndo(row: Facts, undo: SnoozeUndo, now: number) {
+	return answer(row) === undo.answerAt && reminder(row) === undo.until && undo.until > now && row.attention === "none";
 }

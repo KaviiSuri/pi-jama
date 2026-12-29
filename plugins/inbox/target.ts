@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import "./rail-snooze.module.css";
 
 const empty = "[data-coding-inbox-empty]";
 const anchor = `[data-coding-inbox-list], ${empty}`;
@@ -75,7 +76,7 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>): HTMLElement 
 		observer.observe(document.body, {
 			childList: true,
 			subtree: true,
-			attributeFilter: ["aria-selected", "aria-controls", "hidden", "inert", "data-coding-split"],
+			attributeFilter: ["aria-selected", "aria-controls", "hidden", "inert", "data-coding-split", "data-coding-row"],
 		});
 		sync();
 		return () => {

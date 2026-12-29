@@ -3,15 +3,25 @@ import { CheckRow, InboxIcon, pageHold, requestForm } from "@earendil-works/pi-r
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { homePart } from "@earendil-works/pi-roam/v1/web/home";
+import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
+import { ArchiveUndo } from "./archive-undo.tsx";
 import { AskForm } from "./ask-form.tsx";
 import { Ask, AskTools, SWITCHES } from "./contract.ts";
-import { can, change, FeedHold, HeaderActions } from "./feed.tsx";
+import { can, change, FeedHold, HeaderActions, SnoozedRail } from "./feed.tsx";
 import { messages } from "./messages.ts";
+import { SnoozeSettings } from "./picker.tsx";
 import { inboxPlugin } from "./plugin.ts";
 import { InboxRow, InboxTile } from "./row.tsx";
 export default defineFacet((_host, self) => {
 	pageHold(self, FeedHold);
+	pageHold(self, ArchiveUndo);
+	preferenceSection(self, {
+		name: "snooze",
+		title: messages.message("presets"),
+		icon: InboxIcon,
+		component: SnoozeSettings,
+	});
 	// Coding's own session frame has no header slot; placed frames do.
 	composerPart(self, {
 		slot: "below",
@@ -30,7 +40,10 @@ export default defineFacet((_host, self) => {
 			run: async (row) => change(row.workspace, action),
 		})),
 	);
-	collect(self, CodingRailSections, [{ slot: "header", part: inboxPlugin.id("row"), order: 1, component: InboxRow }]);
+	collect(self, CodingRailSections, [
+		{ slot: "header", part: inboxPlugin.id("row"), order: 1, component: InboxRow },
+		{ slot: "body", part: inboxPlugin.id("snoozed"), order: 80, component: SnoozedRail },
+	]);
 	homePart(self, { slot: "tile", part: inboxPlugin.id("tile"), component: InboxTile });
 	requestForm(self, Ask, AskForm, { icon: InboxIcon });
 	switchesPage(self, AskTools, {

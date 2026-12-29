@@ -3,7 +3,9 @@ import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import { useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { markOf } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useCallback, useEffect, useState } from "react";
-import { Attention, answer, type Facts, override, reminder } from "./attention.ts";
+import { Attention, answer, type Facts, override, reminder, type SnoozeUndo } from "./attention.ts";
+import { pickSnooze } from "./picker.tsx";
+export const snoozeEvent = "kavii.inbox.snoozed";
 export type Action = "read" | "unread" | "snooze";
 type Row = Facts & { row: WorkspaceId };
 export function useMarks() {
@@ -12,7 +14,9 @@ export function useMarks() {
 	const { overlap } = useAction(held);
 	const [error, setError] = useState(false);
 	const write = useCallback(
-		async (row: Row, action: Action) => {
+		async (row: Row, action: Action | { restore: number | undefined }) => {
+			const until = action === "snooze" ? await pickSnooze() : undefined;
+			if (action === "snooze" && (until === undefined || until <= Date.now())) return;
 			if (!held) {
 				setError(true);
 				return;
@@ -20,12 +24,22 @@ export function useMarks() {
 			const result = await overlap(async (ctx) => {
 				const set = (mark: string, value: string | number) =>
 					held.plain.set({ workspace: row.row, row: row.row, mark, value }, ctx);
-				if (action === "read") {
+				if (typeof action === "object") {
+					await set(Attention.name, action.restore === undefined ? "" : override(row, action.restore));
+				} else if (action === "read") {
 					if (markOf(row) === "unread") await set(ReadAt.name, answer(row));
 					if (reminder(row) !== undefined) await set(Attention.name, "");
-				} else await set(Attention.name, override(row, action === "snooze" ? Date.now() + 3600000 : 0));
+				} else await set(Attention.name, override(row, until ?? 0));
 			});
 			if (result.kind !== "done") setError(true);
+			else if (until !== undefined) {
+				// Tasks and Inbox can run in separate plugin bundles. The page hold owns Undo.
+				window.dispatchEvent(
+					new CustomEvent<SnoozeUndo>(snoozeEvent, {
+						detail: { id: row.row, until, previous: reminder(row), answerAt: answer(row) },
+					}),
+				);
+			}
 		},
 		[held, overlap],
 	);
@@ -41,8 +55,15 @@ export function useClock(sessions: readonly Facts[]) {
 			if (until !== undefined && until > tick) next = Math.min(next, until);
 		}
 		if (!Number.isFinite(next)) return;
-		const timer = setTimeout(() => wake(Date.now()), Math.min(2147483647, Math.max(0, next - Date.now())));
-		return () => clearTimeout(timer);
+		const refresh = () => wake(Date.now());
+		window.addEventListener("pageshow", refresh);
+		document.addEventListener("visibilitychange", refresh);
+		const timer = setTimeout(refresh, Math.min(2147483647, Math.max(0, next - Date.now())));
+		return () => {
+			clearTimeout(timer);
+			window.removeEventListener("pageshow", refresh);
+			document.removeEventListener("visibilitychange", refresh);
+		};
 	}, [sessions, tick]);
 	return tick;
 }
