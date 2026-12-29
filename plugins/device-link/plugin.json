@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.device-link",
+	"version": "0.1.0",
+	"title": "Device link",
+	"description": "Open a one-time device link inside a signed-out Pi web app.",
+	"requires": ["pi.sign-in"]
+}

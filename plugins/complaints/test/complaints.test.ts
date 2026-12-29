@@ -3,8 +3,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
-import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { makeThing, makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
+	ids,
 	owner as machineOwner,
 	type PagePerson,
 	TEST_MODEL_PROVIDER,
@@ -35,7 +38,7 @@ afterEach(async () => {
 	}
 });
 
-const NS = "tools.kavii__complaints__tools__";
+const NS = "tools.kavii__complaints__triage__";
 /** A turn of the agent that runs `code`; what the code returned. */
 async function run(code: string): Promise<string> {
 	h.respond([
@@ -50,6 +53,24 @@ const asOwner = async <T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promis
 	(await t.client(owner, context)).root(fn, context);
 
 it("counts complaints about the same thing together, and a fix leaves what came in after it was looked at", async () => {
+	const boxId = await t.host.root(
+		async (ctx) =>
+			(
+				await makeThing(
+					await ctx.get(Things, {}),
+					ComplaintTools,
+					{
+						workspace: h.workspace,
+						name: "Complaint box",
+						input: { disabled: [] },
+						by: { kind: "person", person: owner.person },
+					},
+					ctx,
+				)
+			).thing,
+		context,
+	);
+	await h.held(boxId, () => true, context);
 	const complain = (about: string, problem: string, cost: string) =>
 		`await ${NS}complain(${JSON.stringify({ about, problem, cost })});`;
 	const listed = await run(
@@ -89,7 +110,34 @@ it("says nothing about complaining where the tool is switched off", async () => 
 		return (await makeThing(await ctx.get(Things, {}), ComplaintTools, asked, ctx)).thing;
 	}, context);
 	await h.held(thing, () => true, context);
-	assert.match(await run(`return Object.keys(tools).includes("kavii__complaints__tools__list");`), /true/);
+	assert.match(await run(`return Object.keys(tools).includes("kavii__complaints__triage__list");`), /true/);
 	assert.ok(prompt().length > 0);
 	assert.doesNotMatch(prompt(), /gets in your way/);
+});
+
+it("submits from outside Ops without exposing triage with the box only in Ops", async () => {
+	await t.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId;
+		const from = await things.pi({}, ctx);
+		const by = { kind: "person", person: owner.person } as const;
+		const { workspace } = await makeWorkspace(
+			things,
+			Project,
+			{ workspace: from, name: "Ops", input: { folder: ids.folder(ROOT), machine }, by },
+			ctx,
+		);
+		await makeThing(things, ComplaintTools, { workspace, name: "Complaint box", input: { disabled: [] }, by }, ctx);
+	}, context);
+	const result = await run(
+		`await ${NS}complain({about:"outside",problem:"test",cost:"detour"}); return Object.keys(tools).filter(k=>k.startsWith("kavii__complaints__"));`,
+	);
+	assert.match(result, /triage__complain/);
+	assert.doesNotMatch(result, /triage__(list|fix)/);
+	assert.match(prompt(), /gets in your way/);
+	await asOwner(async (ctx) => {
+		const box = await ctx.get(Box, {});
+		const open = await until(box.open, (rows) => rows.length === 1, within("submitted", ctx));
+		assert.equal(open[0]?.about, "outside");
+	});
 });

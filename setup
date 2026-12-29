@@ -15,11 +15,22 @@ echo "2/4 The task board (Kanbanestrator with our changes) and the outside plugi
 bin/board get
 bin/vendor
 oddship="$(bin/oddship)"
+# SuperDAO Automations has its own locked dependencies. Install only that folder.
+t3="$PWD/local/t3"
+revision=908adc502d54bd1f9b00f56f9bd892443086f837
+if [ ! -d "$t3/.git" ]; then
+    git clone --no-checkout --filter=blob:none --sparse https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins "$t3"
+    git -C "$t3" sparse-checkout set automations
+    git -C "$t3" checkout --detach "$revision"
+fi
+[ "$(git -C "$t3" rev-parse HEAD)" = "$revision" ] || { echo "Unexpected SuperDAO revision in $t3"; exit 1; }
+(cd "$t3/automations" && mise exec -- npm ci --ignore-scripts --no-audit --no-fund)
 echo "3/4 The Pi"
 bin/pi-roam start --port "$port" >/dev/null
 mise exec -- node scripts/install-folder.mjs "$PWD"
 bin/pi-roam plugin off edgardo.genui
 mise exec -- node scripts/install-folder.mjs "$oddship"
+mise exec -- node scripts/install-folder.mjs "$t3/automations"
 grep -vE '^\s*(#|$)' plugins.txt | while read -r source; do bin/pi-roam plugin install "$source" --yes </dev/null | tail -1; done
 bin/pi-roam apply | tail -1
 echo "4/4 Model, home screen, instructions"

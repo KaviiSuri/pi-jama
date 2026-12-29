@@ -43,7 +43,7 @@ Questions, reviews, failures that three retries didn't fix, work the lead didn't
 
 ## Complaints
 
-Every agent can say what in this setup got it stuck, confused it or was missing (`kavii__complaints__tools__complain`); it doesn't wait for an answer. *Complaints* in the sidebar counts them together by what they are about, what most chats ran into first, with links to those chats. *Mark as fixed* closes what I have seen; one that comes in later says that it came back. In any chat, "look at the complaints" lets an agent read them, and mark them once their cause is gone. The tool can be switched off for a place, and its lines in the prompt go with it.
+Agents can report setup problems with `kavii__complaints__triage__complain` without access to Ops. The reports share one store. Put **Complaint box** in Ops to give its agents the read and resolve tools. **Complaints** groups reports by subject and links back to the chats. *Mark as fixed* closes only the reports already seen. The Complaints and Skill library pages are movable: on a new Pi, make them with the respective dashboard tools in the workspace you choose.
 
 ## What is here
 
@@ -59,7 +59,7 @@ Every agent can say what in this setup got it stuck, confused it or was missing 
 | `plugins/look` | Tokyo Night and Haze |
 | `derived/` | The task board: our changes to Kanbanestrator, see below |
 | `vendor.txt` | Single folders of other people's plugins, pinned: generative UI, worktrees for chats, Mac alerts, annotations, secrets, archive suggestions, chat names, Ardia, pull requests, Neovim |
-| `plugins.txt` | Whole plugin repositories, pinned: Claude through the Claude Code sign-in; Automations |
+| `plugins.txt` | Whole plugin repositories, pinned: Claude through the Claude Code sign-in |
 | `config/where.md`, `tracker.md` | What every agent is told besides my global `AGENTS.md`; how skills use Tasks |
 | `config/hooks` | Setup scripts for new worktrees, see below |
 
@@ -95,7 +95,7 @@ Work on it in `derived/board` (a clone of its own), commit there, then `bin/boar
 | [Auto title](https://github.com/narumiruna/pi-roam-plugins) (MIT) | all | One model request after each reply. Our prompt keeps the title unless an unrelated topic makes it misleading. with the chat's own model. Only replaces the first-message name or one it gave. The board reads that name, so a chat it named still becomes Lead |
 | [Ardia](https://github.com/dbachelder/pi-roam-ardia) (MIT) | how it runs programs, who is let in, the live socket, the agent's tools | Drives a real, signed-in tab through the `ardia` command. Only a person can pick the tab; only the owner's own sessions get it. *Pause Pi* keeps the agent off, reading included. It asks before buying or sending only because it is told to |
 | [Pull requests](https://github.com/Yoliani/pi-roam-stack) (MIT) | its GitHub calls, linking, Watch, the parts on the page | Reads GitHub through `gh`, never writes. Used without `web.tsx`: `plugins/pulls` puts it in chats only, as the board does this work in tasks |
-| [Automation](https://github.com/badlogic/pi-roam-automation) (MIT) by Mario Zechner | all but its texts and tests | An automation is a thing in a session and wakes that session's agent, on a timer (at least 15 minutes apart) or once; a reminder is a one-off. No network, programs or files, only its own table. An agent makes one without asking, in its own session alone, at most 20 there |
+| [SuperDAO Automations](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins/tree/main/automations) (MIT) | pinned in `setup` under `local/t3` | Schedules, webhooks and watched folders can start a fresh session or reuse one. Only the automations folder is installed. |
 | [Neovim](https://github.com/LittleJianCH/pi-nvim) (**no license**) | server, processes, config sync, its build script | Personal use only, never published; it is in `vendor/`, outside git. Runs `nvim --embed` with `~/.config/nvim` as it is. *Sync config* writes to `~/.config/pi-nvim` on the machine picked, only when pressed. Quit it before updating plugins: that ends the process |
 
 ## Changing things

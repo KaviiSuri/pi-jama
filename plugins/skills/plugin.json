@@ -5,5 +5,5 @@
 	"title": "Skill library",
 	"description": "Review skills.sh packages and manage skills on This device, globally or in a project.",
 	"icon": "build",
-	"requires": ["pi.prompt", "pi.coding", "pi.sessions"]
+	"requires": ["pi.harness", "pi.prompt", "pi.coding", "pi.sessions"]
 }

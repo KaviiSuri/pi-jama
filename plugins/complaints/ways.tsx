@@ -3,18 +3,18 @@
 import { Button } from "@earendil-works/elanor-react";
 import { PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
-import { type Target, useHeld, useLinks, useMessages, useThings, WarningIcon } from "@earendil-works/pi-roam/v1/web";
+import { type Target, useHeld, useLinks, useMessages, useSelection, WarningIcon } from "@earendil-works/pi-roam/v1/web";
 import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
 import type { HomeTileProps, PixelGlyph } from "@earendil-works/pi-roam/v1/web/home";
 import { type ComponentProps, useLayoutEffect, useMemo } from "react";
-import { Box, ComplaintsPage, groupsOf } from "./contract.ts";
+import { Box, ComplaintPages, groupsOf } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { OpenCount } from "./page.tsx";
 
 /** The page, for those who may read the box. */
 function usePage(): { readonly target: Target; readonly count: number } | undefined {
 	const box = useHeld(Box, {}, ["open"]);
-	const things = useThings(PI_WORKSPACE, { kind: ComplaintsPage, from: "here" });
+	const things = useSelection(ComplaintPages, { workspace: PI_WORKSPACE, screen: ComplaintPages.name });
 	const open = box.kind === "ready" ? box.held.data.open : undefined;
 	const row = things.kind === "ready" ? things.rows[0] : undefined;
 	return useMemo(
@@ -22,7 +22,7 @@ function usePage(): { readonly target: Target; readonly count: number } | undefi
 			open === undefined || row === undefined
 				? undefined
 				: {
-						target: { kind: "thing", workspace: PI_WORKSPACE, thing: row.thing },
+						target: { kind: "thing", workspace: row.parent!, thing: row.row },
 						count: groupsOf(open).length,
 					},
 		[open, row],

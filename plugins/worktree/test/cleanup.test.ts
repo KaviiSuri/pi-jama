@@ -141,3 +141,18 @@ it("isn't safe while a chat that isn't archived works there", async () => {
 	await assert.rejects(remove(row!, false), /errorNotSafe/);
 	assert.ok(existsSync(path));
 });
+
+it("reopens the moved page instead of creating another one in Global", async () => {
+	const client = await t.client(owner, context);
+	const open = () => client.root(async (ctx) => (await ctx.get(Cleanup, {})).page({}, ctx), context);
+	const first = await open();
+	await client.root(
+		async (ctx) =>
+			(await ctx.get(Workspace, { workspace: project })).moveThing!(
+				{ from: first.workspace, thing: first.page },
+				ctx,
+			),
+		context,
+	);
+	assert.deepEqual(await open(), { workspace: project, page: first.page });
+});

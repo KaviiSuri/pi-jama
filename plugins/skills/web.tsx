@@ -7,7 +7,7 @@ import {
 	useAction,
 	useHeld,
 	useLinks,
-	useThings,
+	useSelection,
 } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { useEffect, useState } from "react";
@@ -16,6 +16,7 @@ import {
 	type File,
 	type Hit,
 	Library,
+	LibraryPages,
 	messages,
 	Page,
 	type Place,
@@ -510,13 +511,13 @@ function Screen() {
 }
 function Shortcut() {
 	const links = useLinks();
-	const things = useThings(PI_WORKSPACE, { kind: Page, from: "here" });
+	const things = useSelection(LibraryPages, { workspace: PI_WORKSPACE, screen: LibraryPages.name });
 	const row = things.kind === "ready" ? things.rows[0] : undefined;
 	return row ? (
 		<Button
 			iconStart={<BuildIcon />}
 			hierarchy="tertiary"
-			onClick={() => links.open({ kind: "thing", workspace: PI_WORKSPACE, thing: row.thing })}
+			onClick={() => links.open({ kind: "thing", workspace: row.parent!, thing: row.row })}
 		>
 			Skill library
 		</Button>

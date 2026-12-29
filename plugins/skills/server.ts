@@ -14,7 +14,7 @@ import { admitOwner, OneThing, ServerRuntime, serveSelections, thingServer } fro
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import type { Root } from "../../lib/option-server.ts";
 import { preview, search } from "./catalog.ts";
-import { Library, messages, Page, skills } from "./contract.ts";
+import { Library, LibraryPages, messages, Page, skills } from "./contract.ts";
 import { list, mutate, readSkill } from "./library.ts";
 
 const Projects = skills.selection("projects", { kinds: [Project], depth: "below", sort: [] });
@@ -49,7 +49,7 @@ async function checked<T>(fn: () => Promise<T>) {
 	}
 }
 export default defineFacet((host) => {
-	serveSelections(host, [Projects]);
+	serveSelections(host, [Projects, LibraryPages]);
 	thingServer(host, Page, { implement: () => ({}) });
 	const home = homedir();
 
