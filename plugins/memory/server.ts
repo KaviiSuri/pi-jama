@@ -1,13 +1,13 @@
 import type { Reference } from "@earendil-works/pi-roam/v1";
 import {
 	allow,
-	BACKGROUND_CONTEXT,
 	type Context,
 	type Ctx,
 	constant,
 	defineFacet,
 	deny,
 	invalid,
+	type KindName,
 	type PersonId,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
@@ -30,18 +30,25 @@ import {
 	serveSelections,
 	Things,
 	thingServer,
-	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Desk, type Hit, Library, memory, messages, names, Page, Pages, Tools } from "./contract.ts";
 import { changeId, MemoryDesk } from "./desk.ts";
 import { type ChangeView, type NoteView, type Outcome, OwnMemory, type QuestionView } from "./own.ts";
+import { botScope, isBot } from "./scope.ts";
 import { Conflict, type Store } from "./store.ts";
 import { documents, withVault } from "./vault.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
-const Projects = memory.selection("projects", { kinds: [Project], depth: "below", sort: [] });
+// Optional kavii.bots workspace token. No import or installation requirement.
+const Bot = { name: "kavii.bots.bot" as KindName };
+function placeOf({ row, kind, name }: { row: string; kind: string; name: string }) {
+	return kind === Bot.name
+		? { id: botScope(row), name: `Bot · ${name} · ${row.slice(-8)}` }
+		: { id: String(row), name };
+}
+const Projects = memory.selection("projects", { kinds: [Project, Bot], depth: "below", sort: [] });
 const switches = memory.thingValue(Tools, "switches", switchesValue(names));
 async function projects(root: Root) {
 	const all = await root.get(SelectionList, { workspace: PI_WORKSPACE, selection: Projects.name, screen: uuidv7() });
@@ -49,7 +56,7 @@ async function projects(root: Root) {
 	watch.start(async () => {});
 	try {
 		while (watch.value.moreAfter) await all.more(root);
-		return watch.value.rows.map(({ row, name }) => ({ id: String(row), name }));
+		return watch.value.rows.map(placeOf);
 	} finally {
 		await watch.stop();
 	}
@@ -81,12 +88,15 @@ async function scope(session: SessionId, root: Root) {
 	)
 		throw Error("Memory requires Work on This device.");
 	let workspace: WorkspaceId | null = session;
+	let project = "";
 	while (workspace && workspace !== PI_WORKSPACE) {
-		if ((await root.get(WorkspaceKindOf, { workspace })).kind.value === Project.name) return String(workspace);
 		const place: Reference<typeof Workspace> = await root.get(Workspace, { workspace });
-		workspace = (await until(place.info, () => true, root)).parent;
+		const info = await until(place.info, () => true, root);
+		if (info.kind === Bot.name) return botScope(workspace);
+		if (info.kind === Project.name && !project) project = String(workspace);
+		workspace = info.parent;
 	}
-	return "";
+	return project;
 }
 const listeners = new Map<string, () => void>();
 function use<T>(dir: string, person: PersonId, fn: (store: Store) => T) {
@@ -131,9 +141,19 @@ export default defineFacet((host) => {
 					problem.set("Cannot read local memory. Check the private directory and backup.");
 				}
 			};
+			const selection = self.get(SelectionList, {
+				workspace: PI_WORKSPACE,
+				selection: Projects.name,
+				screen: uuidv7(),
+			});
+			self.on(selection.list, async ({ value }, ctx) => {
+				places = value.rows.map(placeOf);
+				refresh();
+				if (value.moreAfter) await selection.more(ctx);
+			});
 			self.open(
-				async () => {
-					places = await runtime.value.host.root(projects, BACKGROUND_CONTEXT);
+				async (ctx) => {
+					places = await runtime.value.host.root(projects, ctx);
 					refresh();
 					const notify = () => refresh();
 					listeners.set(principal.person, notify);
@@ -215,7 +235,11 @@ export default defineFacet((host) => {
 					// Memories outlive a removed project. Keep them available to the owner for review or deletion.
 					const known = new Set(places.map((p) => p.id));
 					for (const id of await run((s) => s.projectIds()))
-						if (!known.has(id)) places.push({ id, name: `Unavailable project · ${id.slice(-8)}` });
+						if (!known.has(id))
+							places.push({
+								id,
+								name: `Unavailable ${isBot(id) ? "bot" : "project"} · ${id.slice(-8)}`,
+							});
 					return places;
 				},
 				list: ({ project, query, offset }) => run((s) => s.list(project, query, offset, 30, false, true)),
@@ -243,14 +267,20 @@ export default defineFacet((host) => {
 		Desk,
 		({ session }, _principal, _admitted, self) => {
 			const runtime = self.registry(ServerRuntime);
-			const run = <T>(ctx: Context, fn: (s: Store, project: string, person: PersonId) => T, notify = false) =>
+			const run = <T>(
+				ctx: Context,
+				fn: (s: Store, project: string, person: PersonId) => T,
+				write?: "global" | "project",
+			) =>
 				runtime.value.host.root(async (root) => {
 					const project = await scope(session, root);
 					const person = await audience(session, root);
+					if (write === "global" && isBot(project))
+						throw invalid("args", "Global memory is read-only in bots. Use project for this bot.");
 					try {
 						return use(runtime.value.dataDir, person, (s) => fn(s, project, person));
 					} finally {
-						if (notify) listeners.get(person)?.();
+						if (write) listeners.get(person)?.();
 					}
 				}, ctx);
 			return {
@@ -263,8 +293,8 @@ export default defineFacet((host) => {
 					),
 				read: ({ id }, ctx) => run(ctx, (s, p) => s.access(p, id)),
 				history: ({ id, limit }, ctx) => run(ctx, (s, p) => ({ versions: s.agentHistory(p, id, limit) })),
-				update: (args, ctx) => run(ctx, (s, p) => s.revise(p, args, session), true),
-				forget: (args, ctx) => run(ctx, (s, p) => s.revise(p, args, session), true),
+				update: (args, ctx) => run(ctx, (s, p) => s.revise(p, args, session), args.scope),
+				forget: (args, ctx) => run(ctx, (s, p) => s.revise(p, args, session), args.scope),
 				remember: (args, ctx) =>
 					run(
 						ctx,
@@ -272,7 +302,7 @@ export default defineFacet((host) => {
 							if (args.scope === "project" && !p) throw Error("No current project.");
 							return s.learn(args.scope === "global" ? "" : p, args, session);
 						},
-						true,
+						args.scope,
 					),
 			};
 		},

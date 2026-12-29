@@ -126,7 +126,8 @@
 
 .row {
 	display: grid;
-	grid-template-columns: 10.5rem minmax(0, 1fr);
+	grid-template-columns: 14rem minmax(0, 1fr);
+	column-gap: var(--semantic-dimension-space-gap-small);
 	align-items: start;
 	padding: 3px var(--semantic-dimension-space-padding-small);
 	border-radius: var(--round);
@@ -146,7 +147,7 @@
 	font: inherit;
 	line-height: 1.375rem;
 	text-align: start;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 	cursor: pointer;
 }
 

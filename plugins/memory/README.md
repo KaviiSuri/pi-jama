@@ -1,12 +1,18 @@
 # Memory
 
-Open **Memory** in Coding. The Wall groups your lines by project, with global notes under About me. Open Details and history for the source session ID, reason, revisions and longer text. Change edits both summary and details. Pin gives a line priority and protects it from agent edits. Archive hides it from agents but keeps its history. Timeline can undo the latest change to each line, including archiving and settling. Still true? uses the age of the underlying claim, not a pin or undo date.
+Open **Memory** in Coding. The Wall groups your lines by bot or project, with global notes under About me. Open Details and history for the source session ID, reason, revisions and longer text. Change edits both summary and details. Pin gives a line priority and protects it from agent edits. Archive hides it from agents but keeps its history. Timeline can undo the latest change to each line, including archiving and settling. Still true? uses the age of the underlying claim, not a pin or undo date.
 
 For **permanent deletion**, open Details and history on the Wall or on an archived entry in Timeline. Choose Delete permanently and confirm. Pending alternatives appear in the warning. This removes the note, all revisions, pending and settled alternatives, usage stats and search results from the active vault. There is no Undo. It does not erase the original SQLite file, migration snapshot, separate backups, previous chat context or independent copies in Documents.md. Retire those backups separately when safe. Do not restore an old backup without reapplying deletions.
 
 Map connects names from lines such as `**Mira** (person): orders tea.` with other mentions.
 
 In a private chat say, for example, “Remember for this project that we use SQLite for fixtures.” Ask about fixtures in a fresh session of the same coding project. A session in a different project should not get that line. Global preferences follow you across projects. The agent learns in its current turn, so capture depends on it actually using the tools. Only trust confirmed writes.
+
+## Private bot chats
+
+When Bots is installed, each bot gets its own memory across private chats. The first saved line adds a **Bot · name · short ID** group to the Wall. Rename the bot or change its working folder and the group follows it. Two bots called Scout can use the same folder without sharing memories. Their files in that folder are still shared.
+
+Try “Remember that our hikes should pass a waterfall” in one bot, then ask about hikes in a new chat with that bot. Check that the other Scout does not recall the rule. Global preferences are available but read-only in bots. Edit them under **About me** or in a private non-bot chat. Memory does not import transcripts or move existing project or global entries.
 
 ## What goes into a turn
 
@@ -16,7 +22,7 @@ An identical normalized summary with matching details reuses its ID. A different
 
 ## Private files
 
-Only an admitted owner can use the page. Each agent call checks Work on This device and requires exactly one verified reader, including inherited access. The server picks that person's directory and the nearest coding project ID, never a checkout path. Shared sessions get no memory. Sharing a previously private chat cannot retract earlier context, tool results or messages.
+Only an admitted owner can use the page. Each agent call checks Work on This device and requires exactly one verified reader, including inherited access. The server picks that person's directory and the nearest bot workspace ID (`bot:<id>`), otherwise the nearest coding project ID, never a checkout path. The tools call either local scope `project`. A bot takes precedence even inside a coding project. Shared sessions get no memory. Sharing a previously private chat cannot retract earlier context, tool results or messages.
 
 Under Pi's data directory, `kavii-memory-<hex of UTF-8 person ID>.private/Memory.md` is authoritative. This is plain text, not encrypted. Never save secrets. The directory is created with mode 0700 and the file with 0600. Each Markdown bullet is a quoted summary with indented JSON metadata and details. The other sections preserve revisions, pending claims and settled alternatives for Undo. Edit through the page or tools, not by hand. The plugin rebuilds an in-memory SQLite index on open, then atomically replaces the ledger on change. This favors small personal collections: each operation reads the whole ledger. A crash can leave a `.private.lock` directory. Only remove an empty stale lock after stopping Pi and verifying no writer is running.
 

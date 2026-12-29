@@ -3,6 +3,7 @@
 
 import { withoutOrigin } from "../origin.ts";
 import type { LineView, NoteView } from "../own.ts";
+import { botRoute } from "../scope.ts";
 
 /** One remembered line. */
 export type Memory = {
@@ -90,11 +91,13 @@ export function worldOf(notes: readonly NoteView[], you: string): World {
 		);
 	const places = new Map<string, Place>();
 	const make = (from: Pick<Making, "kind" | "name" | "sort" | "about" | "note" | "names">): Making => {
-		const slug =
-			from.name
-				.toLowerCase()
-				.replace(/[^a-z0-9]+/g, "-")
-				.replace(/^-+|-+$/g, "") || "x";
+		const bot = from.note && botRoute(from.note.file);
+		const slug = bot
+			? `bot_${bot}`
+			: from.name
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/g, "-")
+					.replace(/^-+|-+$/g, "") || "x";
 		let id = slug;
 		for (let more = 2; places.has(id); more++) id = `${slug}-${more}`;
 		const made: Making = { id, memories: [], near: [], ...from };

@@ -1,6 +1,7 @@
 import type { Entry, Hit } from "./contract.ts";
 import { parseNote } from "./notes.ts";
 import type { ChangeView, NoteView, QuestionView } from "./own.ts";
+import { isBot } from "./scope.ts";
 import type { Store } from "./store.ts";
 
 const date = (time: number) => new Date(time).toLocaleDateString("sv");
@@ -35,10 +36,20 @@ export class MemoryDesk {
 	readonly current = new Map<string, Entry>();
 	constructor(s: Store, places: { id: string; name: string }[] = []) {
 		this.store = s;
-		for (const scope of ["", ...s.projectIds()]) {
-			const title = !scope
-				? "About me"
-				: (places.find((p) => p.id === scope)?.name ?? `Project · ${scope.slice(-8)}`);
+		const ids = s.projectIds();
+		const titles = new Map(places.map(({ id, name }) => [id, name]));
+		const occupied = new Set(places.filter((p) => !isBot(p.id)).map((p) => p.name));
+		// The preview, timeline and conflict badges identify groups by title. Even a
+		// matching short ID or a project named like a bot must not join two groups.
+		for (const id of ids.filter(isBot)) {
+			const label = titles.get(id) ?? `Bot · ${id.slice(-8)}`;
+			let unique = label;
+			for (let n = 2; occupied.has(unique); n++) unique = `${label} (${n})`;
+			occupied.add(unique);
+			titles.set(id, unique);
+		}
+		for (const scope of ["", ...ids]) {
+			const title = !scope ? "About me" : (titles.get(scope) ?? `Project · ${scope.slice(-8)}`);
 			const file = scope ? `Projects/${scope}.md` : "About me.md";
 			const lines: NoteView["lines"] = [];
 			for (const hit of s.list(scope, "", 0, -1, false, true)) {
@@ -94,7 +105,7 @@ export class MemoryDesk {
 				file,
 				title,
 				kind: scope ? "project" : "about",
-				folders: scope ? [scope] : [],
+				folders: isBot(scope) ? ["Private chats with this bot"] : scope ? [scope] : [],
 				used: 0,
 				limit: 0,
 				problem: "",

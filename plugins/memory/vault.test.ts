@@ -264,3 +264,24 @@ test("confirmed deletion purges active usage, history, pending and resolved rows
 	});
 	run((s) => assert.deepEqual(s.history(archived.id), []));
 });
+
+test("colliding bot labels keep distinct groups, pins, history and disputed topics after reopening", (t) => {
+	const { run } = setup(t);
+	const a = "bot:first-12345678",
+		b = "bot:second-12345678";
+	const places = [a, b, "project"].map((id) => ({ id, name: "Bot · Scout · 12345678" }));
+	const args = { scope: "project", topic: "route", summary: "Follow the river", details: "" } as const;
+	const line = run((s) => s.learn(a, args, "first"));
+	run((s) => s.learn(b, args, "second"));
+	run((s) => s.add("project", "Take the bus", ""));
+	run((s) => new MemoryDesk(s, places).edit(changeId(line), "pin"));
+	run((s) => assert.throws(() => s.learn(b, { ...args, summary: "Follow the ridge" }, "third"), Conflict));
+	run((s) => {
+		const desk = new MemoryDesk(s, places);
+		assert.equal(new Set(desk.notes.map((n) => n.title)).size, 4);
+		assert.equal(desk.questions[0].note, desk.notes.find((n) => desk.project(n.file) === b)?.title);
+		assert.match(s.prompt(a), /pinned.*Follow the river/);
+		assert.doesNotMatch(s.prompt(b), /river|ridge/);
+		assert.equal(s.agentHistory(a, line.id).length, 2);
+	});
+});
