@@ -103,7 +103,10 @@ export function ChatCards({ chats }: { chats: readonly Chat[] }) {
 								{label(snoozed ? "wake" : mark === "unread" ? "read" : "markUnread")}
 							</button>
 							{ask === undefined && facts.attention !== "needs-you" && (
-								<button type="button" onClick={() => void write({ ...facts, row: session }, "snooze")}>
+								<button
+									type="button"
+									onClick={(e) => void write({ ...facts, row: session }, "snooze", e.currentTarget)}
+								>
 									{label(snoozed ? "reschedule" : "snooze")}
 								</button>
 							)}

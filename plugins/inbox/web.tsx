@@ -10,11 +10,12 @@ import { AskForm } from "./ask-form.tsx";
 import { Ask, AskTools, SWITCHES } from "./contract.ts";
 import { can, change, FeedHold, HeaderActions, SnoozedRail } from "./feed.tsx";
 import { messages } from "./messages.ts";
-import { SnoozeSettings } from "./picker.tsx";
+import { SnoozeMenu, SnoozeSettings } from "./picker.tsx";
 import { inboxPlugin } from "./plugin.ts";
 import { InboxRow, InboxTile } from "./row.tsx";
 export default defineFacet((_host, self) => {
 	pageHold(self, FeedHold);
+	pageHold(self, SnoozeMenu);
 	pageHold(self, ArchiveUndo);
 	preferenceSection(self, {
 		name: "snooze",
@@ -37,7 +38,14 @@ export default defineFacet((_host, self) => {
 			order: 72 + i,
 			title: messages.message(action === "unread" ? "markUnread" : action),
 			appliesTo: (row) => row.kind === "workspace" && can(row.workspace, action),
-			run: async (row) => change(row.workspace, action),
+			run: async (row) => {
+				if (action !== "snooze") return change(row.workspace, action);
+				// Let the native row menu close before opening its time choices.
+				const anchor =
+					document.querySelector<HTMLElement>('[data-coding-action="kavii.inbox.snooze"]') ??
+					document.querySelector<HTMLElement>(`a[data-coding-row="${CSS.escape(row.workspace)}"]`);
+				void change(row.workspace, action, anchor ?? undefined);
+			},
 		})),
 	);
 	collect(self, CodingRailSections, [

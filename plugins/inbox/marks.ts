@@ -14,8 +14,8 @@ export function useMarks() {
 	const { overlap } = useAction(held);
 	const [error, setError] = useState(false);
 	const write = useCallback(
-		async (row: Row, action: Action | { restore: number | undefined }) => {
-			const until = action === "snooze" ? await pickSnooze() : undefined;
+		async (row: Row, action: Action | { restore: number | undefined }, anchor?: HTMLElement) => {
+			const until = action === "snooze" ? await pickSnooze(anchor) : undefined;
 			if (action === "snooze" && (until === undefined || until <= Date.now())) return;
 			if (!held) {
 				setError(true);

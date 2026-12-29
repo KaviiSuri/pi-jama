@@ -9,6 +9,7 @@ import { messages } from "./messages.ts";
 import { wakeLabel } from "./picker.tsx";
 import { useRequests } from "./requests.ts";
 import { useSessions } from "./sessions.ts";
+import { Shelf } from "./shelf.tsx";
 import { useInboxTarget } from "./target.ts";
 
 type Row = SelectionRow<WorkspaceId>;
@@ -28,7 +29,7 @@ type Feed = {
 	byId: Map<string, Row>;
 	now: number;
 	count: number | undefined;
-	change: (row: Row, action: Action) => Promise<void>;
+	change: (row: Row, action: Action, anchor?: HTMLElement) => Promise<void>;
 };
 let current: Feed | undefined;
 function publish(feed: Feed | undefined) {
@@ -53,9 +54,9 @@ export function can(id: string, action: Action) {
 				row.attention !== "needs-you" &&
 				(kind === "unread" || kind === "idle" || kind === "snoozed");
 }
-export async function change(id: string, action: Action) {
+export async function change(id: string, action: Action, anchor?: HTMLElement) {
 	const row = current?.byId.get(id);
-	if (row) await current?.change(row, action);
+	if (row) await current?.change(row, action, anchor);
 }
 
 /** One live feed for the rail, Home, conversation controls and the native waiting tab. */
@@ -131,7 +132,7 @@ export function FeedHold() {
 			const action = k === "h" ? "snooze" : can(id, "read") ? "read" : "unread";
 			if (can(id, action)) {
 				e.preventDefault();
-				void change(id, action);
+				void change(id, action, item ?? e.target);
 			}
 		}
 		document.addEventListener("keydown", key);
@@ -181,42 +182,30 @@ export function FeedHold() {
 
 export function SnoozedRail() {
 	const feed = useFeed();
-	const { t } = useMessages(messages);
-	if (!feed?.snoozed.length) return null;
-	return (
-		<details className={styles.shelf}>
-			<summary>
-				{t("snoozed")} · {feed.snoozed.length}
-			</summary>
-			<Section title={t("snoozed")} rows={feed.snoozed} action="unread" rail />
-		</details>
-	);
+	return feed?.snoozed.length ? <Shelf rows={feed.snoozed} /> : null;
 }
-
-function Section({ title, rows, action, rail }: { title: string; rows: Row[]; action?: Action; rail?: boolean }) {
+function Section({ title, rows, action }: { title: string; rows: Row[]; action?: Action }) {
 	const links = useLinks();
 	const write = useFeed()?.change;
 	const { t } = useMessages(messages);
 	if (!rows.length || !write) return null;
 	return (
 		<section className={styles.section} aria-label={title}>
-			{!rail && (
-				<div className={styles.heading}>
-					<strong>
-						{title} · {rows.length}
-					</strong>
-					{action === "read" && (
-						<button
-							type="button"
-							onClick={async () => {
-								for (const row of rows) await write(row, "read");
-							}}
-						>
-							{t("allRead")}
-						</button>
-					)}
-				</div>
-			)}
+			<div className={styles.heading}>
+				<strong>
+					{title} · {rows.length}
+				</strong>
+				{action === "read" && (
+					<button
+						type="button"
+						onClick={async () => {
+							for (const row of rows) await write(row, "read");
+						}}
+					>
+						{t("allRead")}
+					</button>
+				)}
+			</div>
 			{rows.map((row) => (
 				<div className={styles.chat} key={row.row} data-inbox-chat={row.row}>
 					<a href={links.href({ kind: "workspace", workspace: row.row })}>
@@ -229,7 +218,7 @@ function Section({ title, rows, action, rail }: { title: string; rows: Row[]; ac
 						</button>
 					)}
 					{action && (
-						<button type="button" onClick={() => void change(row.row, "snooze")}>
+						<button type="button" onClick={(e) => void change(row.row, "snooze", e.currentTarget)}>
 							{t(action === "read" ? "snooze" : "reschedule")}
 						</button>
 					)}
@@ -259,7 +248,7 @@ export function HeaderActions({ session }: { session: string }) {
 				{snoozed ? t("wake") : action === "read" ? t("read") : t("markUnread")}
 			</button>
 			{can(session, "snooze") && (
-				<button type="button" onClick={() => void change(session, "snooze")}>
+				<button type="button" onClick={(e) => void change(session, "snooze", e.currentTarget)}>
 					{t(snoozed ? "reschedule" : "snooze")}
 				</button>
 			)}

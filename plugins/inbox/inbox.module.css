@@ -124,30 +124,6 @@
 	border-radius: 50%;
 	background: var(--semantic-color-icon-information);
 }
-.shelf {
-	margin-inline: 0.5rem;
-	font: var(--semantic-typography-ui-secondary);
-}
-.shelf summary {
-	cursor: pointer;
-	padding: 0.55rem 0.25rem;
-	color: var(--semantic-color-text-secondary);
-}
-.shelf .section {
-	margin: 0;
-}
-.shelf .chat {
-	flex-wrap: wrap;
-	gap: 0 0.65rem;
-}
-.shelf .chat a {
-	flex-basis: 100%;
-}
-.shelf .chat a span {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
 .controls {
 	flex-wrap: wrap;
 }

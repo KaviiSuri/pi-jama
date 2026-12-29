@@ -35,7 +35,9 @@ It sets up the app's own Pi (`default`, port 8799); sessions and settings that a
 
 The Inbox lists requests first, then failed chats and unread final answers from across projects and Global. A chat with a request appears under that request instead of repeating under Unread. Reading a chat never answers the request. On the board a dot marks new answers without moving the card.
 
-Use the sidebar menu, chat controls or board card to mark an answer unread again. With a chat or its Inbox row focused, **U** toggles read and **H** snoozes for one hour. A new answer ends the snooze early. *Mark all read* clears only the visible unread answers, not requests or snoozes.
+Use the sidebar menu, chat controls or board card to mark an answer unread again. With a chat or its Inbox row focused, **U** toggles read and **H** opens the Snooze menu. Pick a preset or a custom date and time. Edit saved times in *Settings → Snooze presets* on this device.
+
+Snoozed chats leave the active sidebar, including Pinned. Expand *Snoozed* above Archive to see them in wake order. Use a row’s ⋯ menu to change the time or unsnooze. Chats return unread at the chosen time. A new answer ends the snooze early. *Mark all read* clears only the visible unread answers, not requests or snoozes.
 
 Questions, reviews, failures that three retries didn't fix, work the lead didn't look at after two reminders, and a task in which nothing can move. Agents can only ask in one line, with up to four short options and one of them recommended; the tool refuses anything else.
 
