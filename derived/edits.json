@@ -1,5 +1,5 @@
 {
-  "tree": "c39a7d1c4b5574d1da7ca5ef81689e3bf00dd9e2",
+  "tree": "d9b8620de4584cf8133c6bbaafb3f7d1127fecd6",
   "edits": {
     "contract.ts": [
       [
@@ -5127,6 +5127,16 @@
     ],
     "worker/access.ts": [
       [
+        6,
+        0,
+        "\tdescribed,"
+      ],
+      [
+        8,
+        0,
+        "\tstr,"
+      ],
+      [
         17,
         1,
         "export const CARD_FROM = \"`card` is a subtask's id, from cards or create\";"
@@ -5140,6 +5150,13 @@
         21,
         1,
         "export const LEADS = \"Only for the lead.\";"
+      ],
+      [
+        27,
+        0,
+        "/** One short line. The tool's signature shows agents this limit, but not the schema's own. */",
+        "export const shortLine = (max: number) => described(str({ min: 1, max }), `At most ${max} characters.`);",
+        ""
       ]
     ],
     "worker/card-agent.ts": [
@@ -5239,6 +5256,11 @@
       [
         37,
         1
+      ],
+      [
+        50,
+        0,
+        "\tshortLine,"
       ],
       [
         57,
@@ -5357,8 +5379,8 @@
         "\t\t\t`hear only what should change. ${OWN}`,",
         "\t\tparameters: obj({",
         "\t\t\t...oneCard,",
-        "\t\t\tchanged: str({ min: 1, max: 100 }),",
-        "\t\t\ttests: str({ min: 1, max: 70 }),",
+        "\t\t\tchanged: shortLine(100),",
+        "\t\t\ttests: shortLine(70),",
         "\t\t\tsummary: opt(str({ max: 6_000 })),",
         "\t\t\tscreenshots: opt(Paths),",
         "\t\t}),"
@@ -5417,6 +5439,11 @@
     ],
     "worker/orchestrator-tools.ts": [
       [
+        6,
+        1,
+        "import { board, CARD_FROM, FROM, LEADS, oneCard, shortLine, work, write } from \"./access.ts\";"
+      ],
+      [
         12,
         2,
         "\t\t\t`Works through subtasks towards a goal (${FROM}): queues those not started; the board starts them, a few at once, in ` +",
@@ -5449,7 +5476,7 @@
         "\t\t\t`agent you can't get going (${FROM}; ${CARD_FROM}). It lands in their Inbox; until you do, they don't see that it ` +",
         "\t\t\t\"waits. `line` is the one line they read: what you broke and which test caught it, or what you would decide. The agent's own test results show beside it: don't repeat them. `note` is the rest, \" +",
         "\t\t\t`folded away: leave it out unless it changes their decision. ${LEADS}`,",
-        "\t\tparameters: obj({ ...oneCard, line: str({ min: 1, max: 120 }), note: opt(str({ max: 4_000 })) }),",
+        "\t\tparameters: obj({ ...oneCard, line: shortLine(120), note: opt(str({ max: 4_000 })) }),",
         "\t\tstructuredOutputSchema: obj({}),",
         "\t\texecute: async ({ board: id, card: which, line, note }, _api, context) => {",
         "\t\t\tconst said = [line.replace(/\\s+/g, \" \").trim(), note?.trim() ?? \"\"].filter((part) => part !== \"\").join(\"\\n\\n\");",
