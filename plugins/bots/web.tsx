@@ -22,12 +22,11 @@ import {
 } from "@earendil-works/pi-roam/v1/web/coding";
 import { useSyncExternalStore } from "react";
 import styles from "./bots.module.css";
-import { Bot, BotView } from "./contract.ts";
+import { Bot, BotView, messages } from "./contract.ts";
 import { BotChat, details, labels, useBot } from "./home.tsx";
 import { botsPlugin } from "./plugin.ts";
 import { Avatar, Studio } from "./studio.tsx";
 
-const messages = botsPlugin.messages({ en: { bot: "Bot", chat: "Chat", home: "Bot details" } });
 export default defineFacet((_host, self) => {
 	workspacePage(self, Bot, {
 		title: messages.message("bot"),
@@ -88,12 +87,16 @@ function Create({ place }: { place: WorkspaceId }) {
 	const links = useLinks();
 	return (
 		<Studio
+			workspace={place}
 			onClose={() => openStudio()}
-			onSave={async ({ name, job, look }) => {
+			onSave={async ({ name, job, look, folder }) => {
 				const make = held?.can.make;
 				if (!make) throw new Error(hold.kind === "failed" ? hold.error : "Can't create a bot here.");
 				const result = await action.run((ctx) =>
-					make.makeWorkspace({ kind: Bot.name, name, input: { job, appearance: look } }, ctx),
+					make.makeWorkspace(
+						{ kind: Bot.name, name, input: { job, appearance: look, ...(folder ? { folder } : {}) } },
+						ctx,
+					),
 				);
 				if (result.kind === "failed") throw new Error(result.error);
 				if (result.kind === "done") links.open({ kind: "workspace", workspace: result.value.workspace });

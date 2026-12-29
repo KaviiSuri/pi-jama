@@ -154,3 +154,6 @@
 	[data-coding-item]:has(> div > [data-coding-fold] [data-bot-icon]) {
 	display: none;
 }
+.path {
+	overflow-wrap: anywhere;
+}

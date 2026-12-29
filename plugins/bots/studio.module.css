@@ -67,8 +67,7 @@
 	--ink: var(--semantic-color-text-primary);
 	--muted: var(--semantic-color-text-secondary);
 	--accent: var(--semantic-color-icon-information);
-	position: fixed;
-	inset: 0;
+	position: relative;
 	margin: auto;
 	padding: 0;
 	width: min(38rem, calc(100vw - 1.5rem));
@@ -83,8 +82,22 @@
 	box-shadow: 0 16px 80px #0004;
 	font: var(--semantic-typography-ui-secondary);
 }
-.studio::backdrop {
-	background: #09081773;
+.folder {
+	display: grid;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: none;
+	gap: 0.35rem;
+}
+.folder legend {
+	color: var(--muted);
+	padding: 0 0 0.35rem;
+}
+.folder button {
+	position: relative;
+	max-width: 100%;
+	min-width: 0;
 }
 .studio form {
 	display: grid;

@@ -2,6 +2,7 @@ import {
 	type Admit,
 	allow,
 	bool,
+	type Ctx,
 	defineFacet,
 	deny,
 	eq,
@@ -23,9 +24,17 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
-import { callerOfPrincipal, givesTo, WorkspaceKindOf, workspaceServer } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { Appearance, Bot, BotProfile, BotView } from "./contract.ts";
+import {
+	callerOf,
+	callerOfPrincipal,
+	givesTo,
+	WorkspaceKindOf,
+	workspaceServer,
+} from "@earendil-works/pi-roam/v1/server";
+import { modelOfferedCheck, nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Appearance, Bot, BotProfile, BotView, messages } from "./contract.ts";
+import { changeFolder, localFolder } from "./folders.ts";
 import { botsPlugin } from "./plugin.ts";
 
 // The native Instructions thing owns the job, and Pi sessions own their transcripts.
@@ -120,13 +129,28 @@ export default defineFacet((host) => {
 		};
 	});
 	workspaceServer(host, Bot, {
-		making: async ({ workspace, input }, ctx) => {
+		making: async ({ workspace, parent, name, by, input }, ctx) => {
 			checkJob(input.job);
+			const caller = callerOf(by);
+			const above = await nearestDefaults(parent, ctx);
+			const location = await localFolder(parent, caller, input.folder ?? name, ctx);
 			await (await ctx.get(Store, {})).create({ workspace, appearance: input.appearance }, ctx);
 			return {
 				private: true,
 				opensWith: { kind: "view", view: BotView },
-				things: [{ kind: InstructionsKind, name: "Job", fixed: true, input: { text: input.job } }],
+				requires: [
+					{ kind: "answer", workspace: parent, thing: location.machine, caller, tick: "use" },
+					...(above.model ? [modelOfferedCheck(parent, above.model)] : []),
+				],
+				things: [
+					{
+						kind: SessionDefaultsKind,
+						name: "Session defaults",
+						fixed: true,
+						input: { defaults: { ...above, location: { kind: "folder", location } } },
+					},
+					{ kind: InstructionsKind, name: "Job", fixed: true, input: { text: input.job } },
+				],
 			};
 		},
 		deleted: async (workspace, ctx) => {
@@ -142,7 +166,29 @@ export default defineFacet((host) => {
 			const rows = self.liveQuery(store.one.at, { workspace }, { first: 1 });
 			const place = self.get(Workspace, { workspace });
 			const instructions = self.get(InstructionsKind.contract, { workspace, thing });
+			const primary = async (ctx: Ctx<PiRoamPrincipal>) => {
+				if (principal.kind !== "person") throw forbidden("bots: people only");
+				const saved = await store.read({ person: principal.person, workspace }, ctx);
+				// Only visible, present, direct session children qualify. Never follow a raw stored ID.
+				const chats = (await until(place.children, () => true, ctx)).rows.filter(
+					(r) => r.kind === SessionWorkspace.name && r.presence.kind === "present",
+				);
+				return chats.some((r) => r.workspace === saved.session)
+					? saved.session
+					: chats.map((r) => r.workspace).sort()[0];
+			};
 			return {
+				primary: async (_, ctx) => {
+					const session = await primary(ctx);
+					return session ? { session } : {};
+				},
+				changeFolder: async ({ session, location }, ctx) => {
+					if (principal.kind !== "person" || (await primary(ctx)) !== session)
+						throw forbidden("bots: primary changed", { message: messages.message("changed") });
+					await changeFolder(workspace, session, location, callerOfPrincipal(principal), ctx);
+					if (session) await store.remember({ person: principal.person, workspace, session }, ctx);
+					return null;
+				},
 				profile: self.derive([rows, instructions.text!], ([result, job]) => ({ ...result.rows[0]!, job })),
 				openChat: async ({ model }, ctx) => {
 					if (principal.kind !== "person") throw forbidden("bots: people only");
@@ -151,14 +197,7 @@ export default defineFacet((host) => {
 					const pending = opening.get(id);
 					if (pending) return pending;
 					const resolve = async () => {
-						const saved = await store.read(key, ctx);
-						// Only caller-visible, present, direct session children qualify. Never follow a raw stored ID.
-						const chats = (await until(place.children, () => true, ctx)).rows.filter(
-							(r) => r.kind === SessionWorkspace.name && r.presence.kind === "present",
-						);
-						if (chats.some((r) => r.workspace === saved.session)) return saved;
-						// Pi workspace UUIDs are time ordered. Adopt consistently even if activity changes.
-						let session = chats.map((r) => r.workspace).sort()[0];
+						let session = await primary(ctx);
 						if (!session) {
 							if (
 								rows.value.rows[0]?.paused ||

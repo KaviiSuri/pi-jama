@@ -1,6 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Modal } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Location } from "@earendil-works/pi-roam/v1/harness";
+import { LocationPicker } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useId, useState } from "react";
 import { textures } from "./bloub/textures.ts";
-import type { Appearance } from "./contract.ts";
+import { type Appearance, messages } from "./contract.ts";
 import styles from "./studio.module.css";
 
 const colors = new Map(
@@ -118,21 +122,16 @@ export function Avatar({ look, size, state }: { look: Appearance; size: number; 
 	);
 }
 
-type Draft = { name: string; job: string; look: Appearance };
-type Props = { initial?: Draft; onSave: (draft: Draft) => Promise<void>; onClose: () => void };
-export function Studio({ initial, onSave, onClose }: Props) {
-	const dialog = useRef<HTMLDialogElement>(null);
+type Draft = { name: string; job: string; look: Appearance; folder?: Location };
+type Props = { workspace?: WorkspaceId; initial?: Draft; onSave: (draft: Draft) => Promise<void>; onClose: () => void };
+export function Studio({ workspace, initial, onSave, onClose }: Props) {
+	const [folder, setFolder] = useState<Location | null>(null);
 	const [look, setLook] = useState(initial?.look ?? { shape: "jellyfish", color: "pink", face: "happy" });
 	const [name, setName] = useState(initial?.name ?? "");
 	const [job, setJob] = useState(initial?.job ?? "");
 	const [error, setError] = useState("");
 	const [saving, setSaving] = useState(false);
 	const title = initial ? "Edit bot" : "New bot";
-	useEffect(() => {
-		const node = dialog.current!;
-		node.showModal();
-		return () => node.close();
-	}, []);
 	async function save() {
 		if (saving) return;
 		if (!name.trim() || !job.trim()) return setError("Enter a name and a job for your bot.");
@@ -140,7 +139,7 @@ export function Studio({ initial, onSave, onClose }: Props) {
 		setError("");
 		setSaving(true);
 		try {
-			await onSave({ name: name.trim(), job: job.trim(), look });
+			await onSave({ name: name.trim(), job: job.trim(), look, ...(folder ? { folder } : {}) });
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "Could not save the bot. Try again.");
 			setSaving(false);
@@ -174,67 +173,89 @@ export function Studio({ initial, onSave, onClose }: Props) {
 		);
 	}
 	return (
-		<dialog
-			ref={dialog}
-			className={styles.studio}
-			aria-label={title}
-			onCancel={(e) => {
-				e.preventDefault();
-				if (!saving) onClose();
+		<Modal.Root
+			open
+			onOpenChange={(open) => {
+				if (!open && !saving) onClose();
 			}}
 		>
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					void save();
-				}}
-			>
-				<h2>{title}</h2>
-				<fieldset disabled={saving}>
-					<div className={styles.preview}>
-						<Avatar look={look} size={154} state="idle" />
-						<button type="button" onClick={() => setLook(randomLook())}>
-							Surprise me
-						</button>
-					</div>
-					<div className={styles.controls}>
-						<label>
-							Name
-							<input
-								autoFocus
-								required
-								maxLength={128}
-								value={name}
-								placeholder="Maya"
-								onChange={(e) => setName(e.currentTarget.value)}
-							/>
-						</label>
-						<label>
-							Job
-							<textarea
-								required
-								rows={3}
-								maxLength={50000}
-								value={job}
-								placeholder="Watch flight prices to Tokyo and tell me when they drop."
-								onChange={(e) => setJob(e.currentTarget.value)}
-							/>
-						</label>
-						{choices("shape", "Shape", shapes)}
-						{choices("color", "Colour", [...colors.keys()])}
-						{choices("face", "Face", faces)}
-					</div>
-				</fieldset>
-				{error && <div role="alert">{error}</div>}
-				<footer>
-					<button type="button" disabled={saving} onClick={onClose}>
-						Cancel
-					</button>
-					<button type="submit" disabled={saving}>
-						{saving ? "Saving…" : initial ? "Save changes" : "Create bot"}
-					</button>
-				</footer>
-			</form>
-		</dialog>
+			<Modal.Portal>
+				<Modal.Backdrop variant="blur" />
+				<Modal.Viewport>
+					<Modal.Popup className={styles.studio} aria-label={title}>
+						<form
+							onSubmit={(e) => {
+								e.preventDefault();
+								void save();
+							}}
+						>
+							<h2>{title}</h2>
+							<fieldset disabled={saving}>
+								<div className={styles.preview}>
+									<Avatar look={look} size={154} state="idle" />
+									<button type="button" onClick={() => setLook(randomLook())}>
+										Surprise me
+									</button>
+								</div>
+								<div className={styles.controls}>
+									<label>
+										Name
+										<input
+											required
+											maxLength={128}
+											value={name}
+											placeholder="Maya"
+											onChange={(e) => setName(e.currentTarget.value)}
+										/>
+									</label>
+									<label>
+										Job
+										<textarea
+											required
+											rows={3}
+											maxLength={50000}
+											value={job}
+											placeholder="Watch flight prices to Tokyo and tell me when they drop."
+											onChange={(e) => setJob(e.currentTarget.value)}
+										/>
+									</label>
+									{workspace && (
+										<fieldset className={styles.folder}>
+											<legend>Working folder</legend>
+											{folder ? (
+												<button type="button" onClick={() => setFolder(null)}>
+													Use a new folder instead
+												</button>
+											) : (
+												<span>New folder under ~/Bots</span>
+											)}
+											<LocationPicker
+												workspace={workspace}
+												value={folder}
+												onChange={setFolder}
+												look="pill"
+												empty={messages.message("choose")}
+											/>
+										</fieldset>
+									)}
+									{choices("shape", "Shape", shapes)}
+									{choices("color", "Colour", [...colors.keys()])}
+									{choices("face", "Face", faces)}
+								</div>
+							</fieldset>
+							{error && <div role="alert">{error}</div>}
+							<footer>
+								<button type="button" disabled={saving} onClick={onClose}>
+									Cancel
+								</button>
+								<button type="submit" disabled={saving}>
+									{saving ? "Saving…" : initial ? "Save changes" : "Create bot"}
+								</button>
+							</footer>
+						</form>
+					</Modal.Popup>
+				</Modal.Viewport>
+			</Modal.Portal>
+		</Modal.Root>
 	);
 }

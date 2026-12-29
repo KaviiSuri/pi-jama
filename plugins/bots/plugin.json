@@ -5,5 +5,13 @@
 	"title": "Bots",
 	"description": "Give a bot a job and return to its Pi chat from the sidebar.",
 	"icon": "smart_toy",
-	"requires": ["pi.coding", "pi.prompt", "pi.providers", "pi.harness", "pi.sessions", "pi.markdown-documents"]
+	"requires": [
+		"pi.coding",
+		"pi.environments",
+		"pi.prompt",
+		"pi.providers",
+		"pi.harness",
+		"pi.sessions",
+		"pi.markdown-documents"
+	]
 }

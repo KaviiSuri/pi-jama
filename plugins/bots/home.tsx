@@ -1,5 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
-import { mayMake, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { mayMake, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -19,10 +20,16 @@ import {
 	type WorkspaceViewProps,
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { markOf, TimeAgo, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
+import {
+	LocationPicker,
+	markOf,
+	TimeAgo,
+	useConversationLocation,
+	useNearestDefaults,
+} from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useMemo, useState } from "react";
 import styles from "./bots.module.css";
-import { type Appearance, BotProfile } from "./contract.ts";
+import { type Appearance, BotProfile, messages } from "./contract.ts";
 import { Avatar, Studio } from "./studio.tsx";
 
 export const labels = { idle: "Idle", working: "Working", needs: "Needs you", paused: "Paused" };
@@ -145,6 +152,7 @@ function Home({ workspace }: { workspace: WorkspaceId }) {
 				</div>
 			</header>
 			<div className={styles.job}>{profile.job}</div>
+			<WorkingFolder workspace={workspace} />
 			<section>
 				<header>
 					<h2>Chat history</h2>
@@ -273,4 +281,70 @@ function Documents({ workspace, canMake }: { workspace: WorkspaceId; canMake: bo
 			)}
 		</section>
 	);
+}
+
+function WorkingFolder({ workspace }: { workspace: WorkspaceId }) {
+	const defaults = useNearestDefaults(workspace);
+	const bot = useHeld(BotProfile, { workspace }, []);
+	const held = bot.kind === "ready" ? bot.held : undefined;
+	const edit = held?.can.edit;
+	const action = useAction(held);
+	const [draft, setDraft] = useState<{ location: Location; session?: WorkspaceId }>();
+	const choice = defaults.kind === "ready" ? defaults.defaults?.location : null;
+	const current = choice?.kind === "folder" ? choice.location : null;
+	return (
+		<section>
+			<header>
+				<h2>Working folder</h2>
+				{edit && defaults.kind === "ready" && !action.pending && (
+					<LocationPicker
+						workspace={workspace}
+						empty={messages.message("choose")}
+						value={draft?.location ?? current}
+						look="pill"
+						onChange={async (location) => {
+							const result = await action.run((ctx) => edit.primary({}, ctx));
+							if (result.kind === "done") setDraft({ location, ...result.value });
+						}}
+					/>
+				)}
+			</header>
+			{defaults.kind === "ready" && (
+				<p className={styles.path}>
+					{current ? `New chats: ${current.folder}` : "Each new chat gets its own scratch folder."}
+				</p>
+			)}
+			{draft && edit && (
+				<>
+					{draft.session && <PrimaryLocation session={draft.session} />}
+					<p className={styles.path}>
+						{draft.session ? "Your primary chat and new chats" : "New chats"} will work in{" "}
+						<strong>{draft.location.folder}</strong>. Other chats stay where they are. No files move and chat
+						history stays intact.
+					</p>
+					<div className={styles.actions}>
+						<Button hierarchy="tertiary" disabled={action.pending} onClick={() => setDraft(undefined)}>
+							Cancel
+						</Button>
+						<Button
+							disabled={action.pending}
+							onClick={async () => {
+								const result = await action.run((ctx) => edit.changeFolder(draft, ctx));
+								if (result.kind === "done") setDraft(undefined);
+							}}
+						>
+							Use this folder
+						</Button>
+					</div>
+				</>
+			)}
+			<ErrorLine text={defaults.kind === "failed" ? defaults.error : action.error} />
+		</section>
+	);
+}
+function PrimaryLocation({ session }: { session: WorkspaceId }) {
+	const main = useConversationLocation(sessionOf(session), undefined);
+	return main.kind === "ready" ? (
+		<p className={styles.path}>Primary chat now: {main.chosen?.folder ?? "No folder"}</p>
+	) : null;
 }
