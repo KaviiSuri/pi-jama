@@ -106,6 +106,7 @@ export const messages = tasksPlugin.messages({
 		tool_read: "Read a task",
 		tool_edit: "Change a task",
 		tool_comment: "Comment",
+		tool_subscribe: "Follow task updates",
 		tool_claim: "Claim a subtask",
 		tool_close: "Close a task",
 		tool_start: "Start a task",

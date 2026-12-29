@@ -121,6 +121,28 @@ export function newCard(
 	};
 }
 
+/** Checklist work has no branch, job or board agent. */
+export const checklistItem = (card: Card) =>
+	!card.archived &&
+	card.stage === "backlog" &&
+	card.session === null &&
+	card.branch === "" &&
+	!card.autoStart &&
+	card.job === null;
+
+/** First available assignment per worker. Blocked assignments keep their place without stalling the queue. */
+export function activeItems(cards: readonly Card[], solo?: Card["session"]) {
+	const byId = new Map(cards.map((card) => [card.id, card]));
+	const active = new Map<string, Card>();
+	for (const card of cards) {
+		const owner = card.assignee ?? solo;
+		if (!owner || !checklistItem(card) || !unblocked(card, byId)) continue;
+		const first = active.get(owner);
+		if (!first || card.number < first.number) active.set(owner, card);
+	}
+	return new Set([...active.values()].map((card) => card.id));
+}
+
 /** Whether every card this one waits for is done. */
 export function unblocked(card: Card, byId: ReadonlyMap<CardId, Card>): boolean {
 	return card.blockedBy.every((id) => isDone(byId.get(id)));
@@ -264,7 +286,7 @@ export function standsStill(run: Run, cards: readonly Card[], desks: readonly De
 		if (card.stage === "done" || card.job !== null || card.run === "busy" || retried.has(card.id)) return undefined;
 		if (card.problem !== null || card.rest || card.asking || card.stage === "review" || card.worker !== "agent")
 			return undefined;
-		if (card.stage === "backlog" && !card.autoStart) return "it isn't queued";
+		if (card.stage === "backlog" && !card.autoStart && !card.assignee) return "it isn't queued";
 		for (const id of card.blockedBy) {
 			const other = byId.get(id);
 			if (isDone(other) || seen.has(id)) continue;

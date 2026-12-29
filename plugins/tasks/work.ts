@@ -19,7 +19,7 @@ import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { Root } from "../../lib/option-server.ts";
 import type { Card } from "../board/contract.ts";
-import { hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../board/shared/cards.ts";
+import { activeItems, checklistItem, hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../board/shared/cards.ts";
 import { type Comment, Task } from "./contract.ts";
 import {
 	checklistOwner,
@@ -35,9 +35,6 @@ import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
 import { boardOf } from "./server.ts";
 import { TaskStore, type Told } from "./store.ts";
-
-/** The label a subtask carries while somebody works on it by hand. */
-export const CLAIMED = "claimed";
 
 export const taskLink = (task: string) => `/at/w/${task}?app=pi.coding.app`;
 export const cardLink = (task: string, card: string) => `/at/w/${task}/-/~card/${card}?app=pi.coding.app`;
@@ -71,8 +68,12 @@ export async function open(task: WorkspaceId, ctx: Root) {
 
 export const isOpen = (card: Card) => !isDone(card) && !isAbandoned(card);
 /** Not begun by anyone: nothing of it could be lost or landed. */
-export const untouched = (card: Card) =>
-	card.stage === "backlog" && card.session === null && card.branch === "" && !card.autoStart;
+export const untouched = (card: Card) => checklistItem(card) && !card.assignee;
+
+export function assignment(card: Card, solo: Card["session"] | undefined, active: ReadonlySet<string>) {
+	const assignee = card.session ?? card.assignee ?? (checklistItem(card) ? solo : undefined);
+	return { ...(assignee ? { assignee } : {}), version: card.assignmentVersion ?? 0, active: active.has(card.id) };
+}
 
 export type Saved = { readonly spec?: string; readonly labels?: string[]; readonly shaped?: boolean };
 
@@ -254,19 +255,21 @@ export async function listOf(place: WorkspaceId, label: string | undefined, clos
 		const byId = new Map(now.cards.map((card) => [card.id, card]));
 		const wrote = (comments: readonly Comment[]) => Math.max(0, ...comments.map((each) => each.at));
 		const owned = checklistOwner(now);
+		const active = activeItems(now.cards, owned);
 		const subtasks = subtasksOf(now)
 			.filter(({ card }) => (closed || isOpen(card)) && (label === undefined || card.labels.includes(label)))
 			.map(({ card, state }) => ({
 				number: card.number,
 				title: card.title,
-				labels: card.labels.filter((each) => each !== CLAIMED),
+				labels: card.labels,
 				state: state === "idle" ? subtaskColumnOf(card, info.statuses) : state,
 				blockedBy: card.blockedBy.flatMap((id) => {
 					const other = byId.get(id);
 					return other === undefined || isDone(other) ? [] : [other.number];
 				}),
-				claimed: card.labels.includes(CLAIMED),
-				ready: !owned && untouched(card) && !card.labels.includes(CLAIMED) && unblocked(card, byId),
+				claimed: !!card.session || !!card.assignee || (!!owned && checklistItem(card)),
+				...assignment(card, owned, active),
+				ready: !owned && untouched(card) && unblocked(card, byId),
 				comments: card.comments,
 				link: cardLink(task, card.id),
 			}));

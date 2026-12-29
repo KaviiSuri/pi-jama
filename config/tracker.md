@@ -14,12 +14,13 @@ A **task** is a spec with its own labels and comments. Its **subtasks** are the 
 | say a task waits for another task | `save` or `edit` with `waitsFor: ["Name"]` |
 | list what is open | `list`, with `label` or `closed: true` if needed |
 | list what is ready | `list`: the subtasks with `ready: true` |
-| assign to yourself, claim | `claim` |
+| claim or delegate a ticket | `claim` for yourself, or give an existing `assignee` session. Save the version for `close` and transfers. Work through `active` tickets first. |
+| follow without claiming | `subscribe` with `task` and optionally `subtask`. Set `enabled: false` to stop. Ownership and dependencies include updates automatically. |
 | close, resolve | `close` with a last `comment` |
 
 Publishing and labelling start nobody, `ready-for-agent` included. Start with `start({})` before any code: one worker owns the checklist. Only use `start({split:true})` if the person requests delegation.
 
-A subtask an agent works on isn't closed by you: a person approves it.
+Close checklist items with evidence. A coding assignment with its own worktree still needs human approval. For delegated work, a lead can include tickets assigned to an existing worker in its run without spawning another worker.
 
 ## Where a task stands
 

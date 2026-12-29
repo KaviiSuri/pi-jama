@@ -1,7 +1,7 @@
 // The orchestrator's words and rules: what it is told in every request, what it is told when cards of a run change, and
 // the instructions it starts with. Pure: the worker renders the section, the engine sends the news.
 
-import { type BoardId, type Card, type CardId, type Run, STAGES } from "../contract.ts";
+import { type BoardId, type Card, type Desk, type Run, STAGES } from "../contract.ts";
 import { isAbandoned, isDone } from "./cards.ts";
 
 export const DEFAULT_GUIDE = `Delegate only independent work. Give each worker its scope, acceptance criteria, and verification command. Keep overlapping edits sequential. Review evidence against the goal; return concrete defects, not status requests. People approve merges.`;
@@ -20,21 +20,24 @@ function stateOf(card: Card | undefined): string {
 	return "";
 }
 
-/** A single bounded report, not a second decision channel for Inbox items. */
-export function runResult(run: Run, cards: ReadonlyMap<CardId, Card>): string | undefined {
-	const lines: string[] = [];
-	for (const id of run.cards) {
-		const card = cards.get(id);
-		if (!card) return undefined;
-		if (isDone(card))
-			lines.push(
-				`#${card.number} ${card.title} done${card.landed ? ` at ${card.landed.commit.slice(0, 10)}` : ""}: ${card.summary.slice(0, 600)}`,
-			);
-		else if (isAbandoned(card) || card.archived)
-			lines.push(`#${card.number} ${card.title}: ${isAbandoned(card) ? "abandoned" : "archived"}`);
-		else return undefined;
-	}
-	return `The run is over: ${run.title}. Goal: ${run.goal}\n${lines.join("\n").slice(0, 12000)}`;
+/** Reviews and questions go to Inbox. Only terminal outcomes belong in the lead's feed. */
+export function cardResult(board: BoardId, card: Card, desk?: Desk): string | undefined {
+	const outcome = isDone(card) ? "done" : isAbandoned(card) ? "abandoned" : card.archived ? "archived" : undefined;
+	if (!outcome) return undefined;
+	const summary = card.summary.trim() || desk?.changed?.trim() || "";
+	const evidence = [desk?.tests, desk?.checks && desk.checks !== "none" ? `PR checks: ${desk.checks}` : ""]
+		.filter(Boolean)
+		.join("; ");
+	return [
+		`#${card.number} ${card.title}: ${outcome}`,
+		summary.length > 1200 ? `${summary.slice(0, 1200)}… (see card for full report)` : summary,
+		`Evidence: ${evidence || "no separate test report"}`,
+		`Uncertainty: ${card.landed?.note || card.problem?.text || (outcome === "done" ? "not separately reported" : "completion unverified")}`,
+		`Artifact: ${[card.pr, card.landed?.commit].filter(Boolean).join(" ") || "no recorded PR or commit"}`,
+		`Record: ${TOOLS}__card({board:"${board}", card:"${card.id}"})`,
+	]
+		.filter(Boolean)
+		.join("\n");
 }
 
 /** The longest spec put into every request. */
@@ -78,7 +81,7 @@ ${goal.length > SPEC_MAX ? `${goal.slice(0, SPEC_MAX)}\n(cut here)` : goal}
 </spec>`
 	}
 
-Use ${TOOLS}__run for delegated work. End your turn after starting it. Questions, failures and reviews go directly to Inbox. Do not poll, repeat them or contact workers outside the board. You receive one report when the run ends. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
+Use ${TOOLS}__run for delegated work. End your turn after starting it. Questions, failures and reviews go directly to Inbox. Do not poll, repeat them or contact workers outside the board. You receive each subtask result as it arrives, grouped if you were busy. There is no separate end report. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
 
 Now: ${counts}.${active.length === 0 ? " No run is active." : `\nActive runs:\n${active.join("\n")}`}
 

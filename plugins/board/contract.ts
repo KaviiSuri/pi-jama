@@ -188,7 +188,17 @@ const fields = {
 	comments: int({ min: 0 }),
 };
 export const CardV1 = obj(fields);
-export const Card = obj({ ...fields, rest: opt(nullable(oneOf("paused", "evidence"))) });
+const rest = opt(nullable(oneOf("paused", "evidence")));
+export const CardV2 = obj({ ...fields, rest });
+export const Card = obj({
+	...fields,
+	rest,
+	/** Checklist ownership never attaches the worker's session as a board agent. */
+	assignee: opt(SessionId),
+	delegatedBy: opt(SessionId),
+	assignmentVersion: opt(int({ min: 1 })),
+	dispatchedVersion: opt(int({ min: 1 })),
+});
 export type Card = Static<typeof Card>;
 
 /** A file on a card. `entry`: the thread entry it came with (`""`: the description's). */
@@ -720,9 +730,9 @@ const BoardKindV5 = BoardKindV4.evolve((e) =>
 			],
 		}),
 );
-export const BoardKind = BoardKindV5.evolve((e) =>
+const BoardKindV6 = BoardKindV5.evolve((e) =>
 	e
-		.state("cards", arr(Card))
+		.state("cards", arr(CardV2))
 		.addMethod(
 			"waitFor",
 			obj({ ...one, reason: oneOf("paused", "evidence"), text: str({ min: 1, max: 180 }) }),
@@ -745,6 +755,24 @@ export const BoardKind = BoardKindV5.evolve((e) =>
 				"waitFor",
 			],
 		}),
+);
+export const BoardKind = BoardKindV6.evolve((e) =>
+	e
+		.state("cards", arr(Card))
+		.addMethod(
+			"checklist",
+			obj({
+				...one,
+				session: SessionId,
+				version: int({ min: 0 }),
+				action: union([
+					obj({ kind: lit("claim"), assignee: SessionId }),
+					obj({ kind: lit("close"), comment: opt(Text) }),
+				]),
+			}),
+			nul(),
+		)
+		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist"] }),
 );
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();

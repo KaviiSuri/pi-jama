@@ -18,9 +18,9 @@ import { ServerRuntime, Things, workspaceServer } from "@earendil-works/pi-roam/
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../board/contract.ts";
 import { nameOf } from "../../lib/option.ts";
 import { admitPresent, type Root, serveStartOption } from "../../lib/option-server.ts";
+import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../board/contract.ts";
 import { serveBoards } from "./boards.ts";
 import { KeepAsTask, SWITCHES, Task, TaskNotes, TaskTools, ToBacklog } from "./contract.ts";
 import { serveProjectLead } from "./lead.ts";
@@ -29,7 +29,11 @@ import { serveSessionTasks } from "./session-tasks.ts";
 import { NOTHING, serveStore, TaskStore } from "./store.ts";
 import { begin, serveWaiting, setAfter, taskOf } from "./work.ts";
 
-const Switches = tasksPlugin.thingValue(TaskTools, "switches", switchesValue(SWITCHES));
+const Switches = tasksPlugin.thingValue(TaskTools, "switches", {
+	...switchesValue(SWITCHES),
+	version: 2,
+	migrate: (old) => old as string[],
+});
 
 /** The board a task came with. */
 export async function boardOf(task: WorkspaceId, ctx: Root) {

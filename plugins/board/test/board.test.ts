@@ -471,7 +471,7 @@ await ${NS}finish({ board, card: mine.id, summary: "Done" }); return 1;`,
 	assert.equal(most, 1);
 });
 
-it("works through a run with its orchestrator: told, sending back, answering, over", async () => {
+it("reports each landed result once, even across restart, without a final summary", async () => {
 	// Every session has this one script: the orchestrator is the one whose folder is no worktree.
 	const lead = (code: string, agent: string) =>
 		turn(`if (mine === undefined) { ${code} } else { ${agent} } return 1;`);
@@ -495,6 +495,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 			"",
 		),
 		"Fine.",
+		"Received the second result.",
 	]);
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
@@ -534,14 +535,65 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 		assert.ok(entries.some((each) => each.text === "Blue" && each.author.kind === "agent"));
 		await asked(ctx, /good/);
 		await manage.land({ card: plainCard!.id }, ctx);
+	});
+	for (let i = 0; i < 150 && !(await transcript(session)).includes("#1 Plain: done"); i++)
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	const first = await transcript(session);
+	assert.match(first, /#1 Plain: done.*Evidence: Ran them.*Uncertainty:.*Artifact: [a-f0-9]{40}/);
+	assert.ok(first.includes(plainCard!.id));
+	assert.doesNotMatch(first, /#2 Asks: done/);
+	t = await t.restart(context);
+	await as(owner, async (ctx) => {
+		const { read, manage } = await held(ctx);
+		assert.equal((await until(read.runs, (now) => now.length === 1, ctx))[0]!.state, "active");
 		await manage.land({ card: asks!.id }, ctx);
 		await until(read.runs, (now) => now[0]?.state === "done", within("the end", ctx));
 	});
 	const said = await transcript(session);
 	assert.ok(said.includes("Make both files"));
-	assert.ok(said.includes("The run is over"));
+	assert.equal(said.match(/#1 Plain: done/g)?.length, 1);
+	assert.equal(said.match(/#2 Asks: done/g)?.length, 1);
+	assert.doesNotMatch(said, /The run is over/);
 	assert.equal(sh("cat 1.txt 2.txt"), "good\ngood");
 	assert.equal(sh("git status --porcelain"), "");
+});
+
+it("batches concurrent runs for a busy lead without repeating a shared result", async () => {
+	await script([
+		turn(`if (mine === undefined) {
+			const cards = (await ${NS}create({board, cards:[{title:"First", begin:"backlog"},{title:"Second", begin:"backlog"}]})).cards;
+			await ${NS}run({board, title:"First only", goal:"Check one", cards:[cards[0]]});
+			await ${NS}run({board, title:"Both", goal:"Check both", cards});
+			await tools.bash({command:"until test -e go; do sleep 0.1; done"});
+		} else await ${NS}finish({board, card:mine.id, summary:"Checked " + mine.title}); return 1;`),
+		"Finished my turn.",
+		"Received both.",
+	]);
+	await as(owner, async (ctx) => {
+		const { read, write } = await held(ctx);
+		await write.tell({ id: "one", text: "Check both" }, ctx);
+		const { session } = await until(read.orchestrator, (now) => !!now.session, within("lead", ctx));
+		try {
+			await until(
+				read.cards,
+				(all) => all.length === 2 && all.every((c) => c.stage === "done"),
+				within("both done", ctx),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 2000));
+			assert.doesNotMatch(await transcript(session!), /Results for/);
+		} finally {
+			sh("touch go");
+		}
+		await until(
+			read.runs,
+			(now) => now.length === 2 && now.every((r) => r.state === "done"),
+			within("delivered", ctx),
+		);
+		const said = await transcript(session!);
+		assert.equal(said.match(/Results for/g)?.length, 1);
+		assert.equal(said.match(/#1 First: done/g)?.length, 1);
+		assert.match(said, /#1 First: done.*Checked First.*#2 Second: done.*Checked Second/);
+	});
 });
 
 it("keeps the orchestrator's powers to it, and stops a run where it is", async () => {

@@ -70,7 +70,9 @@ export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 							text,
 							requestId,
 							author,
-							whenBusy: "steer",
+							// A result can race a new turn after the server observes idle. Never interrupt it.
+							whenBusy:
+								requestId.startsWith("results:") || requestId.startsWith("queue:") ? "followUp" : "steer",
 							mentions: async (_deadline, context) => ({
 								text,
 								mentions: await runtime.value.host.root(async (root) => {

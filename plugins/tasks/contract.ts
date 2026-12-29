@@ -151,7 +151,9 @@ export const SAVE = {
 export const ADD = { task: TaskRef, name: opt(Name), subtasks: arr(NewSubtask, { min: 1, max: 50 }) };
 export const ADDED = obj({ task: WorkspaceId, link: str(), numbers: arr(int()), next: str() });
 export const LIST = { label: opt(str({ min: 1, max: 40 })), closed: opt(described(bool(), "Closed ones too.")) };
+const Assignment = { assignee: opt(SessionId), version: opt(int({ min: 0 })), active: opt(bool()) };
 const Listed = obj({
+	...Assignment,
 	number: int(),
 	title: str(),
 	labels: Labels,
@@ -188,6 +190,7 @@ export const LISTED = obj({
 });
 export const READ = { task: TaskRef, subtask: opt(SubtaskRef) };
 export const PAGE = obj({
+	...Assignment,
 	name: str(),
 	body: str(),
 	labels: Labels,
@@ -208,8 +211,27 @@ export const EDIT = {
 	shaped: opt(described(bool(), "Ready to start, or back to being an idea.")),
 };
 export const COMMENT = { task: TaskRef, subtask: opt(SubtaskRef), text: str({ min: 1, max: 50_000 }) };
-export const CLAIM = { task: TaskRef, subtask: SubtaskRef };
-export const CLOSE = { task: TaskRef, subtask: opt(SubtaskRef), comment: opt(str({ min: 1, max: 50_000 })) };
+export const SUBSCRIBE = { ...READ, enabled: opt(bool()) };
+export const SNAPSHOT = obj({ text: str() });
+const Revisions = arr(obj({ key: str(), version: str() }));
+const Version = opt(
+	described(int({ min: 0 }), "Current assignment version from claim, read or list. Required after reassignment."),
+);
+export const CLAIM = {
+	task: TaskRef,
+	subtask: SubtaskRef,
+	assignee: opt(
+		described(SessionId, "Session in this project to assign instead of this chat. Supply version to transfer."),
+	),
+	version: Version,
+};
+export const CLAIM_RESULT = obj({ assignee: SessionId, version: int({ min: 1 }) });
+export const CLOSE = {
+	version: Version,
+	task: TaskRef,
+	subtask: opt(SubtaskRef),
+	comment: opt(str({ min: 1, max: 50_000 })),
+};
 export const START = {
 	task: TaskRef,
 	split: opt(
@@ -227,7 +249,7 @@ const Begun = obj({ waitsFor: arr(str()), alone: bool() });
 
 /** Acts for the session's agents, or for a person in it, on the tasks of its project. */
 export const SessionTasks = tasksPlugin.remote("session-tasks", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -240,13 +262,26 @@ export const SessionTasks = tasksPlugin.remote("session-tasks", {
 		read: method(obj(READ), PAGE),
 		edit: method(obj(EDIT)),
 		comment: method(obj(COMMENT)),
-		claim: method(obj(CLAIM)),
+		subscribe: method(obj(SUBSCRIBE), SNAPSHOT),
+		seen: method(obj({ updates: Revisions })),
+		claim: method(obj(CLAIM), CLAIM_RESULT),
 		close: method(obj(CLOSE)),
 		start: method(obj(START), Begun),
-		/** What the project's lead goes by, in every request; `""`: this session isn't the lead. */
-		brief: method(obj({}), obj({ text: str() })),
+		/** Current project lead brief and unread task changes, without starting a turn. */
+		brief: method(obj({}), obj({ text: str(), updates: opt(Revisions) })),
 	},
 });
 
-export const SWITCHES = ["save", "add", "list", "read", "edit", "comment", "claim", "close", "start"] as const;
-export const TaskTools = tasksPlugin.thing("tools", toolSwitches(SWITCHES, "Task tools"));
+export const SWITCHES = [
+	"save",
+	"add",
+	"list",
+	"read",
+	"edit",
+	"comment",
+	"subscribe",
+	"claim",
+	"close",
+	"start",
+] as const;
+export const TaskTools = tasksPlugin.thing("tools", { ...toolSwitches(SWITCHES, "Task tools"), version: 2 });

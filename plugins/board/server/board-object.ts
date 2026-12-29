@@ -54,7 +54,9 @@ import { messages } from "../messages.ts";
 import { CardAgent } from "../own.ts";
 import { boardPlugin } from "../plugin.ts";
 import {
+	activeItems,
 	asksNow,
+	checklistItem,
 	entry,
 	event,
 	excerptOf,
@@ -103,6 +105,22 @@ async function projectFolder(workspace: WorkspaceId, ctx: Root): Promise<Locatio
 	return location?.kind === "folder" ? location.location : null;
 }
 
+// A solo adoption or run reserves several cards. Serialize those decisions with checklist claims
+// across all callers on this server. Each card still commits by revision against engine updates.
+const turns = new Map<BoardId, Promise<void>>();
+async function exclusive<T>(board: BoardId, fn: () => Promise<T>): Promise<T> {
+	const before = turns.get(board);
+	const turn = Promise.withResolvers<void>();
+	turns.set(board, turn.promise);
+	await before;
+	try {
+		return await fn();
+	} finally {
+		turn.resolve();
+		if (turns.get(board) === turn.promise) turns.delete(board);
+	}
+}
+
 export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 	thingServer(host, BoardKind, {
 		implement: ({ thing, workspace, caller, granted, self }) => {
@@ -117,6 +135,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 
 			const boardNow = async (ctx: Root): Promise<StoredBoard> =>
 				(await store.board({ board }, ctx)) ?? no("errorCard");
+			const soloOwner = async (ctx: Root) => {
+				const desk = await store.desk({ board, card: LEAD }, ctx);
+				return desk.begun && desk.seat && (await store.orchestrator({ board }, ctx)).session === null
+					? desk.seat
+					: undefined;
+			};
 			const cardNow = async (card: CardId, ctx: Root): Promise<StoredCard> =>
 				(await store.card({ board, card }, ctx)) ?? no("errorCard");
 			const change = (card: CardId, fn: Parameters<typeof changeCard>[2], ctx: Root) =>
@@ -310,6 +334,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				await change(
 					card,
 					({ body, inner }) => {
+						if (asked.autoStart && body.assignee) no("errorBusy");
 						const title = asked.title?.trim();
 						if (title === "") no("errorCard");
 						// The agent has read the old one: it hears of the new.
@@ -364,46 +389,50 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			/** Starts a card, or queues it where the board, or all boards together, have no room; whether it started. */
-			const start = async (card: CardId, ctx: Root): Promise<boolean> => {
-				const [row, all, everywhere, limit] = await Promise.all([
-					boardNow(ctx),
-					store.cardsNow({ board }, ctx),
-					store.everyCard({}, ctx),
-					store.limitNow({}, ctx),
-				]);
-				const byId = new Map(everywhere.map((each) => [each.card, each.body]));
-				const busy = (rows: readonly StoredCard[]) => rows.filter((each) => takesPlace(each.body, byId)).length;
-				// Grown from a chat, it waits a moment: the engine first looks whether the chat has unsaved work.
-				const chat = (await store.desk({ board, card: LEAD }, ctx)).seat ?? null;
-				const room = chat === null && busy(all) < row.atOnce && busy(everywhere) < limit;
-				const after = await change(
-					card,
-					({ body }) => {
-						// Started already, or on its way: nothing more to do.
-						if (body.job?.kind === "start" || body.stage === "working") return undefined;
-						if (body.job !== null) no("errorBusy");
-						if (body.stage !== "backlog") no("errorStage");
-						if (row.config.paused && body.worker === "agent") no("errorPaused");
-						if (!unblocked(body, byId)) no("errorBlocked");
-						if (body.worker === "agent" && !room) return { body: { autoStart: true, problem: null } };
-						return {
-							body: {
-								...moved(body, row.statuses, "working"),
-								autoStart: false,
-								problem: null,
-								...(body.worker === "agent" ? { job: newJob("start") } : {}),
-							},
-						};
-					},
-					ctx,
-				);
-				return after.body.stage === "working";
-			};
+			const start = async (card: CardId, ctx: Root): Promise<boolean> =>
+				exclusive(board, async () => {
+					if (await soloOwner(ctx)) no("errorBusy");
+					const [row, all, everywhere, limit] = await Promise.all([
+						boardNow(ctx),
+						store.cardsNow({ board }, ctx),
+						store.everyCard({}, ctx),
+						store.limitNow({}, ctx),
+					]);
+					const byId = new Map(everywhere.map((each) => [each.card, each.body]));
+					const busy = (rows: readonly StoredCard[]) => rows.filter((each) => takesPlace(each.body, byId)).length;
+					// Grown from a chat, it waits a moment: the engine first looks whether the chat has unsaved work.
+					const chat = (await store.desk({ board, card: LEAD }, ctx)).seat ?? null;
+					const room = chat === null && busy(all) < row.atOnce && busy(everywhere) < limit;
+					const after = await change(
+						card,
+						({ body }) => {
+							if (body.assignee) no("errorBusy");
+							// Started already, or on its way: nothing more to do.
+							if (body.job?.kind === "start" || body.stage === "working") return undefined;
+							if (body.job !== null) no("errorBusy");
+							if (body.stage !== "backlog") no("errorStage");
+							if (row.config.paused && body.worker === "agent") no("errorPaused");
+							if (!unblocked(body, byId)) no("errorBlocked");
+							if (body.worker === "agent" && !room) return { body: { autoStart: true, problem: null } };
+							return {
+								body: {
+									...moved(body, row.statuses, "working"),
+									autoStart: false,
+									problem: null,
+									...(body.worker === "agent" ? { job: newJob("start") } : {}),
+								},
+							};
+						},
+						ctx,
+					);
+					return after.body.stage === "working";
+				});
 
 			const landCard = async (card: CardId, by: Author, ctx: Root): Promise<void> => {
 				await change(
 					card,
 					({ body }) => {
+						if (body.assignee) no("errorBusy");
 						if (body.job?.kind === "land") return undefined;
 						if (body.job !== null && body.job.kind !== "pr") no("errorBusy");
 						if (body.stage === "done") no("errorStage");
@@ -628,42 +657,42 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await store.setGoal({ board, goal }, ctx);
 					return null;
 				},
-				setChat: async ({ session }, ctx) => {
-					await store.setDesk({ board, card: LEAD, change: { seat: session } }, ctx);
-					return null;
-				},
-				begin: async ({ id, text }, ctx) => {
-					const chat = await chatNow(ctx);
-					if (chat !== null) {
-						if ((await store.cardsNow({ board }, ctx)).some((each) => alone(each, chat))) no("errorBusy");
-						await makeLead(chat, await boardNow(ctx), ctx);
-					}
-					await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
-					await tellLead({ id, text }, ctx);
-					return null;
-				},
-				adopt: async ({ title, description }, ctx) => {
-					const chat = (await chatNow(ctx)) ?? no("errorNoAgent");
-					const live = (await store.cardsNow({ board }, ctx)).filter(({ body }) => !body.archived);
-					if (
-						live.some(
-							({ body }) =>
-								body.stage !== "backlog" || body.session || body.autoStart || body.job || body.branch,
-						)
-					)
-						no("errorBusy");
-					const previous = await store.orchestrator({ board }, ctx);
-					if (previous.session !== null) {
-						if (previous.session !== chat || (await store.desk({ board, card: LEAD }, ctx)).begun)
+				setChat: async ({ session }, ctx) =>
+					exclusive(board, async () => {
+						if (await soloOwner(ctx)) no("errorBusy");
+						await store.setDesk({ board, card: LEAD, change: { seat: session } }, ctx);
+						return null;
+					}),
+				begin: async ({ id, text }, ctx) =>
+					exclusive(board, async () => {
+						if ((await store.cardsNow({ board }, ctx)).some(({ body }) => body.assignee && checklistItem(body)))
 							no("errorBusy");
-						await store.setOrchestrator({ board, session: null, by: null }, ctx);
-					}
-					await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
-					const [id] = await create([{ title, description, begin: "now" }], ctx, chat);
-					// It keeps the name it has.
-					await store.setDesk({ board, card: id!, change: { named: title.slice(0, 200) } }, ctx);
-					return id!;
-				},
+						const chat = await chatNow(ctx);
+						if (chat !== null) {
+							if ((await store.cardsNow({ board }, ctx)).some((each) => alone(each, chat))) no("errorBusy");
+							await makeLead(chat, await boardNow(ctx), ctx);
+						}
+						await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
+						await tellLead({ id, text }, ctx);
+						return null;
+					}),
+				adopt: async ({ title, description }, ctx) =>
+					exclusive(board, async () => {
+						const chat = (await chatNow(ctx)) ?? no("errorNoAgent");
+						const live = (await store.cardsNow({ board }, ctx)).filter(({ body }) => !body.archived);
+						if (live.some(({ body }) => !checklistItem(body) || body.assignee)) no("errorBusy");
+						const previous = await store.orchestrator({ board }, ctx);
+						if (previous.session !== null) {
+							if (previous.session !== chat || (await store.desk({ board, card: LEAD }, ctx)).begun)
+								no("errorBusy");
+							await store.setOrchestrator({ board, session: null, by: null }, ctx);
+						}
+						await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
+						const [id] = await create([{ title, description, begin: "now" }], ctx, chat);
+						// It keeps the name it has.
+						await store.setDesk({ board, card: id!, change: { named: title.slice(0, 200) } }, ctx);
+						return id!;
+					}),
 				ask: async ({ card, ask }, ctx) => {
 					own(await cardNow(card, ctx));
 					const fault = faultOf(ask);
@@ -697,10 +726,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				},
 
 				create: ({ cards }, ctx) => create(cards, ctx),
-				change: async ({ card, change: asked }, ctx) => {
-					await edit(card, asked, ctx);
-					return null;
-				},
+				change: async ({ card, change: asked }, ctx) =>
+					exclusive(board, async () => {
+						if (asked.autoStart && (await soloOwner(ctx))) no("errorBusy");
+						await edit(card, asked, ctx);
+						return null;
+					}),
 				move: async ({ card, status, before }, ctx) => {
 					const [row, all, now] = await Promise.all([
 						boardNow(ctx),
@@ -889,28 +920,40 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await store.setOrchestrator({ board, guide: own }, ctx);
 					return null;
 				},
-				startRun: async ({ title, goal, cards }, ctx) => {
-					await leads(ctx);
-					const all = new Map((await store.cardsNow({ board }, ctx)).map((each) => [each.card, each.body]));
-					const wanted = [...new Set(cards)];
-					for (const id of wanted) {
-						const card = all.get(id);
-						if (card === undefined) no("errorCard");
-						if (card.archived) no("errorArchived");
-						if (card.worker !== "agent") no("errorPersonsCard");
-					}
-					await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
-					const id = uuidv7();
-					const body = { id, title, goal, cards: wanted, state: "active" as const, startedAt: epochNow() };
-					await store.addRun({ board, run: id, body, told: {}, seq: 0 }, ctx);
-					for (const card of wanted)
-						await change(
-							card,
-							(now) => (now.body.stage === "backlog" ? { body: { autoStart: true, problem: null } } : undefined),
-							ctx,
-						);
-					return id;
-				},
+				startRun: async ({ title, goal, cards }, ctx) =>
+					exclusive(board, async () => {
+						await leads(ctx);
+						const all = new Map((await store.cardsNow({ board }, ctx)).map((each) => [each.card, each.body]));
+						const wanted = [...new Set(cards)];
+						for (const id of wanted) {
+							const card = all.get(id);
+							if (card === undefined) no("errorCard");
+							if (card.archived) no("errorArchived");
+							// A run may track existing assignments but must never start another worker for one.
+							if (
+								card.assignee &&
+								![...all.values()].some(
+									(c) => c.session === card.assignee && c.stage === "working" && !c.archived,
+								)
+							)
+								no("errorBusy");
+							if (card.worker !== "agent") no("errorPersonsCard");
+						}
+						await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
+						const id = uuidv7();
+						const body = { id, title, goal, cards: wanted, state: "active" as const, startedAt: epochNow() };
+						await store.addRun({ board, run: id, body, told: {}, seq: 0 }, ctx);
+						for (const card of wanted)
+							await change(
+								card,
+								(now) =>
+									now.body.stage === "backlog" && !now.body.assignee
+										? { body: { autoStart: true, problem: null } }
+										: undefined,
+								ctx,
+							);
+						return id;
+					}),
 				stopRun: async ({ run }, ctx) => {
 					const mine = (await store.runsNow({ board }, ctx)).find((each) => each.run === run);
 					if (mine === undefined) return null;
@@ -1014,6 +1057,49 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					return id;
 				},
 
+				checklist: ({ card, session, version, action }, ctx) =>
+					exclusive(board, async () => {
+						// Tasks authenticates the session and authorizes transfers. Never accept a caller-supplied identity.
+						if (caller.kind === "person" || caller.kind === "agent") no("errorNotYours");
+						const solo = await soloOwner(ctx);
+						const { statuses } = await boardNow(ctx);
+						const cards = (await store.cardsNow({ board }, ctx)).map((row) => row.body);
+						await change(
+							card,
+							({ body }) => {
+								if (!checklistItem(body)) no("errorBusy");
+								if ((body.assignmentVersion ?? 0) !== version)
+									throw new Error("Already claimed or reassigned; read the current assignment.");
+								if (action.kind === "claim") {
+									if (solo && solo !== action.assignee)
+										throw new Error("This checklist already has a worker.");
+									if (body.assignee === action.assignee) throw new Error("Already claimed.");
+									return {
+										body: {
+											assignee: action.assignee,
+											assignmentVersion: version + 1,
+											...(version > 0 || session === action.assignee ? {} : { delegatedBy: session }),
+										},
+									};
+								}
+								const owner = body.assignee ?? solo;
+								if (owner && owner !== session) no("errorNotYours");
+								if (owner && !activeItems(cards, solo).has(card))
+									throw new Error("This assignment is blocked or queued behind another item.");
+								if (!unblocked(body, new Map(cards.map((c) => [c.id, c])))) no("errorBlocked");
+								// A checklist item has no worktree to land. Publish the evidence and outcome in one revision.
+								return {
+									body: { ...moved(body, statuses, "done"), summary: action.comment ?? "" },
+									entries: [
+										...(action.comment ? [entry({ kind: "agent", session }, "comment", action.comment)] : []),
+										event("Done."),
+									],
+								};
+							},
+							ctx,
+						);
+						return null;
+					}),
 				land: async ({ card }, ctx) => {
 					await landCard(card, await author(ctx), ctx);
 					return null;

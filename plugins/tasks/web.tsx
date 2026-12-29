@@ -12,8 +12,8 @@ import {
 import { CodingRailActions, CodingRailRows } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { appRoute } from "../board/contract.web.ts";
 import { addStartOption } from "../../lib/option-web.tsx";
+import { appRoute } from "../board/contract.web.ts";
 import { Asks, askFor } from "./asks.tsx";
 import { BoardButton } from "./board-button.tsx";
 import { hasBoard, ProjectBoard, SWITCHES, Task, TasksView, TaskTools, TaskView, ToBacklog } from "./contract.ts";
@@ -75,6 +75,7 @@ export default defineFacet((_host, self) => {
 			read: { label: messages.message("tool_read") },
 			edit: { label: messages.message("tool_edit") },
 			comment: { label: messages.message("tool_comment") },
+			subscribe: { label: messages.message("tool_subscribe") },
 			claim: { label: messages.message("tool_claim") },
 			close: { label: messages.message("tool_close") },
 			start: { label: messages.message("tool_start") },

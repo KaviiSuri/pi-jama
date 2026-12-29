@@ -29,6 +29,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	uuidv7,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Location } from "@earendil-works/pi-roam/v1/harness";
@@ -41,6 +42,7 @@ import {
 	CardFile,
 	CardId,
 	CardV1,
+	CardV2,
 	ChangeCount,
 	Config,
 	Desk,
@@ -56,6 +58,7 @@ import {
 import { messages } from "../messages.ts";
 import { boardPlugin } from "../plugin.ts";
 import { withAbandoned } from "../shared/cards.ts";
+import { cardResult } from "../shared/orchestrator.ts";
 
 /** What a card keeps that the board's list doesn't show. */
 const Inner = obj({
@@ -115,9 +118,34 @@ export type StoredEntry = Static<typeof StoredEntry>;
 const StoredFile = obj({ id: str(), board: BoardId, card: str(), complete: bool(), at: EpochMs, file: CardFile });
 export type StoredFile = Static<typeof StoredFile>;
 
-/** What a run's orchestrator was told: each card's state then, and how often it was told. */
+/** Older boards wrote every card's state, including "" for work in progress. Only terminal states count. */
+export function reported(value: string | undefined): boolean {
+	return value === "done" || value === "archived" || value === "abandoned";
+}
+
+/** Card ids are UUIDs. A reserved key identifies the in-flight batch shared by all participating runs. */
+const BATCH = "@batch";
 const StoredRun = obj({ board: BoardId, run: str(), body: Run, told: map(str()), seq: int() });
 export type StoredRun = Static<typeof StoredRun>;
+
+export function pendingBatch(row: StoredRun): string | undefined {
+	return row.told[BATCH];
+}
+
+/** Shared cards appear once even when the lead included them in more than one run. */
+function resultMessage(batch: string, rows: readonly StoredRun[]) {
+	const titles: string[] = [];
+	const results = new Map<CardId, string>();
+	for (const row of rows) {
+		if (pendingBatch(row) !== batch) continue;
+		titles.push(`“${row.body.title}” (${row.run})`);
+		for (const id of row.body.cards) {
+			const value = row.told[id];
+			if (value && !reported(value)) results.set(id, value);
+		}
+	}
+	return { batch, text: [`Results for ${titles.join(", ")}`, ...results.values()].join("\n\n") };
+}
 
 const StoredOrchestrator = obj({ board: BoardId, body: Orchestrator });
 export type StoredOrchestrator = Static<typeof StoredOrchestrator>;
@@ -160,7 +188,7 @@ const DeskChange = obj({
 const oneCard = { board: BoardId, card: CardId };
 
 export const BoardStore = boardPlugin.local("store", {
-	version: 6,
+	version: 7,
 	params: {},
 	members: {
 		boards: queries(StoredBoard, { all: obj({}), one: obj({ board: BoardId }) }),
@@ -194,6 +222,11 @@ export const BoardStore = boardPlugin.local("store", {
 		),
 		runsNow: method(obj({ board: BoardId }), arr(StoredRun)),
 		addRun: method(StoredRun),
+		prepareResults: method(
+			obj({ board: BoardId, candidates: arr(CardId) }),
+			nullable(obj({ batch: str(), text: str() })),
+		),
+		ackResults: method(obj({ board: BoardId, batch: str() })),
 		/** Ends an active run; whether it was. */
 		endRun: method(obj({ board: BoardId, run: str(), state: oneOf("done", "stopped") }), bool()),
 		addBoard: method(
@@ -277,7 +310,10 @@ const CardsV1 = boardPlugin.table("cards", {
 	indexes: { by_session: ["session", "board", "card"] },
 });
 
-const Cards = evolveTable(CardsV1, (t) => t.json("body", json(Card, { version: 2, migrate: (old) => old as Card })));
+const CardsV2 = evolveTable(CardsV1, (t) =>
+	t.json("body", json(CardV2, { version: 2, migrate: (old) => old as Card })),
+);
+const Cards = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,
@@ -492,6 +528,64 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			addRun: (row, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(runs, row);
+					return null;
+				}, ctx),
+			prepareResults: ({ board, candidates }, ctx) =>
+				self.tx(async (tx) => {
+					const active: StoredRun[] = [];
+					for await (const row of tx.rows(
+						runs,
+						query(Runs).where((one) => eq(one.board, board)),
+					))
+						if (row.body.state === "active") active.push(row);
+					// Retry the exact same batch after a crash, even if another run has since finished.
+					const pending = active.map(pendingBatch).find(Boolean);
+					if (pending) return resultMessage(pending, active);
+
+					const batch = uuidv7();
+					const results = new Map<CardId, string>();
+					let size = 0;
+					for (const card of candidates) {
+						if (!active.some((row) => row.body.cards.includes(card) && !reported(row.told[card]))) continue;
+						const current = await tx.get(cards, { board, card });
+						if (!current) continue;
+						const result = cardResult(board, current.body, (await tx.get(desks, { board, card }))?.body);
+						if (!result) continue;
+						if (size && size + result.length > 12000) break;
+						results.set(card, result);
+						size += result.length;
+					}
+					if (!results.size) return null;
+					const prepared: StoredRun[] = [];
+					for (const row of active) {
+						const next = row.body.cards.filter((id) => results.has(id) && !reported(row.told[id]));
+						if (!next.length) continue;
+						const told = Object.fromEntries(Object.entries(row.told).filter(([, value]) => reported(value)));
+						told[BATCH] = batch;
+						for (const id of next) told[id] = results.get(id)!;
+						const update = { told, seq: row.seq + 1 };
+						tx.update(runs, { board, run: row.run }, update);
+						prepared.push({ ...row, ...update });
+					}
+					return resultMessage(batch, prepared);
+				}, ctx),
+			ackResults: ({ board, batch }, ctx) =>
+				self.tx(async (tx) => {
+					for await (const row of tx.rows(
+						runs,
+						query(Runs).where((one) => eq(one.board, board)),
+					)) {
+						if (row.body.state !== "active" || row.told[BATCH] !== batch) continue;
+						const told = Object.fromEntries(
+							row.body.cards.filter((id) => row.told[id]).map((id) => [id, "done"]),
+						);
+						const done = row.body.cards.every((id) => reported(told[id]));
+						tx.update(
+							runs,
+							{ board, run: row.run },
+							{ told, body: done ? { ...row.body, state: "done" } : row.body },
+						);
+					}
 					return null;
 				}, ctx),
 			endRun: ({ board, run, state }, ctx) =>
