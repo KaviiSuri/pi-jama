@@ -19,3 +19,6 @@ grep -vE '^\s*(#|$)' vendor.txt | while read -r name url commit folder without; 
 	rm -rf "$tmp"
 	echo "$name at ${commit:0:7}"
 done
+
+# Apply our rename rule to cached installs too.
+mise exec -- node scripts/auto-title.mjs

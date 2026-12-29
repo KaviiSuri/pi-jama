@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.skills",
+	"version": "0.1.0",
+	"title": "Skill library",
+	"description": "Review skills.sh packages and manage skills on This device, globally or in a project.",
+	"icon": "build",
+	"requires": ["pi.prompt", "pi.coding", "pi.sessions"]
+}

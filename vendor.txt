@@ -14,3 +14,4 @@ ardia        https://github.com/dbachelder/pi-roam-ardia       5d650c144d5be865c
 pulls        https://github.com/Yoliani/pi-roam-stack          0a99f427a6767f19f5a600f0cf19e4a716cd08e2  plugins/pi-roam-pull-requests  test package.json package-lock.json biome.json tsconfig.json web.tsx
 # No license: for personal use only, and never to be published. It is in vendor/ alone, which git ignores.
 nvim         https://github.com/LittleJianCH/pi-nvim           1ac22933d6266eb690b6bb195825d0fb69b30c68  .                            test package.json package-lock.json tsconfig.json stylua.toml
+pager        https://github.com/IsroilovA/pi-roam-pager       ca278d1897a9139da868f4a338706e036064c877  .                            test package.json package-lock.json biome.json tsconfig.json AGENTS.md
