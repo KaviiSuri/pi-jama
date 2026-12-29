@@ -70,7 +70,7 @@ it("shows complaints to the owner, most serious first, and lets them mark one as
 				if (SHOTS !== undefined) await browser.screenshot(`${SHOTS}/${name}.png`);
 			};
 			await page.open("/");
-			const tile = `[...document.querySelectorAll("a")].find((each) => each.textContent.includes("Complaints (2)"))`;
+			const tile = `[...document.querySelectorAll("a, button")].find((each) => each.textContent.includes("Complaints (2)"))`;
 			await browser.wait(tile);
 			await shot("home");
 			await browser.evaluate(`${tile}.click()`);
