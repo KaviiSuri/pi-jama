@@ -112,11 +112,11 @@ export function retry() {
 export function landFor() {
 	return defineTool({
 		name: "land-card",
-		description: `Lands a subtask in review, on boards that let agents land (${FROM}; ${CARD_FROM}); elsewhere a person does. ${LEADS}`,
-		parameters: obj(oneCard),
+		description: `Lands a subtask in review, on boards that let agents land (${FROM}; ${CARD_FROM}); elsewhere a person does. Pass review.id from cards as review. ${LEADS}`,
+		parameters: obj({ ...oneCard, review: str() }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).landFor({ card: which }, ctx), context);
+		execute: async ({ board: id, card: which, review }, _api, context) => {
+			await chord(async (ctx) => (await work(id, ctx)).landFor({ card: which, review }, ctx), context);
 			return answered({});
 		},
 	});

@@ -211,7 +211,7 @@ export function ChangesPage({ held, card: id, onClose }: { held: BoardHeld; card
 						data-land=""
 						disabled={action.pending}
 						hierarchy="primary"
-						onClick={() => void action.run((ctx) => manage.land({ card: id }, ctx))}
+						onClick={() => void action.run((ctx) => manage.land({ card: id, review: shown?.review }, ctx))}
 					>
 						{t("landIt")}
 					</Button>

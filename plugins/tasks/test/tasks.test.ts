@@ -181,7 +181,30 @@ it("runs two tasks side by side, each with its own lead, goal and settings, the 
 			(await childrenOf(task, ctx)).map((row) => row.name),
 			["Lead"],
 		);
-		await assert.rejects(tasks.start({ task: "One" }, ctx), /started already/);
+		assert.deepEqual(await tasks.start({ task: "One" }, ctx), {
+			session,
+			existing: true,
+			alone: false,
+			waitsFor: [],
+		});
+	});
+});
+
+it("serializes starts before allocating a session, including retries from another chat", async () => {
+	await script(["Fine."]);
+	await asOwner(async (ctx) => {
+		const task = await make("Concurrent", { spec: "One worker" });
+		const clients = await Promise.all([1, 2].map(async () => ctx.get(SessionTasks, { session: await newChat(ctx) })));
+		const results = await Promise.all(clients.map((c) => c.start({ task }, ctx)));
+		const retry = await clients[1]!.start({ task, split: true }, ctx);
+		assert.equal(retry.existing, true);
+		assert.ok(retry.session);
+		assert.equal(results.filter((r) => !r.existing).length, 1);
+		assert.ok(results.every((r) => r.session === retry.session && !r.alone));
+		assert.deepEqual(
+			(await childrenOf(task, ctx)).map((c) => c.workspace),
+			[retry.session],
+		);
 	});
 });
 
@@ -252,7 +275,7 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 			false,
 		);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
-		await assert.rejects(tasks.start({}, ctx), /started already/);
+		assert.deepEqual(await tasks.start({}, ctx), { session: chat, existing: true, alone: false, waitsFor: [] });
 		await assert.rejects(tasks.close({}, ctx), /approves/);
 	});
 });

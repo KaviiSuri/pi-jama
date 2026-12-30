@@ -55,7 +55,6 @@ export function CardMenu({
 	card,
 	run,
 	workspace,
-	board,
 	onArchive,
 	className,
 }: {
@@ -102,7 +101,10 @@ export function CardMenu({
 							: status.stage === "done" && card.stage !== "done"
 								? t("landIt")
 								: t("moveTo", status.name),
-					() => run((ctx) => write.move({ card: card.id, status: status.id, before: "" }, ctx)),
+					() =>
+						run((ctx) =>
+							write.move({ card: card.id, status: status.id, before: "", review: card.review?.id }, ctx),
+						),
 				);
 		const above = column[at - 1];
 		if (above !== undefined)

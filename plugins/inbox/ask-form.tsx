@@ -4,6 +4,7 @@ import { Button, TextArea } from "@earendil-works/elanor-react";
 import type { Static } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { ArtifactDetails } from "./artifact.tsx";
 import type { AskAnswer, AskInput } from "./contract.ts";
 import styles from "./inbox.module.css";
 import { messages } from "./messages.ts";
@@ -16,13 +17,17 @@ export function AskForm({ input, status, mine, canAnswer, pending, failed, answe
 	const [text, setText] = useState<string | undefined>(options.length === 0 ? "" : undefined);
 	const best = recommended === undefined ? undefined : options[recommended];
 	const off = !canAnswer || pending;
-	if (status !== "open" || mine) return null;
+	const details = input.artifact ? <ArtifactDetails artifact={input.artifact} /> : null;
+	if (status !== "open" || mine) return details;
 	const send = () => {
 		if (text !== undefined && text.trim() !== "") void answer({ text: text.trim() });
 	};
 	return (
 		<div className={styles.form} data-kavii-ask="">
-			{best === undefined ? null : <p className={styles.quiet}>{t("recommended", best, because.replaceAll("`", ""))}</p>}
+			{details}
+			{best === undefined ? null : (
+				<p className={styles.quiet}>{t("recommended", best, because.replaceAll("`", ""))}</p>
+			)}
 			{text === undefined ? (
 				<div className={styles.buttons}>
 					{options.map((option) => (
@@ -37,16 +42,16 @@ export function AskForm({ input, status, mine, canAnswer, pending, failed, answe
 						</Button>
 					))}
 					<Button disabled={off} hierarchy="tertiary" onClick={() => setText("")}>
-						{t("other")}
+						{t(input.artifact?.test ? "observation" : "other")}
 					</Button>
 				</div>
 			) : (
 				<>
 					<TextArea
-						aria-label={t("answer")}
+						aria-label={t(input.artifact?.test ? "observation" : "answer")}
 						disabled={off}
 						onValueChange={setText}
-						placeholder={t("answer")}
+						placeholder={t(input.artifact?.test ? "observation" : "answer")}
 						rows={2}
 						value={text}
 					/>

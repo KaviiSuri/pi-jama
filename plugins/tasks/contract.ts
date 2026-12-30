@@ -243,9 +243,10 @@ export const START = {
 };
 
 /** `waitsFor`: it starts by itself once these tasks are done. */
-export const STARTED = obj({ waitsFor: arr(str()) });
+const started = { waitsFor: arr(str()), session: nullable(SessionId), existing: bool() };
+export const STARTED = obj(started);
 /** `alone`: the chat that asked does all of it, so its turn ends here. */
-const Begun = obj({ waitsFor: arr(str()), alone: bool() });
+const Begun = obj({ ...started, alone: bool() });
 
 /** Acts for the session's agents, or for a person in it, on the tasks of its project. */
 export const SessionTasks = tasksPlugin.remote("session-tasks", {

@@ -8,6 +8,7 @@ import {
 	switchedTools,
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { checkArtifact } from "./check-artifact.ts";
 import { Ask, AskFields, AskTools, faultOf, SWITCHES } from "./contract.ts";
 import { AskDesk } from "./own.ts";
 import { inboxPlugin } from "./plugin.ts";
@@ -47,6 +48,7 @@ function ask() {
 		execute: async (input, _api, context) => {
 			const fault = faultOf(input);
 			if (fault !== undefined) throw new Error(fault);
+			if (input.artifact) await chord((ctx) => checkArtifact(input.artifact, ctx), context);
 			const receipt = await raiseAsAgents(Ask, { input, why: "" }, context);
 			await chord(async (ctx) => {
 				const who = ctx.principal;

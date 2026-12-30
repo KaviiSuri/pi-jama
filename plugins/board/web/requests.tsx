@@ -8,6 +8,7 @@ import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { useLinks } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { ArtifactDetails } from "../../inbox/artifact.tsx";
 import type { Review, Trouble } from "../contract.ts";
 import styles from "./board.module.css";
 import { useT } from "./card-state.ts";
@@ -65,6 +66,7 @@ export function TroubleForm({ input, status, canAnswer, pending, answer }: Troub
 	const off = !canAnswer || pending;
 	return (
 		<div className={styles.asks} data-trouble={input.card}>
+			{input.artifact && <ArtifactDetails artifact={input.artifact} />}
 			{best === undefined ? null : <p>{t("recommended", best, input.because.replaceAll("`", ""))}</p>}
 			{status !== "open" ? null : text === undefined ? (
 				<div className={styles.buttons}>

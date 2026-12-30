@@ -227,7 +227,11 @@ function Needs({ held, card, detail, run }: { held: BoardHeld; card: Card; detai
 	const pictures = detail?.files.filter((file) => offered !== undefined && file.entry === offered.id) ?? [];
 	const land = (label: string) =>
 		manage === undefined ? null : (
-			<Button data-land="" hierarchy="primary" onClick={() => run((ctx) => manage.land({ card: card.id }, ctx))}>
+			<Button
+				data-land=""
+				hierarchy="primary"
+				onClick={() => run((ctx) => manage.land({ card: card.id, review: offered?.id }, ctx))}
+			>
 				{label}
 			</Button>
 		);

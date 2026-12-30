@@ -141,11 +141,15 @@ export const checklistItem = (card: Card) =>
 export function activeItems(cards: readonly Card[], solo?: Card["session"]) {
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const active = new Map<string, Card>();
+	const priority = (card: Card) =>
+		card.dispatchedVersion && card.dispatchedVersion === card.assignmentVersion
+			? 0
+			: (card.assignmentOrder ?? card.number);
 	for (const card of cards) {
 		const owner = card.assignee ?? solo;
 		if (!owner || !checklistItem(card) || !unblocked(card, byId)) continue;
 		const first = active.get(owner);
-		if (!first || card.number < first.number) active.set(owner, card);
+		if (!first || priority(card) < priority(first)) active.set(owner, card);
 	}
 	return new Set([...active.values()].map((card) => card.id));
 }

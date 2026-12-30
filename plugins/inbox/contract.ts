@@ -2,10 +2,23 @@
 // the schema's, so no prompt has to be obeyed for them.
 import { arr, described, int, obj, opt, participant, type Static, str } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { DocumentId } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { messages } from "./messages.ts";
 import { inboxPlugin } from "./plugin.ts";
 
+export const Artifact = obj({
+	document: described(DocumentId, "ID of a readable Pi Markdown document. Never a URL or file path."),
+	evidence: str({ min: 1, max: 1000 }),
+	test: opt(obj({ steps: arr(str({ min: 1, max: 240 }), { min: 1, max: 8 }), expected: str({ min: 1, max: 500 }) })),
+});
+export type Artifact = Static<typeof Artifact>;
 export const AskFields = {
+	artifact: opt(
+		described(
+			Artifact,
+			"For a decision or physical test, link the document and evidence here. Include test steps and expected result for observations. The reply is not code approval.",
+		),
+	),
 	question: described(
 		str({ min: 1, max: 160 }),
 		"One line that can be answered without reading anything else. Don't list the options in it. At most 160 characters.",
@@ -32,7 +45,15 @@ export type AskInput = Static<typeof AskInput>;
 export const AskAnswer = obj({ text: str({ min: 1, max: 4_000 }) });
 
 /** What is wrong with a question beyond its lengths; `undefined`: nothing. */
-export function faultOf({ question, options = [], recommended, more = "" }: AskInput): string | undefined {
+export function faultOf({ artifact, question, options = [], recommended, more = "" }: AskInput): string | undefined {
+	if (artifact) {
+		if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(artifact.document)) return "Use a Pi document ID.";
+		if (
+			!artifact.evidence.trim() ||
+			(artifact.test && (!artifact.test.expected.trim() || artifact.test.steps.some((step) => !step.trim())))
+		)
+			return "Provide non-empty evidence, steps and expected result.";
+	}
 	if (question.includes("\n")) return "The question has to fit one line. Put the rest in `more`.";
 	const same = (text: string) => text.trim().toLowerCase();
 	if (new Set(options.map(same)).size !== options.length) return "Two options say the same.";
