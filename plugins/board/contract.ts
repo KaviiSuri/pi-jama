@@ -30,7 +30,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
-import { AskInput } from "../inbox/contract.ts";
+import { Artifact, AskInput } from "../inbox/contract.ts";
 import { messages } from "./messages.ts";
 import { boardPlugin } from "./plugin.ts";
 
@@ -837,6 +837,7 @@ export const Trouble = boardPlugin.request("trouble", {
 		place: WorkspaceId,
 		title: str({ min: 1, max: 200 }),
 		line: Line,
+		artifact: opt(Artifact),
 		options: arr(str({ min: 1, max: 60 }), { max: 4 }),
 		recommended: nullable(int({ min: 0 })),
 		because: str({ max: 200 }),

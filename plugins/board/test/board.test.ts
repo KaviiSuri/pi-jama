@@ -563,7 +563,10 @@ it("reports independent work once while a single physical question remains open 
 		turn(`if(!mine){
  const cards=(await ${NS}create({board,cards:[{title:"Phone",begin:"backlog"},{title:"Offline",begin:"backlog"}]})).cards;
  await ${NS}run({board,title:"Independent",goal:"Check both",cards});
- }else if(mine.title==="Phone")await ${NS}ask({board,card:mine.id,question:"What appears on the phone?"});
+ }else if(mine.title==="Phone"){
+ const {document}=await tools.pi__markdown_documents__document__make({name:"Phone test",markdown:"Check for one notification."});
+ await ${NS}ask({board,card:mine.id,question:"What appears on the phone?",artifact:{document,evidence:"Verified offline. "+"x".repeat(500),test:{steps:["Lock phone"],expected:"One notification"}}});
+ }
  else await ${NS}finish({board,card:mine.id,summary:"Offline checks passed"});return 1;`),
 		"Waiting.",
 		"Received B.",
@@ -574,6 +577,7 @@ it("reports independent work once while a single physical question remains open 
 		await write.tell({ id: "both", text: "Check both" }, ctx);
 		const { session } = await until(read.orchestrator, (r) => !!r.session, within("lead", ctx));
 		const question = await asked(ctx, /on the phone/);
+		assert.match(JSON.stringify(question.input), /One notification/);
 		await until(
 			read.cards,
 			(rows) => rows.some((c) => c.title === "Offline" && c.stage === "done"),

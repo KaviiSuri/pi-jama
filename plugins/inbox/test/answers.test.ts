@@ -82,7 +82,11 @@ it("brings the answer's words back to the agent, across a restart, and turns Pi'
 				code: `try { await tools.pi__things__workspace__ask({ question: "Long one" }); return "asked"; } catch (error) { return "refused: " + error; }`,
 			}),
 			callAnswer("codemode", {
-				code: `return await tools.kavii__inbox__tools__ask({ question: "Which color?", options: ["Red", "Blue"], recommended: 1 });`,
+				code: `try{await tools.kavii__inbox__tools__ask({question:"Missing?",artifact:{document:"00000000-0000-0000-0000-000000000000",evidence:"Missing"}});return "raised"}catch{return "blocked missing reference"}`,
+			}),
+			callAnswer("codemode", {
+				code: `const {document}=await tools.pi__markdown_documents__document__make({name:"Indicator test",markdown:"# Indicator test\\n\\nObserve the light after reconnecting."});
+ return await tools.kavii__inbox__tools__ask({question:"Which color?",artifact:{document,evidence:"The offline check passed.",test:{steps:["Reconnect the cable.","Check the indicator."],expected:"A steady blue light."}}});`,
 			}),
 			"Waiting.",
 			"Thanks.",
@@ -111,6 +115,8 @@ it("brings the answer's words back to the agent, across a restart, and turns Pi'
 			rows.map((row) => row.description),
 			["Which color?"],
 		);
+		assert.match(await said(session, ctx), /blocked missing reference/);
+		assert.match(JSON.stringify(rows[0]!.input), /A steady blue light/);
 		assert.match(await said(session, ctx), /refused: .*kavii__inbox__tools__ask/);
 	});
 	t = await t.restart(context);

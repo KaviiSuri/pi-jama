@@ -14,3 +14,16 @@ it("takes a short question and refuses one that says its options twice", () => {
 	assert.notEqual(checkValue(AskInput, { ...good, question: "x".repeat(161) }), undefined);
 	assert.notEqual(checkValue(AskInput, { ...good, options: ["a", "b", "c", "d", "e"] }), undefined);
 });
+
+it("rejects web links and incomplete tests without changing legacy questions", () => {
+	const question = "What appeared?";
+	assert.equal(faultOf({ question }), undefined);
+	assert.notEqual(
+		faultOf({ question, artifact: { document: "https://example.org/" as never, evidence: "Verified" } }),
+		undefined,
+	);
+	assert.notEqual(
+		checkValue(AskInput, { question, artifact: { document: "doc", evidence: "Verified", test: { steps: [] } } }),
+		undefined,
+	);
+});

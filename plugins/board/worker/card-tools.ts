@@ -24,6 +24,7 @@ import {
 	type SessionObjects,
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { checkArtifact } from "../../inbox/check-artifact.ts";
 import { AskFields, faultOf } from "../../inbox/contract.ts";
 import {
 	BoardId,
@@ -418,6 +419,7 @@ export function ask() {
 			if (fault !== undefined) throw new Error(fault);
 			await chord(async (ctx) => {
 				const { target, card } = await ownWork(board, which, ctx);
+				await checkArtifact(asked.artifact, ctx);
 				await target.ask({ card, ask: asked }, ctx);
 			}, context);
 			return answered({});

@@ -2080,13 +2080,14 @@ function askOf(
 			...NOTHING_ASKED,
 			...at,
 			line: question,
+			artifact: desk.ask.artifact,
 			options,
 			recommended,
 			because,
 			more: [note === "" ? "" : `**The lead says:** ${note}`, more].filter((part) => part !== "").join("\n\n"),
 			words: desk.carry !== "ask",
 		};
-		return { type: Trouble.name, input, about: `ask:${JSON.stringify(input)}` };
+		return { type: Trouble.name, input, about: `ask:${JSON.stringify(input)}`.slice(0, 400) };
 	}
 	const changed = desk.changed || oneLine(body.summary, 160) || "Done, without a word on what changed.";
 	const lead = oneLine(note, 200);
