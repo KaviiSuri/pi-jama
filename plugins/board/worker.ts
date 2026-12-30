@@ -6,7 +6,7 @@ import { GenerationTask, hook, ToolTask, WorkerRuntime } from "@earendil-works/p
 import { thingHarness, thingTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { BoardKind } from "./contract.ts";
 import { boardPlugin } from "./plugin.ts";
-import { isDone, LEAD } from "./shared/cards.ts";
+import { currentCard, isDone, LEAD } from "./shared/cards.ts";
 import { chatSection, orchestratorSection } from "./shared/orchestrator.ts";
 import { cardSection } from "./shared/prompt.ts";
 import { serveCardAgent } from "./worker/card-agent.ts";
@@ -21,6 +21,7 @@ import {
 	create,
 	edit,
 	finish,
+	followUp,
 	land,
 	make,
 	progress,
@@ -42,7 +43,7 @@ export default defineFacet((host, self) => {
 			});
 			const mine = (): string | undefined => {
 				for (const { value } of boards) {
-					const card = value.find((each) => each.session === session);
+					const card = currentCard(value, session);
 					if (card !== undefined)
 						return cardSection(
 							card,
@@ -140,6 +141,7 @@ export default defineFacet((host, self) => {
 			ask(),
 			block(),
 			finish(),
+			followUp(),
 			land(),
 			run(),
 			sendBack(),

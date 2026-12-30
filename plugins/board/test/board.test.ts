@@ -40,6 +40,8 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type BoardId, BoardKind, type Card, type CardId, FIRST_CONFIG, type NewCard } from "../contract.ts";
+import { currentCard } from "../shared/cards.ts";
+import { cardSection } from "../shared/prompt.ts";
 import { NS, setupCopy, turnOn } from "./script.ts";
 
 const ROOT = await setupCopy();
@@ -230,7 +232,7 @@ it("keeps cards in order, refuses circles, and lets a Viewer only read", async (
 	});
 });
 
-it("carries a card from a screenshot to landed work, and leaves nothing behind", async () => {
+it("keeps the session in its isolated checkout after landing a reviewed change", async () => {
 	await script([
 		turn(
 			`await ${NS}progress({ board, card: mine.id, text: "Writing b" });
@@ -271,12 +273,11 @@ await ${NS}ready({ board, card: mine.id, changed: "Added b, ran nothing", tests:
 	assert.equal(done.problem, null);
 	assert.equal(sh("git log --format=%s"), "Add <b>\nfirst");
 	assert.equal(sh("cat b"), "two");
-	assert.equal(sh("git branch --list 'subtask/*'"), "");
-	assert.ok(!existsSync(offered.worktree));
+	assert.equal(sh("git branch --show-current", offered.worktree), offered.branch);
 	assert.equal((await transcript(offered.session!)).match(/pi\.assistant/g)?.length, 2, "landing wakes no agent");
 	await as(owner, async (ctx) => {
 		const agent = await agentOf(done.session!, ctx);
-		await until(agent.location, (at) => at?.folder === folder, within("the session in the project folder", ctx));
+		await until(agent.location, (at) => at?.folder === offered.worktree, within("the session in its worktree", ctx));
 	});
 });
 
@@ -410,7 +411,7 @@ it("goes on where it was after a restart, in the middle of a start and of a land
 	const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the landing");
 	assert.equal(done.problem, null);
 	assert.equal(sh("git log --format=%s"), "Card\nfirst");
-	assert.ok(!existsSync(offered.worktree));
+	assert.ok(existsSync(offered.worktree));
 });
 
 it("starts as many as the board allows, in the order people chose, and the next when one gives its place up", async () => {
@@ -741,10 +742,12 @@ it("abandons a card: its agent stops, its work stays on its branch, and taking i
 		await waitCard(idea!, (card) => card.status === "abandoned" && card.job === null, "the idea");
 		await write.move({ card: idea!, status: "backlog", before: "" }, ctx);
 		await write.move({ card: id!, status: "backlog", before: "" }, ctx);
+		await write.change({ card: id!, change: { title: "Try again" } }, ctx);
 		await write.start({ card: id! }, ctx);
 	});
 	const again = await waitCard(id!, (card) => card.session !== null && card.worktree !== "", "it to go on");
 	assert.notEqual(again.session, working.session);
+	assert.equal(again.branch, working.branch, "resume the saved branch even after a rename");
 	assert.ok(existsSync(join(again.worktree, "half.txt")));
 });
 
@@ -900,6 +903,8 @@ esac
 		const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the merge");
 		assert.equal(done.problem, null);
 		assert.equal(done.pr, "https://github.com/acme/demo/pull/7");
+		assert.equal(sh(`grep -c '^pr create' "${beside}/calls"`), "1", "revisions use the same open PR");
+		assert.equal(sh("git branch --show-current", join(folder, ".worktrees/1-card")), "subtask/1-card");
 		assert.equal(sh("git rev-parse main"), done.landed?.commit, "the base came home");
 		assert.equal(sh(`git -C "${beside}/origin.git" branch --list 'subtask/*'`), "");
 		assert.match(sh(`grep merge "${beside}/calls"`), /--squash --match-head-commit [0-9a-f]{40}/);
@@ -1249,5 +1254,128 @@ it("blocks direct peer messages from Code Mode on the same board", async () => {
 		const { entries } = await read.card({ card: b! }, ctx);
 		assert.match(entries.map((e) => e.text).join(" "), /Use the board for this session/);
 		assert.doesNotMatch(await transcript(first.session!), /"author":\{"kind":"agent"/);
+	});
+});
+
+it("continues a landed assignment in the same chat with a fresh branch and independent approval", async () => {
+	await script([
+		turn(
+			`await tools.bash({command:"echo first > b && git add b && git commit -qm first"}); await ${NS}ready({changed:"Added b", tests:"Read b"}); return 1;`,
+		),
+		"First review.",
+		"Just answering.",
+		turn(`await tools.bash({command:"git switch --no-overwrite-ignore -qc agent/fix-b main"});
+ const start = () => ${NS}follow_up({card:all[0].id,title:"Fix b",description:"Change b",worktree:cwd,branch:"agent/fix-b"});
+ const attempts = await Promise.allSettled([start(),start()]);return attempts.map(r=>r.status).sort().join("/");`),
+		"Waiting for the branch.",
+		turn(`const old=all.find(c=>c.stage==="done");
+ try { await ${NS}progress({board,card:old.id,text:"stale"}); return "accepted stale report"; } catch {}
+ try { await ${NS}finish({board,card:old.id,summary:"stale"}); return "accepted stale finish"; } catch {}
+ await ${NS}progress({text:"Fixing b"});
+ await tools.bash({command:"test -e newer && test ! -e unsaved && echo second > b && git add b && git commit -qm second"});
+ await ${NS}ready({changed:"Fixed b",tests:"Read b again"});return 1;`),
+		"Second review.",
+		turn(
+			`const worktree=cwd+"-isolated";
+ await tools.bash({command:'git worktree add -qb agent/distinct "'+worktree+'" main'});
+ return await ${NS}follow_up({card:all.find(c=>c.number===2).id,title:"Third change",description:"Keep my edits",worktree,branch:"agent/distinct"});`,
+		),
+		"Waiting for isolation.",
+		turn(`await ${NS}wait_for({reason:"paused",text:"Isolated"});return 1;`),
+		"Isolated.",
+	]);
+	const first = await as(
+		owner,
+		async (ctx) => (await (await held(ctx)).write.create({ cards: [plain("Add b", { begin: "now" })] }, ctx))[0]!,
+	);
+	const original = await waitCard(first, (c) => c.stage === "review" && c.run === "idle", "first offer");
+	const approval = await as(owner, async (ctx) => {
+		const row = await asked(ctx, /Added b/);
+		await answer(row, { land: true }, ctx);
+		return row.request;
+	});
+	const done = await waitCard(first, (c) => c.stage === "done" && !c.job, "first cleanup");
+	const session = done.session!;
+	const instructions = cardSection(done, []);
+	assert.match(instructions, /Answer questions here without starting work/);
+	assert.match(instructions, /Never edit the main checkout/);
+	assert.match(instructions, /kavii__board__board__follow_up/);
+	assert.doesNotMatch(instructions, /__create/);
+	await as(owner, async (ctx) => {
+		const agent = await agentOf(session, ctx);
+		const main = (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
+		const talk = withTicks(await ctx.get(AgentConversation, { session, conversation: main }), "send")!;
+		const send = (text: string) => talk.submit({ parts: [text], whenBusy: "steer", requestId: text }, ctx);
+		const { read } = await held(ctx);
+		await send("What changed?");
+		for (let i = 0; i < 100 && !(await transcript(session)).includes("Just answering."); i++)
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.match(await transcript(session), /Just answering/);
+		assert.equal((await until(read.cards, () => true, ctx)).length, 1);
+		sh(
+			"touch newer && git add newer && git commit -qm newer && git branch subtask/2-fix-b HEAD~1 && echo mine > unsaved",
+		);
+		const tip = sh("git rev-parse HEAD");
+		await send("Fix it");
+		const cards = await until(read.cards, (rows) => rows.length >= 2, within("follow-up", ctx));
+		const second = cards.find((c) => c.id !== first)!;
+		const offer = await waitCard(second.id, (c) => c.stage === "review" && c.run === "idle", "second offer");
+		const children = await until((await ctx.get(Workspace, { workspace: project })).children, () => true, ctx);
+		assert.deepEqual(
+			children.rows.map((row) => row.workspace),
+			[session],
+			"no other agent",
+		);
+		assert.equal(offer.session, session);
+		assert.equal(offer.createdFrom, first);
+		assert.equal(currentCard([done, offer], session)?.id, offer.id);
+		assert.equal(currentCard([offer, done], session)?.id, offer.id);
+		assert.match(cardSection({ ...offer, stage: "backlog" }, []), /Wait for the board/);
+		assert.match(cardSection(offer, []), /keep this branch, worktree and PR/);
+		assert.equal(offer.worktree, original.worktree);
+		assert.equal(offer.branch, "agent/fix-b");
+		assert.notEqual(offer.branch, original.branch);
+		assert.equal(sh("git branch --show-current", offer.worktree), offer.branch);
+		assert.equal(sh("git worktree list | wc -l"), "2");
+		assert.notEqual(offer.branch, "subtask/2-fix-b");
+		assert.equal(sh("git rev-parse HEAD~1", offer.worktree), tip);
+		assert.equal(sh("cat unsaved"), "mine");
+		assert.equal(sh("git status --porcelain"), "?? unsaved");
+		sh("rm unsaved");
+		assert.equal(sh("git status --porcelain"), "");
+		assert.equal(sh("cat b"), "first");
+		assert.equal(sh("cat b", offer.worktree), "second");
+		const now = await until(read.cards, () => true, ctx);
+		assert.equal(now.length, 2);
+		assert.match(await transcript(session), /fulfilled\/rejected/);
+		assert.deepEqual(now.find((c) => c.id === first)?.landed, done.landed);
+		assert.equal(now.find((c) => c.id === first)?.progress, "");
+		assert.equal((await read.card({ card: first }, ctx)).entries.filter((e) => e.kind === "review").length, 1);
+		const review = (await read.card({ card: second.id }, ctx)).entries.find((e) => e.kind === "review");
+		assert.deepEqual(review?.author, { kind: "agent", session, card: second.id });
+		const row = await asked(ctx, /Fixed b/);
+		assert.notEqual(row.request, approval);
+		assert.match(JSON.stringify(row.input), new RegExp(second.id));
+		assert.equal((await transcript(session)).match(/You are the agent for this subtask/g)?.length, 2);
+		await answer(row, { land: true }, ctx);
+		await waitCard(second.id, (c) => c.stage === "done" && !c.job, "second cleanup");
+		assert.equal(sh("cat b"), "second");
+		assert.equal(sh("git status --porcelain"), "");
+		// An edit after approval stays on its branch. Only this third assignment needs another worktree.
+		sh("echo draft > b", offer.worktree);
+		await send("Start a distinct change");
+		const pending = await until(read.cards, (rows) => rows.length === 3, within("third assignment", ctx));
+		const third = await waitCard(
+			pending.find((c) => c.number === 3)!.id,
+			(c) => c.rest === "paused",
+			"agent-selected worktree",
+		);
+		assert.equal(third.session, session);
+		assert.equal(third.worktree, `${offer.worktree}-isolated`);
+		assert.equal(third.branch, "agent/distinct");
+		assert.equal(sh("git branch --show-current", offer.worktree), offer.branch);
+		assert.equal(sh("cat b", offer.worktree), "draft");
+		assert.equal(sh("cat b", third.worktree), "second");
+		assert.equal(sh("git status --porcelain"), "");
 	});
 });

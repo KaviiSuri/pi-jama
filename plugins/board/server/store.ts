@@ -61,7 +61,7 @@ import { withAbandoned } from "../shared/cards.ts";
 import { cardResult } from "../shared/orchestrator.ts";
 
 /** What a card keeps that the board's list doesn't show. */
-const Inner = obj({
+const innerFields = {
 	description: str(),
 	/** The commit its branch was at when it landed. */
 	landedTip: str(),
@@ -79,6 +79,12 @@ const Inner = obj({
 	reminded: bool(),
 	/** Its agent stopped to wait for `blockedBy`. */
 	waiting: bool(),
+};
+const InnerV1 = obj(innerFields);
+const Inner = obj({
+	...innerFields,
+	/** Only the exact branch saved on abandonment may be resumed instead of allocating a new one. */
+	saved: opt(nullable(obj({ branch: str(), tip: str() }))),
 });
 type Inner = Static<typeof Inner>;
 const FIRST_INNER: Inner = {
@@ -304,7 +310,7 @@ const CardsV1 = boardPlugin.table("cards", {
 		session: str(),
 		rev: int(),
 		body: json(CardV1, { version: 1 }),
-		inner: json(Inner, { version: 1 }),
+		inner: json(InnerV1, { version: 1 }),
 	},
 	key: ["board", "card"],
 	indexes: { by_session: ["session", "board", "card"] },
@@ -313,7 +319,9 @@ const CardsV1 = boardPlugin.table("cards", {
 const CardsV2 = evolveTable(CardsV1, (t) =>
 	t.json("body", json(CardV2, { version: 2, migrate: (old) => old as Card })),
 );
-const Cards = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
+const CardsV3 = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
+
+const Cards = evolveTable(CardsV3, (t) => t.json("inner", json(Inner, { version: 2, migrate: (old) => old as Inner })));
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,
@@ -690,12 +698,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			cardOfSession: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					// Index by_session.
-					const found = await tx.page(
+					let latest: StoredCard | null = null;
+					for await (const row of tx.rows(
 						cards,
 						query(Cards).where((row) => eq(row.session, session)),
-						1,
-					);
-					return found.items[0] === undefined ? null : cardRow(found.items[0]);
+					)) {
+						if (!latest || row.body.number > latest.body.number) latest = cardRow(row);
+					}
+					return latest;
 				}, ctx),
 			addCards: ({ board, cards: made }, ctx) =>
 				self.tx(async (tx) => {
@@ -703,6 +713,27 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (row === undefined) throw invalid("args", "kanbanestrator: no such board");
 					let numbered = row.numbered;
 					for (const { body, inner, files: taken } of made) {
+						// Reserve a continuation in the same transaction as insertion. A concurrent
+						// archive or another continuation invalidates the completed card we saw.
+						if (body.session && body.createdFrom) {
+							const prior = await tx.get(cards, { board, card: body.createdFrom });
+							if (
+								!prior ||
+								prior.session !== body.session ||
+								prior.body.stage !== "done" ||
+								prior.body.archived ||
+								prior.body.job ||
+								prior.body.problem
+							)
+								throw invalid("args", "The completed assignment changed.");
+							for await (const other of tx.rows(
+								cards,
+								query(Cards).where((row) => eq(row.session, body.session!)),
+							)) {
+								if (other.board !== board || other.body.number > prior.body.number)
+									throw invalid("args", "This chat already continued.");
+							}
+						}
 						numbered += 1;
 						const mine: CardFile[] = [];
 						for (const id of taken) {
@@ -712,7 +743,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							mine.push(file.file);
 						}
 						const card = withFiles({ ...body, number: numbered }, mine);
-						tx.put(cards, { board, card: body.id, session: "", rev: 1, body: card, inner });
+						tx.put(cards, { board, card: body.id, session: body.session ?? "", rev: 1, body: card, inner });
 					}
 					tx.update(boards, { board }, { numbered });
 					return null;
