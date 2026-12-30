@@ -23,6 +23,7 @@ import { admitPresent, type Root, serveStartOption } from "../../lib/option-serv
 import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../board/contract.ts";
 import { serveBoards } from "./boards.ts";
 import { KeepAsTask, SWITCHES, Task, TaskNotes, TaskTools, ToBacklog } from "./contract.ts";
+import { serveDelivery } from "./delivery.ts";
 import { serveProjectLead } from "./lead.ts";
 import { tasksPlugin } from "./plugin.ts";
 import { serveSessionTasks } from "./session-tasks.ts";
@@ -156,5 +157,6 @@ export default defineFacet((host) => {
 	serveBoards(host);
 	serveProjectLead(host);
 	serveWaiting(host);
+	serveDelivery(host);
 	serveToolSwitches(host, TaskTools, SWITCHES, Switches);
 });

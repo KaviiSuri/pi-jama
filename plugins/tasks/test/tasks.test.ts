@@ -25,7 +25,13 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	AgentConversation,
+	AgentKind,
+	SessionControl,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
 	ids,
@@ -40,7 +46,17 @@ import {
 import { type BoardId, BoardKind, FIRST_CONFIG } from "../../board/contract.ts";
 import { setupCopy } from "../../board/test/script.ts";
 import { InWorktree, WithWorktree } from "../../worktree/contract.ts";
-import { ProjectBoard, ProjectLead, SessionTasks, Task, type TaskInput, TaskNotes, ToBacklog } from "../contract.ts";
+import {
+	ProjectBoard,
+	ProjectLead,
+	SessionTasks,
+	Task,
+	type TaskInput,
+	TaskNotes,
+	TaskTools,
+	ToBacklog,
+	Updates,
+} from "../contract.ts";
 import { chatColumnOf } from "../facts.ts";
 
 const ROOT = await setupCopy();
@@ -700,10 +716,26 @@ it("puts a chat that is no task where its mark says, and never calls a quiet one
 	assert.equal(chatColumnOf("working", 1), "needs", "it waits for an answer");
 });
 
-it("follows one ticket without claiming or waking, coalesces updates, and stops following", async () => {
-	await script(["No unsolicited messages."]);
-	await asOwner(async (ctx) => {
-		const source = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+async function transcript(session: SessionId): Promise<string> {
+	return asOwner(async (ctx) => {
+		const agent = await agentOf(session, ctx);
+		const main = (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
+		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: main }), "read")!;
+		return JSON.stringify(await feed.entries({ limit: 100, order: "ascending" }, ctx));
+	});
+}
+
+async function agentOf(session: SessionId, ctx: Root) {
+	const list = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+	const [row] = (await until(list.list, (now) => now.rows.length > 0, within("the agent", ctx))).rows;
+	return ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+}
+
+it("delivers every edit once to an idle subscriber across restart and stops after unsubscribe", async () => {
+	await script(Array(10).fill("Noted."));
+	const { task, chat, writer } = await asOwner(async (ctx) => {
+		const writer = await newChat(ctx);
+		const source = await ctx.get(SessionTasks, { session: writer });
 		const { task } = await source.save({ name: "Mailbox", separate: true }, ctx);
 		await source.add({ task, subtasks: [one, { title: "Other", body: "Separate" }] }, ctx);
 		const chat = await newChat(ctx, "Reader");
@@ -711,21 +743,34 @@ it("follows one ticket without claiming or waking, coalesces updates, and stops 
 		const snapshot = await reader.subscribe({ task, subtask: 1 }, ctx);
 		assert.match(snapshot.text, /Writer/);
 		assert.doesNotMatch(snapshot.text, /Other/);
-		assert.equal((await reader.brief({}, ctx)).text, "");
 		assert.equal((await source.list({}, ctx)).tasks[0]!.subtasks[0]!.claimed, false);
 		await source.comment({ task, subtask: 2, text: "Invisible" }, ctx);
-		await source.comment({ task, subtask: 1, text: "New evidence" }, ctx);
-		const next = await reader.brief({}, ctx);
-		assert.match(next.text, /New evidence/);
-		assert.doesNotMatch(next.text, /Invisible/);
-		assert.equal((await reader.brief({}, ctx)).text, next.text);
-		await reader.seen({ updates: next.updates! }, ctx);
-		assert.equal((await reader.brief({}, ctx)).text, "");
-		await reader.subscribe({ task, subtask: 1, enabled: false }, ctx);
-		await source.comment({ task, subtask: 1, text: "Later" }, ctx);
-		assert.equal((await reader.brief({}, ctx)).text, "");
-		assert.deepEqual((await control(chat)).answers, []);
+		await source.comment({ task, subtask: 1, text: "First observation" }, ctx);
+		await source.comment({ task, subtask: 1, text: "Second observation" }, ctx);
+		await source.edit({ task, subtask: 1, body: "Intermediate draft" }, ctx);
+		await source.edit({ task, subtask: 1, body: one.body }, ctx);
+		await source.edit({ task, subtask: 1, blockedBy: [2] }, ctx);
+		await source.edit({ task, subtask: 1, blockedBy: [2] }, ctx);
+		await source.edit({ task, subtask: 1, blockedBy: [] }, ctx);
+		return { task, chat, writer };
 	});
+	t = await t.restart(context);
+	for (let n = 0; n < 100 && !(await control(chat)).answers.length; n++) await pause(100);
+	const said = await transcript(chat);
+	assert.match(said, /First observation.*Second observation.*Intermediate draft.*Write it\./s);
+	assert.doesNotMatch(said, /Invisible/);
+	assert.equal(said.match(/blockedBy/g)?.length, 2, "dependency added and removed, not the no-op");
+	await asOwner(async (ctx) => {
+		const reader = await ctx.get(SessionTasks, { session: chat });
+		const source = await ctx.get(SessionTasks, { session: writer });
+		await reader.subscribe({ task, subtask: 1, enabled: false }, ctx);
+		await source.comment({ task, subtask: 1, text: "After unsubscribe" }, ctx);
+	});
+	await pause(2200);
+	const after = await transcript(chat);
+	assert.doesNotMatch(after, /After unsubscribe/);
+	assert.equal(after.match(/First observation/g)?.length, 1);
+	assert.equal((await control(chat)).answers.length, 1);
 });
 
 it("tracks two assigned tickets in one worker session and reports the first before the second finishes", async () => {
@@ -770,13 +815,10 @@ it("tracks two assigned tickets in one worker session and reports the first befo
 			for (let n = 0; n < 120 && (await control(worker)).answers.length < 2; n++) await pause(100);
 			assert.equal((await control(worker)).answers.length, 2);
 			await mine.comment({ subtask: 2, text: "Worker sees the assignment" }, root);
-			const before = await mine.brief({}, root);
-			assert.match(before.text, /Writer/);
-			await mine.subscribe({ subtask: 2 }, root);
+			assert.match((await mine.subscribe({ subtask: 2 }, root)).text, /Writer/);
 			await mine.close({ subtask: 2, comment: "First evidence" }, root);
-			const next = await mine.brief({}, root);
-			assert.equal(next.text.match(/"title":"Writer"/g)?.length, 1);
-			assert.match(next.text, /"title":"Second".*"active":true/);
+			assert.equal((await mine.read({ subtask: 3 }, root)).active, true);
+			assert.equal((await mine.brief({}, root)).text, "", "delivery must not also inject a duplicate snapshot");
 			for (let n = 0; n < 120 && (await control(lead)).answers.length < 2; n++) await pause(100);
 			assert.equal((await control(lead)).answers.length, 2);
 			assert.equal((await until(read.runs, () => true, ctx))[0]!.state, "active");
@@ -784,5 +826,148 @@ it("tracks two assigned tickets in one worker session and reports the first befo
 		}, context);
 		await until(read.runs, (rs) => rs[0]?.state === "done", within("all received", ctx));
 		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 2);
+	});
+});
+
+it("delivers once through overlapping watches, retains terminal updates and notifies both sides of transfer", async () => {
+	await script(Array(20).fill("Noted."));
+	await asOwner(async (ctx) => {
+		const a = await newChat(ctx, "Owner"),
+			b = await newChat(ctx, "Successor");
+		const writer = await ctx.get(SessionTasks, { session: a });
+		const { task } = await writer.save({ name: "Relay", separate: true }, ctx);
+		const ticket = { task, subtask: 1 };
+		await writer.add({ task, subtasks: [one] }, ctx);
+		await writer.subscribe({ task }, ctx);
+		await writer.subscribe(ticket, ctx);
+		await writer.claim(ticket, ctx);
+		await writer.comment({ ...ticket, text: "Three paths" }, ctx);
+		for (let n = 0; n < 100 && !(await control(a)).answers.length; n++) await pause(100);
+		assert.equal((await transcript(a)).match(/Three paths/g)?.length, 1);
+		await writer.subscribe({ ...ticket, enabled: false }, ctx);
+		await writer.subscribe({ task, enabled: false }, ctx);
+		await writer.claim({ ...ticket, version: 1, assignee: b }, ctx);
+		const successor = await ctx.get(SessionTasks, { session: b });
+		await successor.close({ ...ticket, version: 2, comment: "Finished relay" }, ctx);
+		await writer.close({ task }, ctx);
+		await writer.comment({ task, text: "After completion" }, ctx);
+		for (let n = 0; n < 100 && !(await control(b)).answers.length; n++) await pause(100);
+		for (let n = 0; n < 80 && !(await transcript(a)).includes(b); n++) await pause(100);
+		const prior = await transcript(a),
+			current = await transcript(b);
+		assert.ok(prior.includes(b), prior.slice(-1400));
+		assert.ok(current.includes(b));
+		assert.match(current, /Finished relay.*After completion/s);
+		assert.doesNotMatch(prior, /Finished relay|After completion/);
+	});
+});
+
+it("delivers approval and merge to the idle assignment without a second task or reply loop", async () => {
+	await script([
+		callAnswer("codemode", {
+			code: `await tools.bash({command:'echo done > result && git add result && git commit -qm change'}); return await tools.kavii__board__board__ready({changed:'Added result',tests:'Read result'})`,
+		}),
+		...Array(12).fill("Noted."),
+	]);
+	await asOwner(async (ctx) => {
+		const task = await make("Ship", { spec: "Deliver result" });
+		const { settings, read } = await boardOf(task, ctx);
+		await settings.configure({ config: { ...FIRST_CONFIG, publish: "local" } }, ctx);
+		const { session } = await startIt(task, ctx);
+		const req = await waiting(/Added result/, ctx);
+		await withTicks(await ctx.get(Request, { request: req.request }), "respond")!.answer(
+			{ answer: { land: true } as never },
+			ctx,
+		);
+		const [done] = await until(
+			read.cards,
+			(cs) => {
+				return !!cs[0]?.landed;
+			},
+			within("landing", ctx),
+		);
+		for (let i = 0; i < 100 && !(await transcript(session!)).includes(done!.landed!.commit); i++) await pause(100);
+		const said = await transcript(session!);
+		assert.match(said, /approval.*Landed in main/s);
+		assert.equal(said.match(/Landed in main/g)?.length, 1);
+		for (let i = 0; i < 100 && (await control(session!)).state !== "idle"; i++) await pause(100);
+		const answers = (await control(session!)).answers.length;
+		await pause(3200);
+		assert.equal((await control(session!)).answers.length, answers);
+	});
+});
+
+it("keeps the same Inbox question through an informational turn for the worker and a second reader", async () => {
+	await script([
+		callAnswer("codemode", { code: `return await tools.kavii__board__board__ask({question:'Which port?'})` }),
+		...Array(16).fill("No action."),
+	]);
+	await asOwner(async (ctx) => {
+		const task = await make("Ports", { spec: "Choose a port" });
+		const { session } = await startIt(task, ctx);
+		const request = await waiting(/Which port/, ctx);
+		const reader = await newChat(ctx, "Observer");
+		const tasks = await ctx.get(SessionTasks, { session: reader });
+		await tasks.subscribe({ task }, ctx);
+		await tasks.comment({ task, text: "Available locally" }, ctx);
+		for (const who of [reader, session!]) {
+			for (let n = 0; n < 100 && !(await transcript(who)).includes("Available locally"); n++) await pause(100);
+			assert.equal((await transcript(who)).match(/Available locally/g)?.length, 1);
+		}
+		await pause(2000);
+		assert.equal((await waiting(/Which port/, ctx)).request, request.request);
+		const { read } = await boardOf(task, ctx);
+		const [card] = await until(read.cards, () => true, ctx);
+		assert.ok(card!.asking);
+		assert.equal(card!.problem, null);
+		await answer(/Which port/, "Use port 7421", ctx);
+		for (const who of [reader, session!]) {
+			for (let n = 0; n < 100 && !(await transcript(who)).includes("Use port 7421"); n++) await pause(100);
+			assert.equal((await transcript(who)).match(/Use port 7421/g)?.length, 1);
+		}
+	});
+});
+
+it("deduplicates an accepted batch retried after restart before acknowledgement", async () => {
+	await script(["Recorded.", "Duplicate."]);
+	const task = await make("Retry", { spec: "Recover" });
+	const session = await asOwner((ctx) => newChat(ctx, "Reader"));
+	const deliver = () =>
+		t.host.root(
+			async (root) =>
+				(await root.get(Updates, { session })).deliver(
+					{ task, name: "Retry", id: "frozen", text: "Accepted batch" },
+					root,
+				),
+			context,
+		);
+	await deliver();
+	for (let i = 0; i < 100 && !(await control(session)).answers.length; i++) await pause(100);
+	t = await t.restart(context);
+	await deliver();
+	await pause(1200);
+	assert.equal((await transcript(session)).match(/Accepted batch/g)?.length, 1);
+	assert.equal((await control(session)).answers.length, 1);
+});
+
+it("rechecks read access before sending a queued update", async () => {
+	await script(["Hello.", "No access."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx, "Reader");
+		await say(chat, "Hello");
+		const reader = await ctx.get(SessionTasks, { session: chat });
+		const { task } = await reader.save({ name: "Access", separate: true }, ctx);
+		await reader.subscribe({ task }, ctx);
+		const list = await ctx.get(ThingsList, { workspace: chat, kind: TaskTools.name, from: "" });
+		const [row] = (await until(list.list, (v) => !!v.rows.length, ctx)).rows;
+		const tools = withTicks(
+			await ctx.get(TaskTools.contract, { workspace: chat, thing: idOf(TaskTools, row!)! }),
+			"edit",
+		)!;
+		await reader.comment({ task, text: "Not for delivery" }, ctx);
+		await tools.switchTool({ tool: "read", on: false }, ctx);
+		await pause(2500);
+		assert.doesNotMatch(await transcript(chat), /Not for delivery/);
+		assert.equal((await control(chat)).answers.length, 1);
 	});
 });

@@ -20,7 +20,7 @@ import { type BoardNow, checklistOwner, taskStart, untouched } from "./facts.ts"
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
-import { mailbox, readable } from "./subscriptions.ts";
+import { readable, snapshot } from "./subscriptions.ts";
 import {
 	assignment,
 	begin,
@@ -52,6 +52,13 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 			const by = principal.kind === "person" ? principal.name || "You" : "agent";
 			const asServer = <T>(fn: (root: Root) => Promise<T>, ctx: Root) => runtime.value.host.root(fn, ctx);
 
+			const renameTask = async (task: WorkspaceId, name: string | undefined, root: Root) => {
+				if (name === undefined || name === (await infoOf(task, root)).name) return;
+				const rename = withTicks(await root.get(Workspace, { workspace: task }), "rename");
+				if (!rename) return;
+				await rename.setName({ name }, root);
+				await store.track({ task, name }, root);
+			};
 			/** The session's project, and the task it is in. */
 			const where = async (root: Root) => {
 				const own = await infoOf(session, root);
@@ -143,11 +150,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 								root,
 							);
 							if (after !== undefined) await setAfter(mine, after, root);
-							if (name !== undefined)
-								await withTicks(await root.get(Workspace, { workspace: mine }), "rename")?.setName(
-									{ name },
-									root,
-								);
+							await renameTask(mine, name, root);
 							return { task: mine, link: taskLink(mine), next: await next(mine, now, false, root) };
 						}
 						if (name === undefined) throw no("A new task needs a `name`.");
@@ -207,10 +210,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						if (subtask !== -1) cardOf((await open(task, root)).now.cards, subtask);
 						await store.follow({ session, task, subtask, enabled }, root);
 						if (!enabled) return { text: "Stopped following. Assignment and dependency updates still apply." };
-						const at = await where(root);
-						const { text, updates } = await mailbox(session, at.place, at.task, ctx, root, { task, subtask });
-						await store.seen({ session, updates }, root);
-						return { text };
+						return snapshot(session, task, subtask, root);
 					}, ctx),
 				seen: ({ updates }, ctx) => asServer((root) => store.seen({ session, updates }, root), ctx),
 				brief: (_args, ctx) =>
@@ -220,9 +220,9 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 							task === undefined && (await isLead(place, root))
 								? leadBrief(await listOf(place, undefined, false, root))
 								: "";
-						const { text, updates } = await mailbox(session, place, task, ctx, root);
+
 						const queued = task && (await store.tracked({ task }, root)).told ? QUEUED : "";
-						return { text: [lead, queued, text].filter(Boolean).join("\n"), updates };
+						return { text: [lead, queued].filter(Boolean).join("\n") };
 					}, ctx),
 				read: ({ task: ref, subtask }, ctx) =>
 					asServer(async (root) => {
@@ -270,11 +270,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 								root,
 							);
 							if (after !== undefined) await setAfter(task, after, root);
-							if (name !== undefined)
-								await withTicks(await root.get(Workspace, { workspace: task }), "rename")?.setName(
-									{ name },
-									root,
-								);
+							await renameTask(task, name, root);
 							return null;
 						}
 						if (waitsFor !== undefined)
@@ -343,9 +339,6 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 								}
 							}
 						}
-						await store.follow({ session, task, subtask: 0, enabled: true }, root);
-						if (assignee !== session)
-							await store.follow({ session: assignee, task, subtask: 0, enabled: true }, root);
 						await manage.checklist(
 							{ card: card.id, session, version: version ?? 0, action: { kind: "claim", assignee } },
 							root,
