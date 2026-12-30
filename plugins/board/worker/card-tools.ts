@@ -316,19 +316,21 @@ export function followUp() {
 	return defineTool({
 		name: "follow-up",
 		description:
-			"Only for a requested change after completion. Give the finished card id. End the turn immediately: the board waits for idle, starts a new branch in the same isolated checkout when safe, then resumes this chat. For revisions to an open change keep its branch and PR instead. Never edit main.",
+			"Record a requested follow-up in this chat. Choose and prepare your checkout first. Pass the finished card id, absolute worktree root and checked-out branch. This does not create or switch branches. End the turn after calling; the assignment arrives here.",
 		parameters: obj({
 			board: opt(BoardId),
 			card: CardId,
 			title: shortLine(TITLE_MAX),
 			description: str({ min: 1, max: 20000 }),
+			worktree: str({ min: 1 }),
+			branch: str({ min: 1 }),
 		}),
 		structuredOutputSchema: obj({ card: CardId }),
-		execute: async ({ board, card, title, description }, _api, context) =>
+		execute: async ({ board, card, ...input }, _api, context) =>
 			answered({
 				card: await chord(async (ctx) => {
 					const { target } = await ownWork(board, card, ctx, true);
-					return target.followUp({ card, title, description }, ctx);
+					return target.followUp({ card, ...input }, ctx);
 				}, context),
 			}),
 	});

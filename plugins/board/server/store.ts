@@ -83,8 +83,6 @@ const innerFields = {
 const InnerV1 = obj(innerFields);
 const Inner = obj({
 	...innerFields,
-	/** After landing, the session keeps its checkout. This is a candidate, not a live branch for this review. */
-	retained: opt(obj({ path: str(), branch: str() })),
 	/** Only the exact branch saved on abandonment may be resumed instead of allocating a new one. */
 	saved: opt(nullable(obj({ branch: str(), tip: str() }))),
 });

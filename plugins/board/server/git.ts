@@ -148,63 +148,22 @@ export async function occupied(run: Run, repo: Repo, place: Place): Promise<bool
 	);
 }
 
-/** Switch only the parked linked checkout we landed, never a moved branch, another repo, or the project itself.
- * False leaves it alone and asks the caller to allocate an isolated fallback. */
-export async function reuseWorktree(
-	run: Run,
-	repo: Repo,
-	old: { path: string; branch: string; tip: string },
-	place: Place,
-	remote: boolean,
-): Promise<boolean> {
+/** Verify the agent's choice without switching branches, fetching, or allocating a checkout. */
+export async function checkCheckout(run: Run, repo: Repo, place: Place): Promise<void> {
+	const { path, branch, base } = place;
+	if (path === repo.top || branch === base || branch === "main" || !branch)
+		throw new GitProblem("Choose an isolated worktree and a non-base branch.");
+	const here = await repoOf(run, path);
 	if (
-		!old.tip ||
-		old.path === repo.top ||
-		old.branch === place.base ||
-		place.branch === place.base ||
-		old.branch === place.branch
+		here?.top !== path ||
+		here.common !== repo.common ||
+		(await must(run, path, ["rev-parse", "--path-format=absolute", "--git-dir"])) === repo.common
 	)
-		return false;
-	const trees = await worktrees(run, repo);
-	const current = trees.find((w) => w.path === old.path);
-	if (!current || (current.branch !== old.branch && current.branch !== place.branch)) return false;
-	const here = await repoOf(run, old.path);
-	if (here?.top !== old.path || here.common !== repo.common) return false;
-	const dir = await must(run, old.path, ["rev-parse", "--path-format=absolute", "--git-dir"]);
-	if (dir === repo.common) return false;
-	// A restart between checkout and recording the path finds this card's unique branch here.
-	if (current.branch === place.branch) {
-		// Returning false would let makeWorktree rediscover this same dirty branch.
-		if (await must(run, old.path, ["status", "--porcelain", "--untracked-files=all"]))
-			throw new GitProblem(`Uncommitted changes in ${old.path}. The checkout was left untouched.`);
-		return true;
-	}
-	if (trees.some((w) => w.branch === place.branch)) return false;
-	if (remote) await must(run, repo.top, ["fetch", "--quiet", "origin", place.base]);
-	const base = remote ? `refs/remotes/origin/${place.base}` : `refs/heads/${place.base}`;
-	const from = await commitOf(run, repo.top, base);
-	if (!from) throw new GitProblem(`Cannot find the current base ${place.base}.`);
-	const clean = await git(run, old.path, ["status", "--porcelain", "--untracked-files=all"]);
-	if (
-		clean.code !== 0 ||
-		clean.out ||
-		(await commitOf(run, old.path, "HEAD")) !== old.tip ||
-		(await git(run, old.path, ["symbolic-ref", "--quiet", "HEAD"])).out.trim() !== `refs/heads/${old.branch}`
-	)
-		return false;
-	// Git refuses an in-progress merge/rebase or clobbering an ignored file. No reset, stash or force.
-	const switched = await git(run, old.path, [
-		"switch",
-		"--no-overwrite-ignore",
-		"--no-track",
-		"-c",
-		place.branch,
-		from,
-	]);
-	if (switched.code === 0) return true;
-	if (await commitOf(run, repo.top, `refs/heads/${place.branch}`))
-		throw new GitProblem(words(switched, "Switching branches failed."));
-	return false;
+		throw new GitProblem("Choose a linked worktree in this repository.");
+	if ((await must(run, path, ["symbolic-ref", "--quiet", "HEAD"])) !== `refs/heads/${branch}`)
+		throw new GitProblem(`Expected ${branch} in ${path}.`);
+	if (await must(run, path, ["status", "--porcelain", "--untracked-files=all"]))
+		throw new GitProblem(`Uncommitted changes in ${path}. The checkout was left untouched.`);
 }
 
 /** Makes the worktree and branch of `place`, or finds them as an earlier try left them. */

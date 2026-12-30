@@ -775,24 +775,30 @@ const BoardKindV7 = BoardKindV6.evolve((e) =>
 		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist"] }),
 );
 export const BoardKind = BoardKindV7.evolve((e) =>
-	e.addMethod("followUp", obj({ ...one, title: Title, description: Text }), CardId).changeTick("work", {
-		gives: [
-			"read",
-			"progress",
-			"checkReady",
-			"ready",
-			"block",
-			"finish",
-			"agentLand",
-			"startRun",
-			"answer",
-			"landFor",
-			"handOver",
-			"ask",
-			"waitFor",
+	e
+		.addMethod(
 			"followUp",
-		],
-	}),
+			obj({ ...one, title: Title, description: Text, worktree: str({ min: 1 }), branch: str({ min: 1 }) }),
+			CardId,
+		)
+		.changeTick("work", {
+			gives: [
+				"read",
+				"progress",
+				"checkReady",
+				"ready",
+				"block",
+				"finish",
+				"agentLand",
+				"startRun",
+				"answer",
+				"landFor",
+				"handOver",
+				"ask",
+				"waitFor",
+				"followUp",
+			],
+		}),
 );
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();

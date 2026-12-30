@@ -77,7 +77,7 @@ import { readChanges, readTexts } from "./changes.ts";
 import { linesOf } from "./diff.ts";
 import { goOn, newJob } from "./engine.ts";
 import { BoardFiles, FileBox } from "./files.ts";
-import { type Place, repoOf, workState } from "./git.ts";
+import { checkCheckout, type Place, repoOf, workState } from "./git.ts";
 import { runOn } from "./machine.ts";
 import { BoardStore, changeCard, firstInner, NO_ORCHESTRATOR, type StoredBoard, type StoredCard } from "./store.ts";
 
@@ -268,7 +268,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				inputs: readonly NewCard[],
 				ctx: Root,
 				adopting: SessionId | null = null,
-				previous?: StoredCard,
+				previous?: { row: StoredCard; place: Place },
 			): Promise<CardId[]> => {
 				const by = await author(ctx);
 				const [row, all] = await Promise.all([boardNow(ctx), store.cardsNow({ board }, ctx)]);
@@ -278,8 +278,8 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				let responsible = someone(by);
 				let from: CardId | null = null;
 				if (previous) {
-					from = previous.card;
-					responsible = previous.body.responsible;
+					from = previous.row.card;
+					responsible = previous.row.body.responsible;
 				} else if (by.kind === "agent" && by.card !== undefined) {
 					from = by.card;
 					responsible = all.find((each) => each.card === by.card)?.body.responsible ?? null;
@@ -301,6 +301,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const card = newCard(input, { status, order, by: responsible, createdFrom: from, blockedBy: [] });
 					if (card.title === "") no("errorCard");
 					if (adopting !== null) card.session = adopting;
+					if (previous) {
+						card.branch = previous.place.branch;
+						card.worktree = previous.place.path;
+					}
 					made.push(card);
 					order += 1024;
 				}
@@ -324,7 +328,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							body: { ...body, autoStart: body.autoStart && body.worker === "agent" },
 							inner: {
 								...firstInner(inputs[index]?.description ?? ""),
-								...(previous ? { base: previous.inner.base, repo: previous.inner.repo } : {}),
+								...(previous ? { base: previous.place.base, repo: previous.row.inner.repo } : {}),
 							},
 							files: [...(inputs[index]?.files ?? [])],
 						})),
@@ -708,7 +712,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						await store.setDesk({ board, card: id!, change: { named: title.slice(0, 200) } }, ctx);
 						return id!;
 					}),
-				followUp: ({ card, title, description }, ctx) =>
+				followUp: ({ card, title, description, worktree, branch }, ctx) =>
 					exclusive(board, async () => {
 						const previous = await cardNow(card, ctx);
 						own(previous);
@@ -730,8 +734,22 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							cards.some((c) => c.session === session && !c.archived && c.stage !== "done")
 						)
 							no("errorBusy");
-						if (!(await boardNow(ctx)).location || !previous.inner.repo) no("errorStage");
-						const [id] = await create([{ title, description, begin: "now" }], ctx, session, previous);
+						const location = (await boardNow(ctx)).location ?? no("errorStage");
+						const run = await runOn(things, keep.value, workspace, location.machine, ctx);
+						const repo = (await repoOf(run, location.folder)) ?? no("errorStage");
+						if (repo.common !== previous.inner.repo) no("errorStage");
+						const place = { path: worktree, branch, base: previous.inner.base };
+						await checkCheckout(run, repo, place);
+						if (
+							cards.some(
+								(c) => !c.archived && c.stage !== "done" && (c.worktree === worktree || c.branch === branch),
+							)
+						)
+							no("errorBusy");
+						const [id] = await create([{ title, description, begin: "now" }], ctx, session, {
+							row: previous,
+							place,
+						});
 						await store.setDesk({ board, card: id!, change: { named: title.trim() } }, ctx);
 						return id!;
 					}),

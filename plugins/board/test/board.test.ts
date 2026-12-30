@@ -1264,7 +1264,8 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		),
 		"First review.",
 		"Just answering.",
-		turn(`const start = () => ${NS}follow_up({card:all[0].id,title:"Fix b",description:"Change b"});
+		turn(`await tools.bash({command:"git switch --no-overwrite-ignore -qc agent/fix-b main"});
+ const start = () => ${NS}follow_up({card:all[0].id,title:"Fix b",description:"Change b",worktree:cwd,branch:"agent/fix-b"});
  const attempts = await Promise.allSettled([start(),start()]);return attempts.map(r=>r.status).sort().join("/");`),
 		"Waiting for the branch.",
 		turn(`const old=all.find(c=>c.stage==="done");
@@ -1275,7 +1276,9 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
  await ${NS}ready({changed:"Fixed b",tests:"Read b again"});return 1;`),
 		"Second review.",
 		turn(
-			`return await ${NS}follow_up({card:all.find(c=>c.number===2).id,title:"Third change",description:"Keep my edits"});`,
+			`const worktree=cwd+"-isolated";
+ await tools.bash({command:'git worktree add -qb agent/distinct "'+worktree+'" main'});
+ return await ${NS}follow_up({card:all.find(c=>c.number===2).id,title:"Third change",description:"Keep my edits",worktree,branch:"agent/distinct"});`,
 		),
 		"Waiting for isolation.",
 		turn(`await ${NS}wait_for({reason:"paused",text:"Isolated"});return 1;`),
@@ -1330,6 +1333,7 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		assert.match(cardSection({ ...offer, stage: "backlog" }, []), /Wait for the board/);
 		assert.match(cardSection(offer, []), /keep this branch, worktree and PR/);
 		assert.equal(offer.worktree, original.worktree);
+		assert.equal(offer.branch, "agent/fix-b");
 		assert.notEqual(offer.branch, original.branch);
 		assert.equal(sh("git branch --show-current", offer.worktree), offer.branch);
 		assert.equal(sh("git worktree list | wc -l"), "2");
@@ -1364,10 +1368,11 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		const third = await waitCard(
 			pending.find((c) => c.number === 3)!.id,
 			(c) => c.rest === "paused",
-			"isolated fallback",
+			"agent-selected worktree",
 		);
 		assert.equal(third.session, session);
-		assert.notEqual(third.worktree, offer.worktree);
+		assert.equal(third.worktree, `${offer.worktree}-isolated`);
+		assert.equal(third.branch, "agent/distinct");
 		assert.equal(sh("git branch --show-current", offer.worktree), offer.branch);
 		assert.equal(sh("cat b", offer.worktree), "draft");
 		assert.equal(sh("cat b", third.worktree), "second");

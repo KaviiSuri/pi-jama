@@ -67,6 +67,7 @@ import {
 	baseBranch,
 	broughtHome,
 	carryOver,
+	checkCheckout,
 	failingChecks,
 	GitProblem,
 	land,
@@ -82,7 +83,6 @@ import {
 	type Run,
 	removeWorktree,
 	repoOf,
-	reuseWorktree,
 	runCommands,
 	saveWork,
 	slug,
@@ -642,17 +642,24 @@ class Engine {
 				? await store.card({ board: at.board, card: card.body.createdFrom }, root)
 				: null;
 		const followUp = parent !== null && parent.body.session === chat;
-		const retained =
-			followUp && parent.inner.retained ? { ...parent.inner.retained, tip: parent.inner.landedTip } : undefined;
-		if (followUp && (!ground || card.inner.repo !== ground.repo.common))
-			throw new GitProblem("The previous assignment's repository changed.");
-		if (ground !== undefined && board.location !== null) {
+		if (followUp) {
+			// The agent chose the branch and path. Recheck after the queue and on restart, never substitute another checkout.
+			if (!ground || !board.location || card.inner.repo !== ground.repo.common)
+				throw new GitProblem("The previous assignment's repository changed.");
+			await checkCheckout(ground.run, ground.repo, {
+				path: card.body.worktree,
+				branch: card.body.branch,
+				base: card.inner.base,
+			});
+			folder = {
+				machine: board.location.machine,
+				folder: `${card.body.worktree}/${ground.repo.prefix}`.replace(/\/$/, "") as FolderPath,
+			};
+		} else if (ground !== undefined && board.location !== null) {
 			const { run, repo } = ground;
 			const base = card.inner.base || (await baseBranch(run, repo, board.config.base));
 			const desk = await store.desk(at, root);
-			// An adopted chat can bring its work. A follow-up must never adopt a checkout,
-			// stash dirty files, or use the chat's HEAD instead of the current base.
-			const work = chat === null || followUp ? undefined : await this.#workOf(chat, board, root);
+			const work = chat === null ? undefined : await this.#workOf(chat, board, root);
 			const there = work?.linked === true && work.branch !== "" && work.branch !== base ? work : undefined;
 			if (there !== undefined && card.body.branch === "") {
 				// It has a worktree and a branch of its own already.
@@ -686,10 +693,9 @@ class Engine {
 					base,
 				});
 				// Card numbers repeat across boards. Only resume work this card deliberately saved.
-				const place =
-					followUp || (await occupied(run, repo, location(name)))
-						? location(`${name}-${card.card}`)
-						: location(name);
+				const place = (await occupied(run, repo, location(name)))
+					? location(`${name}-${card.card}`)
+					: location(name);
 				if (saved) {
 					const state = await workState(run, repo, { ...place, branch: saved.branch });
 					if (
@@ -713,15 +719,9 @@ class Engine {
 				);
 			}
 			await this.#step(store, at, "worktree", root);
-			let place = { path: card.body.worktree, branch: card.body.branch, base };
+			const place = { path: card.body.worktree, branch: card.body.branch, base };
 			const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
-			// The unique fallback path is durable before switching. Only record the retained
-			// path once Git confirms the new branch there. Never run setup twice on reuse.
-			const reused = retained && (await reuseWorktree(run, repo, retained, place, remote));
-			if (reused) {
-				place = { ...place, path: retained.path };
-				card = await changeCard(store, at, () => ({ body: { worktree: retained.path } }), root);
-			} else await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
+			await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
 			if (work !== undefined && work.top !== place.path && desk.carry === "take") {
 				await carryOver(run, work.top, place.path, `task ${at.card}`);
 				await store.setDesk({ ...at, change: { carry: "leave" } }, root);
@@ -729,15 +729,13 @@ class Engine {
 			// The same folder below the worktree as the board's below the repository.
 			const inside = `${place.path}/${repo.prefix}`.replace(/\/$/, "");
 			folder = { machine: board.location.machine, folder: inside as FolderPath };
-			if (!reused && work?.top !== place.path && row.body.worktree === "" && board.config.setup.length > 0) {
+			if (work?.top !== place.path && row.body.worktree === "" && board.config.setup.length > 0) {
 				await this.#step(store, at, "setup", root);
 				const failed = await runCommands(run, inside, board.config.setup);
 				if (failed !== undefined) throw new GitProblem(`Setting up the worktree failed. ${failed}`);
 			}
 		}
 
-		// A question may have started another turn while setup ran.
-		if (followUp) await this.#idle(chat, store, at, root);
 		await this.#step(store, at, "session", root);
 		const things = await root.get(Things, {});
 		if (chat !== null && !(await this.#seated(chat, folder, undefined, root)))
@@ -1405,7 +1403,6 @@ class Engine {
 				at,
 				() => ({
 					body: { job: null, problem: null, branch: "", worktree: "" },
-					inner: { retained: { path: row.body.worktree, branch: row.body.branch } },
 				}),
 				root,
 			);

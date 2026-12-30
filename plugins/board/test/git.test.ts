@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	baseBranch,
+	checkCheckout,
 	type LandOptions,
 	land,
 	makeWorktree,
@@ -18,7 +19,6 @@ import {
 	type Run,
 	removeWorktree,
 	repoOf,
-	reuseWorktree,
 	saveWork,
 	slug,
 	workState,
@@ -93,34 +93,30 @@ describe("a worktree", () => {
 		assert.ok(existsSync(join(place.path, "b")));
 	});
 
-	it("switches only a clean linked checkout and refuses dirty recovery after switching", async () => {
+	it("accepts either an existing branch or an agent-prepared branch without switching or allocating", async () => {
 		const place = await started("old");
-		const old = { ...place, tip: await sh(place.path, "git rev-parse HEAD") };
-		const next = { ...place, branch: "card/new" };
 		await sh(top, "echo current > newer && git add newer && git commit -qm current");
-		await sh(place.path, "echo local > .env && echo draft > a");
-		assert.equal(await reuseWorktree(run, repo, old, next, false), false);
-		assert.equal(await sh(place.path, "cat a && git branch --show-current"), "draft\ncard/old");
-		await sh(place.path, "git restore a");
-		assert.ok(await reuseWorktree(run, repo, old, next, false));
+		await sh(place.path, "echo local > .env");
+		await checkCheckout(run, repo, place);
+		assert.equal(await sh(place.path, "git branch --show-current"), place.branch);
+		assert.ok(!existsSync(join(place.path, "newer")));
+		await sh(place.path, "git switch -qc card/new main");
+		const next = { ...place, branch: "card/new" };
+		await checkCheckout(run, repo, next);
 		assert.equal(await sh(place.path, "cat newer .env"), "current\nlocal");
-		assert.ok(await reuseWorktree(run, repo, old, next, false), "restart after switching");
+		assert.equal(await sh(top, "git worktree list | wc -l"), "2");
 		await sh(place.path, "echo mine > a");
-		await assert.rejects(reuseWorktree(run, repo, old, next, false), /Uncommitted/);
+		await assert.rejects(checkCheckout(run, repo, next), /Uncommitted/);
 		await assert.rejects(makeWorktree(run, repo, next, false, "retry"), /Uncommitted/);
 		assert.equal(await sh(place.path, "cat a && git branch --show-current"), "mine\ncard/new");
 	});
-
-	it("declines a missing checkout, the project folder, and work committed since landing", async () => {
+	it("rejects a missing checkout, mismatched branch and the project folder without replacing them", async () => {
 		const place = await started("old");
-		const old = { ...place, tip: await sh(place.path, "git rev-parse HEAD") };
-		const next = { ...place, branch: "card/new" };
-		assert.equal(await reuseWorktree(run, repo, { ...old, path: top, branch: "main" }, next, false), false);
-		await sh(place.path, "echo mine > a && git commit -qam mine");
-		assert.equal(await reuseWorktree(run, repo, old, next, false), false);
-		assert.equal(await sh(place.path, "cat a && git branch --show-current"), "mine\ncard/old");
+		await assert.rejects(checkCheckout(run, repo, { ...place, path: top, branch: "main" }), /isolated/);
+		await assert.rejects(checkCheckout(run, repo, { ...place, branch: "card/new" }), /Expected/);
 		await rm(place.path, { recursive: true });
-		assert.equal(await reuseWorktree(run, repo, old, next, false), false);
+		await assert.rejects(checkCheckout(run, repo, place), /linked/);
+		assert.ok(!existsSync(place.path));
 		assert.equal(await sh(top, "git branch --show-current"), "main");
 	});
 
@@ -217,18 +213,6 @@ describe("landing", () => {
 		assert.equal(answer.kind, "landed");
 		assert.equal(await sh(top, "git rev-parse main"), await sh(join(root, "origin.git"), "git rev-parse main"));
 		assert.equal(await sh(top, "cat o b"), "o\nb");
-		// A later follow-up must fetch the current remote base, not branch off the local squash or merged tip.
-		const old = { ...place, tip: await sh(place.path, "git rev-parse HEAD") };
-		await sh(
-			join(root, "other"),
-			"git pull -q origin main && echo later > later && git add . && git commit -qm later && git push -q origin HEAD:main",
-		);
-		assert.ok(await reuseWorktree(run, repo, old, { ...place, branch: "card/follow-up" }, true));
-		assert.equal(
-			await sh(place.path, "git rev-parse HEAD"),
-			await sh(join(root, "origin.git"), "git rev-parse main"),
-		);
-		assert.ok(!existsSync(join(top, "later")));
 	});
 });
 

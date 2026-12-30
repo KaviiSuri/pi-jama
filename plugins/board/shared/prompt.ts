@@ -78,9 +78,9 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 		return `${head} Wait for the board's assignment message before editing or reporting. End this turn so the board can move this session safely. Never edit the main checkout.`;
 	switch (card.stage) {
 		case "done":
-			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Answer questions here without starting work. Never edit the main checkout or reuse the old branch. For a requested change (including “fix it”), call \`${TOOLS}__follow_up\` with card ${card.id}, title and description, then end this turn. The board starts a new branch for separate review in this same chat. It keeps your isolated worktree when safe. Don't delegate unless explicitly asked.`;
+			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Answer questions here without starting work. Never edit the main checkout or overwrite unsaved work. For a requested change (including “fix it”), keep this chat unless asked to delegate. Choose the checkout by context: check Git status and PR state. Normally use your existing isolated worktree and branch from the current base after a merge. If it is missing, unsafe or you need parallel isolation, you can prepare another worktree. Before editing, register your choice with \`${TOOLS}__follow_up\` (card ${card.id}, title, description, worktree root, branch), then end this turn for the new assignment and separate review.`;
 		case "review":
-			return `${head} You offered it for review. For revisions to this open change, keep this branch, worktree and PR. Never add unrelated work to it or reuse a merged branch. Answer questions without changes. After requested revisions, commit and use \`${TOOLS}__ready\` again.`;
+			return `${head} You offered it for review. For revisions to this open change, normally keep this branch, worktree and PR. Answer questions without changes. After requested revisions, commit and use \`${TOOLS}__ready\` again.`;
 		case "working": {
 			const waits =
 				blockers.length === 0 ? "" : ` It waits for ${blockers.map((each) => `#${each.number}`).join(", ")}.`;
