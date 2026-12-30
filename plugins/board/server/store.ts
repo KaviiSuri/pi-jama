@@ -43,6 +43,7 @@ import {
 	CardId,
 	CardV1,
 	CardV2,
+	CardV3,
 	ChangeCount,
 	Config,
 	Desk,
@@ -179,6 +180,7 @@ const DeskChange = obj({
 	asks: opt(int()),
 	about: opt(str()),
 	offered: opt(bool()),
+	offeredReview: opt(str()),
 	redone: opt(int()),
 	carry: opt(oneOf("ask", "take", "leave")),
 	begun: opt(bool()),
@@ -313,7 +315,12 @@ const CardsV1 = boardPlugin.table("cards", {
 const CardsV2 = evolveTable(CardsV1, (t) =>
 	t.json("body", json(CardV2, { version: 2, migrate: (old) => old as Card })),
 );
-const Cards = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
+const PreviousCards = evolveTable(CardsV2, (t) =>
+	t.json("body", json(CardV3, { version: 3, migrate: (old) => old as Card })),
+);
+const Cards = evolveTable(PreviousCards, (t) =>
+	t.json("body", json(Card, { version: 4, migrate: (old) => old as Card })),
+);
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,
@@ -852,6 +859,7 @@ export async function changeCard(
 			body: { ...now.body, ...changed.body, changedAt: epochNow() },
 			inner: { ...now.inner, ...changed.inner },
 		};
+		if (now.body.stage === "review" && next.body.stage !== "review" && !changed.body?.review) next.body.review = null;
 		const added = changed.entries ?? [];
 		next.body.comments += added.filter((entry) => entry.kind !== "event").length;
 		const written = await store.putCard(

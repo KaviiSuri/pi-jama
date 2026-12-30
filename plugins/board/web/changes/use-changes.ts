@@ -10,7 +10,7 @@ export const contentOf = (file: ChangedFile) => `${file.oldId}:${file.newId}`;
 
 const keyOf = (file: ChangedFile) => `${file.path}\n${contentOf(file)}`;
 
-type Shown = { readonly diff: Diff; readonly texts: ReadonlyMap<string, FileTexts> };
+type Shown = { readonly review?: string; readonly diff: Diff; readonly texts: ReadonlyMap<string, FileTexts> };
 
 /** A card's changes with their texts, which arrive file by file; `reload` reads them as they are now. */
 export function useChanges(held: BoardHeld, card: Card | undefined) {
@@ -21,6 +21,7 @@ export function useChanges(held: BoardHeld, card: Card | undefined) {
 	const [round, setRound] = useState(0);
 	const read = held.can.read;
 	const id = card?.id;
+	const review = card?.review?.id;
 	const known = useRef(new Map<string, FileTexts>());
 	const newest = held.data.changes.find((each) => each.card === id);
 	const newer = shown !== undefined && newest !== undefined && newest.to !== shown.diff.to;
@@ -40,7 +41,7 @@ export function useChanges(held: BoardHeld, card: Card | undefined) {
 					return text === undefined ? [] : [[file.path, text] as const];
 				}),
 			);
-			const show = () => current && setShown({ diff, texts: new Map(have) });
+			const show = () => current && setShown({ review, diff, texts: new Map(have) });
 			show();
 			const byPath = new Map(diff.files.map((file) => [file.path, file]));
 			let left = diff.files.filter((file) => !have.has(file.path)).map((file) => file.path);
@@ -60,7 +61,7 @@ export function useChanges(held: BoardHeld, card: Card | undefined) {
 		return () => {
 			current = false;
 		};
-	}, [id, read, round, follow]);
+	}, [id, read, round, follow, review]);
 	return {
 		shown,
 		newer: newer && follow === "",

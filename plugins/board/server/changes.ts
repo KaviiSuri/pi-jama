@@ -48,7 +48,11 @@ export async function readChanges(
 	let range: { from: string; to: string };
 	if (landed === null) {
 		const base = (await publishIn(run, repo, at.config.publish)) === "local" ? "refs/heads" : "refs/remotes/origin";
-		range = await worktreeRange(run, body.worktree, `${base}/${inner.base}`);
+		if (body.stage === "review" && body.review?.tip) {
+			const answer = await run(["git", "merge-base", `${base}/${inner.base}`, body.review.tip], { cwd: repo.top });
+			if (answer.code !== 0) return undefined;
+			range = { from: answer.out.trim(), to: body.review.tip };
+		} else range = await worktreeRange(run, body.worktree, `${base}/${inner.base}`);
 	} else {
 		// Kept as it landed; a card of an older version has only its commit.
 		const known = await store.changesOf({ board, card }, ctx);

@@ -190,15 +190,20 @@ const fields = {
 export const CardV1 = obj(fields);
 const rest = opt(nullable(oneOf("paused", "evidence")));
 export const CardV2 = obj({ ...fields, rest });
-export const Card = obj({
+const cardV3 = {
 	...fields,
 	rest,
 	/** Checklist ownership never attaches the worker's session as a board agent. */
 	assignee: opt(SessionId),
 	delegatedBy: opt(SessionId),
 	assignmentVersion: opt(int({ min: 1 })),
-	assignmentOrder: opt(int({ min: 1 })),
 	dispatchedVersion: opt(int({ min: 1 })),
+};
+export const CardV3 = obj(cardV3);
+export const Card = obj({
+	...cardV3,
+	assignmentOrder: opt(int({ min: 1 })),
+	review: opt(nullable(obj({ id: str(), tip: str(), finishOnly: bool() }))),
 });
 export type Card = Static<typeof Card>;
 
@@ -421,6 +426,7 @@ export const Desk = obj({
 	named: opt(str({ max: 200 })),
 	/** Whether its pull request shows what it offers now; and how often red checks sent it back without a person. */
 	offered: opt(bool()),
+	offeredReview: opt(str()),
 	redone: opt(int({ min: 0 })),
 	/** Of a chat that takes its whole task on: whether its uncommitted changes come along to its worktree. */
 	carry: opt(oneOf("ask", "take", "leave")),
@@ -757,9 +763,9 @@ const BoardKindV6 = BoardKindV5.evolve((e) =>
 			],
 		}),
 );
-export const BoardKind = BoardKindV6.evolve((e) =>
+const BoardKindV7 = BoardKindV6.evolve((e) =>
 	e
-		.state("cards", arr(Card))
+		.state("cards", arr(CardV3))
 		.addMethod(
 			"checklist",
 			obj({
@@ -774,6 +780,13 @@ export const BoardKind = BoardKindV6.evolve((e) =>
 			nul(),
 		)
 		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist"] }),
+);
+const approval = { ...one, review: opt(str()) };
+export const BoardKind = BoardKindV7.evolve((e) =>
+	e
+		.state("cards", arr(Card))
+		.args("land", obj(approval))
+		.args("move", obj({ ...approval, status: str(), before: str() })),
 );
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();

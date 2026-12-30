@@ -99,7 +99,7 @@ export function BoardScreen({ held, workspace, board, name, open, onOpen, onSett
 		const shown = { status: status.id, order: orderFor(stored, status.id, id, before) };
 		setMoving((all) => new Map(all).set(id, shown));
 		void action
-			.overlap((ctx) => write.move({ card: id, status: status.id, before }, ctx))
+			.overlap((ctx) => write.move({ card: id, status: status.id, before, review: card.review?.id }, ctx))
 			.then((result) => {
 				// The stored card says the same by now, or the move was refused.
 				setMoving((all) => {

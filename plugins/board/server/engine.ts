@@ -71,6 +71,7 @@ import {
 	GitProblem,
 	land,
 	makeWorktree,
+	matchesReview,
 	mergePullRequest,
 	offerPullRequest,
 	type Place,
@@ -555,14 +556,14 @@ class Engine {
 		this.#jobs.set(row.card, stop);
 		const ctx = withAbortSignal(stop.signal, this.#life);
 		const at = keyOf(row);
-		void this.#asServer((root) => this.#run(at, job.kind, root), ctx)
+		void this.#asServer((root) => this.#run(at, job, root), ctx)
 			.catch(async (error: unknown) => {
 				// The server stops: the job stays on its card. Stopped by a person: their change said so already.
 				if (ctx.abortSignal?.aborted === true) return;
 				if (!(error instanceof GitProblem) && !isChordError(error))
 					this.#report(`${job.kind} of subtask ${row.card}`, error);
 				await this.#change(at, (now) =>
-					now.body.job?.kind === job.kind
+					now.body.job?.kind === job.kind && now.body.job.since === job.since
 						? { body: { job: null, problem: problem(job.kind, wordsOf(error)) } }
 						: undefined,
 				);
@@ -579,10 +580,10 @@ class Engine {
 			});
 	}
 
-	async #run(at: At, kind: Job["kind"], root: Root): Promise<void> {
+	async #run(at: At, { kind, since }: Job, root: Root): Promise<void> {
 		const store = await root.get(BoardStore, {});
 		const [row, board] = await Promise.all([store.card(at, root), store.board({ board: at.board }, root)]);
-		if (row === null || board === null || row.body.job?.kind !== kind) return;
+		if (row === null || board === null || row.body.job?.kind !== kind || row.body.job.since !== since) return;
 		switch (kind) {
 			case "start":
 				return this.#start(row, board, store, root);
@@ -926,20 +927,36 @@ class Engine {
 				}
 				const session = row.body.session ?? desk.seat ?? lead;
 				if (asked === undefined || session === null) continue;
+				if (asked.type === Review.name && row.body.branch && !row.body.review?.tip) {
+					await this.#stale(row, board, store, root);
+					continue;
+				}
 				// Work for a pull request: people see it with its checks, so those come first.
 				if (
 					asked.type === Review.name &&
 					board.config.publish === "pr" &&
 					row.body.branch !== "" &&
-					!desk.offered
+					desk.offeredReview !== row.body.review?.id
 				) {
 					this.#offer(row);
 					continue;
 				}
 				const asks = (desk.asks ?? 0) + 1;
-				const request = await this.#raise(session, asked.type, asked.input, `${card}:${asks}`, root);
+				const request = await this.#raise(
+					session,
+					asked.type,
+					asked.input,
+					`${card}:${asks}:${row.body.review?.id ?? ""}`,
+					root,
+				);
 				await store.setDesk({ ...at, change: { asks, about: asked.about } }, root);
-				await this.#change(at, (now) => (now.inner.request === "" ? { inner: { request } } : undefined));
+				const stored = await this.#change(at, (now) =>
+					now.inner.request === "" && needsPeople(now.body) && askOf(now, desk, board)?.about === asked.about
+						? { inner: { request } }
+						: undefined,
+				);
+				if (stored.inner.request !== request)
+					await (await root.get(CardAgent, { session })).withdraw({ request }, root);
 			}
 		}
 	}
@@ -956,19 +973,36 @@ class Engine {
 			if (board === null || ground === undefined) return;
 			const { run, repo, place } = ground;
 			if ((await publishIn(run, repo, board.config.publish)) !== "pr") {
-				await store.setDesk({ ...at, change: { offered: true } }, root);
+				await store.setDesk({ ...at, change: { offered: true, offeredReview: row.body.review?.id } }, root);
 				return;
 			}
-			const answer = await offerPullRequest(run, place, { title: row.body.title, body: row.body.summary });
+			const reviewed = row.body.review?.tip ?? "";
+			const guard = () => this.#guard(row, board, store, root);
+			if (!reviewed || repo.common !== row.inner.repo || !(await matchesReview(run, place, reviewed)))
+				return this.#stale(row, board, store, root);
+			const answer = await offerPullRequest(run, place, {
+				reviewed,
+				guard,
+				title: row.body.title,
+				body: row.body.summary,
+			});
+			await guard();
 			if ("error" in answer) {
-				await store.setDesk({ ...at, change: { offered: true, checks: "none" } }, root);
+				await store.setDesk(
+					{ ...at, change: { offered: true, offeredReview: row.body.review?.id, checks: "none" } },
+					root,
+				);
 				await this.#change(at, () => ({ entries: [event(answer.error)] }));
 				return;
 			}
-			await this.#change(at, (now) => ({
-				body: { pr: answer.url },
-				entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
-			}));
+			await this.#change(at, (now) =>
+				now.body.review?.id !== row.body.review?.id
+					? undefined
+					: {
+							body: { pr: answer.url },
+							entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
+						},
+			);
 			const began = Date.now();
 			let { checks, verdict } = await pullRequestState(run, repo, answer.url);
 			for (;;) {
@@ -978,9 +1012,18 @@ class Engine {
 				await store.setDesk({ ...at, change: { checks, verdict } }, root);
 				await sleep(soon(CHECKS_MS), root);
 				// Sent back or settled meanwhile.
-				if ((await store.card(at, root))?.body.stage !== "review") return;
+				await guard();
 				({ checks, verdict } = await pullRequestState(run, repo, answer.url));
 			}
+			await guard();
+			const status = await pullRequestState(run, repo, answer.url);
+			if (
+				status.head !== reviewed ||
+				status.base !== place.base ||
+				status.branch !== place.branch ||
+				!(await matchesReview(run, place, reviewed))
+			)
+				return this.#stale(row, board, store, root);
 			const redone = (await store.desk(at, root)).redone ?? 0;
 			if (checks === "failing" && redone < REDONE) {
 				const failed = await failingChecks(run, repo, answer.url);
@@ -989,7 +1032,7 @@ class Engine {
 					root,
 				);
 				await this.#change(at, (now) =>
-					now.body.stage !== "review" || now.body.job !== null
+					now.body.review?.id !== row.body.review?.id || now.body.stage !== "review" || now.body.job !== null
 						? undefined
 						: {
 								body: { ...moved(now.body, board.statuses, "working"), problem: null },
@@ -999,13 +1042,20 @@ class Engine {
 				);
 				return;
 			}
-			await store.setDesk({ ...at, change: { offered: true, checks, verdict } }, root);
+			await store.setDesk(
+				{ ...at, change: { offered: true, offeredReview: row.body.review?.id, checks, verdict } },
+				root,
+			);
 		}, this.#life)
 			.catch(async (error: unknown) => {
 				if (this.#life.abortSignal?.aborted === true) return;
 				// People are asked all the same: approving says what is wrong.
 				await this.#asServer(
-					async (root) => (await root.get(BoardStore, {})).setDesk({ ...at, change: { offered: true } }, root),
+					async (root) =>
+						(await root.get(BoardStore, {})).setDesk(
+							{ ...at, change: { offered: true, offeredReview: row.body.review?.id } },
+							root,
+						),
 					this.#life,
 				);
 				await this.#change(at, () => ({ entries: [event(wordsOf(error))] }));
@@ -1096,7 +1146,12 @@ class Engine {
 		const { run, repo } = ground;
 		const base = await baseBranch(run, repo, board.config.base);
 		const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
-		return unsavedIn(run, repo, at.folder, base, remote);
+		const landed = this.#cards.flatMap(({ body, inner }) =>
+			body.landed?.base === base && inner.repo === repo.common
+				? [{ tip: inner.landedTip, commit: body.landed.commit }]
+				: [],
+		);
+		return unsavedIn(run, repo, at.folder, base, remote, landed);
 	}
 
 	/** Asks people about a lead that can't go on, once per matter; their answer goes to it. */
@@ -1196,10 +1251,60 @@ class Engine {
 		};
 	}
 
+	async #guard(row: StoredCard, board: StoredBoard, store: Store, root: Root) {
+		root.abortSignal?.throwIfAborted();
+		const now = await store.card(keyOf(row), root);
+		const current = await store.board({ board: row.board }, root);
+		if (
+			!now ||
+			!current ||
+			now.body.archived ||
+			now.body.stage !== row.body.stage ||
+			now.body.review?.id !== row.body.review?.id ||
+			now.body.job?.kind !== row.body.job?.kind ||
+			now.body.job?.since !== row.body.job?.since ||
+			now.body.branch !== row.body.branch ||
+			now.body.worktree !== row.body.worktree ||
+			now.inner.base !== row.inner.base ||
+			current.config.paused ||
+			JSON.stringify(current.location) !== JSON.stringify(board.location) ||
+			current.config.publish !== board.config.publish ||
+			current.config.shape !== board.config.shape ||
+			JSON.stringify(current.config.checks) !== JSON.stringify(board.config.checks)
+		)
+			throw new GitProblem("The assignment or publication settings changed. Request fresh review.");
+	}
+
+	async #stale(row: StoredCard, board: StoredBoard, store: Store, root: Root) {
+		await changeCard(
+			store,
+			keyOf(row),
+			(now) =>
+				now.body.review?.id !== row.body.review?.id ||
+				now.body.job?.since !== row.body.job?.since ||
+				now.body.stage !== row.body.stage
+					? undefined
+					: {
+							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null, review: null },
+							inner: { reminded: false },
+							entries: [
+								entry(
+									BOARD,
+									"comment",
+									"The reviewed revision or checkout changed. Preserve edits, verify the current work, and offer it for fresh review with ready.",
+									"pending",
+								),
+							],
+						},
+			root,
+		);
+	}
+
 	async #land(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
 		const at = keyOf(row);
 		await this.#idle(row.body.session, store, at, root);
 		const ground = await this.#ground(row, board, root);
+		await this.#guard(row, board, store, root);
 		if (ground === undefined) return this.#landed(row, store, "", "", "", root);
 		// One landing per repository: each lands on what the one before left.
 		const before = this.#landings.get(ground.repo.common) ?? Promise.resolve();
@@ -1214,7 +1319,15 @@ class Engine {
 		try {
 			await Promise.race([before, aborted(root)]);
 			root.abortSignal?.throwIfAborted();
+			const guard = () => this.#guard(row, board, store, root);
+			await guard();
+			if (!row.body.review?.tip || ground.repo.common !== row.inner.repo)
+				return this.#stale(row, board, store, root);
 			const answer = await land(ground.run, ground.repo, ground.place, {
+				guard,
+				reviewed: row.body.review.tip,
+				finishOnly: row.body.review.finishOnly,
+				pr: row.body.pr,
 				shape: board.config.shape,
 				publish: await publishIn(ground.run, ground.repo, board.config.publish),
 				checks: board.config.checks,
@@ -1246,6 +1359,7 @@ class Engine {
 					);
 					return;
 				case "agent":
+					if (answer.why === "dirty") return await this.#stale(row, board, store, root);
 					await changeCard(
 						store,
 						at,
@@ -1303,10 +1417,21 @@ class Engine {
 		// Whoever approved it here approved the merge: it happens as soon as its checks allow it.
 		const began = Date.now();
 		for (;;) {
-			const { state, commit, checks, verdict } = await pullRequestState(run, repo, row.body.pr);
+			const { state, commit, checks, verdict, head, base, branch } = await pullRequestState(run, repo, row.body.pr);
+			await this.#guard(row, board, store, root);
+			if (
+				!head ||
+				head !== row.body.review?.tip ||
+				head !== row.inner.landedTip ||
+				base !== place.base ||
+				branch !== place.branch ||
+				repo.common !== row.inner.repo ||
+				!(await matchesReview(run, place, head))
+			)
+				return this.#stale(row, board, store, root);
 			await store.setDesk({ board: row.board, card: row.card, change: { checks, verdict } }, root);
 			if (state === "MERGED") {
-				const note = await broughtHome(run, repo, place, commit);
+				const note = await broughtHome(run, repo, place, commit, head);
 				return this.#landed(row, store, commit, row.inner.landedTip, note, root);
 			}
 			if (state === "OPEN") {
@@ -1326,10 +1451,13 @@ class Engine {
 				}
 				// Checks of a push just made take a moment to appear.
 				const settled = checks === "passing" || (checks === "none" && Date.now() - began > soon(CHECKS_APPEAR_MS));
-				if (settled) {
+				if (settled && verdict !== "changes" && verdict !== "required") {
+					await this.#step(store, keyOf(row), "publishing", root);
+					await this.#guard(row, board, store, root);
+					if (!(await matchesReview(run, place, head))) return this.#stale(row, board, store, root);
 					const refused = await mergePullRequest(run, repo, row.body.pr, board.config.shape, row.inner.landedTip);
-					if (refused !== undefined && verdict !== "required") throw new GitProblem(refused);
-					if (refused === undefined) continue;
+					if (refused !== undefined) throw new GitProblem(refused);
+					continue;
 				}
 				await sleep(soon(checks === "pending" || !settled ? CHECKS_MS : PR_MS), root);
 				continue;
@@ -1755,7 +1883,8 @@ class Engine {
 			const mine = (await store.notesNow(at, root)).filter(
 				(note) => !note.sent && note.author.kind === "person" && note.author.person === answered,
 			);
-			const carrying = (await store.desk(at, root)).carry === "ask" && outcome.kind !== "closed";
+			const desk = await store.desk(at, root);
+			const carrying = desk.carry === "ask" && outcome.kind !== "closed";
 			if (carrying) {
 				const taken =
 					outcome.kind === "resolved" && (outcome.result as { text?: string }).text === TAKE_ALONG
@@ -1781,7 +1910,8 @@ class Engine {
 				at,
 				(now) => {
 					if (now.inner.request !== request) return undefined;
-					if (!needsPeople(now.body)) return { inner: { request: "" } };
+					if (!needsPeople(now.body) || askOf(now, desk, board)?.about !== desk.about)
+						return { inner: { request: "" } };
 					if (outcome.kind === "resolved") {
 						const answer = outcome.result as Static<typeof Review.answer> | Static<typeof Trouble.answer>;
 						const who = outcome.answers[0];
@@ -1789,6 +1919,12 @@ class Engine {
 						if ("again" in answer)
 							return withRequest(answer.again ? goOn(now.body, by) : told(now.body, by, answer.text));
 						if (now.body.stage !== "review") return { inner: { request: "" } };
+						if (answer.land && now.body.branch && !now.body.review?.tip)
+							return {
+								body: { ...moved(now.body, board.statuses, "working") },
+								inner: { request: "" },
+								entries: [entry(BOARD, "comment", "Offer a fresh review of the current commit.", "pending")],
+							};
 						if (answer.land)
 							return { body: { job: newJob("land"), problem: null }, inner: { request: "", landedBy: by.name } };
 						return {
@@ -1821,6 +1957,7 @@ class Engine {
 				},
 				root,
 			);
+			if (after.body.review?.id !== row.body.review?.id && after.body.stage === "review") return;
 			if (outcome.kind === "resolved" || outcome.kind === "declined")
 				await store.setDesk({ ...at, change: { ask: null, handed: false, note: "", tries: 0, retryAt: 0 } }, root);
 			if (after.body.stage === "working" && mine.length > 0)
@@ -1962,7 +2099,11 @@ function askOf(
 		lead,
 		more: [note === lead ? "" : note, body.summary].filter((part) => part !== "").join("\n\n---\n\n"),
 	};
-	return { type: Review.name, input, about: `review:${body.branch}:${body.summary}:${note}`.slice(0, 400) };
+	return {
+		type: Review.name,
+		input,
+		about: `review:${body.review?.id ?? ""}:${body.branch}:${body.summary}:${note}`.slice(0, 400),
+	};
 }
 
 export function newJob(kind: Job["kind"], work?: Job["work"]): Job {

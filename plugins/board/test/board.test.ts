@@ -325,7 +325,7 @@ it("gives a conflict back to the agent, and archiving asks before unlanded work 
 	});
 	const offered = await waitCard(id, (card) => card.stage === "review" && card.run === "idle", "the review");
 	sh("echo ours > a && git commit -qam y");
-	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card: id }, ctx));
+	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card: id, review: offered.review!.id }, ctx));
 	await waitCard(id, (card) => card.summary === "Again" && card.run === "idle", "the second offer");
 	assert.ok((await transcript(offered.session!)).includes("conflicts in:"));
 
@@ -404,7 +404,7 @@ it("goes on where it was after a restart, in the middle of a start and of a land
 	t = await t.restart(context);
 	const offered = await waitCard(id, (card) => card.stage === "review" && card.run === "idle", "the review");
 	assert.equal((await transcript(offered.session!)).match(/You are the agent for this subtask/g)?.length, 1);
-	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card: id }, ctx));
+	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card: id, review: offered.review!.id }, ctx));
 	await waitCard(id, (card) => card.job?.step === "checking", "the checks");
 	t = await t.restart(context);
 	const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the landing");
@@ -534,7 +534,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 		const { entries } = await read.card({ card: asks!.id }, ctx);
 		assert.ok(entries.some((each) => each.text === "Blue" && each.author.kind === "agent"));
 		await asked(ctx, /good/);
-		await manage.land({ card: plainCard!.id }, ctx);
+		await manage.land({ card: plainCard!.id, review: plainCard!.review!.id }, ctx);
 	});
 	for (let i = 0; i < 150 && !(await transcript(session)).includes("#1 Plain: done"); i++)
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -546,7 +546,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 	await as(owner, async (ctx) => {
 		const { read, manage } = await held(ctx);
 		assert.equal((await until(read.runs, (now) => now.length === 1, ctx))[0]!.state, "active");
-		await manage.land({ card: asks!.id }, ctx);
+		await manage.land({ card: asks!.id, review: asks!.review!.id }, ctx);
 		await until(read.runs, (now) => now[0]?.state === "done", within("the end", ctx));
 	});
 	const said = await transcript(session);
@@ -556,6 +556,74 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 	assert.doesNotMatch(said, /The run is over/);
 	assert.equal(sh("cat 1.txt 2.txt"), "good\ngood");
 	assert.equal(sh("git status --porcelain"), "");
+});
+
+it("reports independent work once while a single physical question remains open across restart", async () => {
+	await script([
+		turn(`if(!mine){
+ const cards=(await ${NS}create({board,cards:[{title:"Phone",begin:"backlog"},{title:"Offline",begin:"backlog"}]})).cards;
+ await ${NS}run({board,title:"Independent",goal:"Check both",cards});
+ }else if(mine.title==="Phone")await ${NS}ask({board,card:mine.id,question:"What appears on the phone?"});
+ else await ${NS}finish({board,card:mine.id,summary:"Offline checks passed"});return 1;`),
+		"Waiting.",
+		"Received B.",
+	]);
+	const { session, request } = await as(owner, async (ctx) => {
+		const { read, write, settings } = await held(ctx);
+		await settings.setAtOnce({ atOnce: 1 }, ctx);
+		await write.tell({ id: "both", text: "Check both" }, ctx);
+		const { session } = await until(read.orchestrator, (r) => !!r.session, within("lead", ctx));
+		const question = await asked(ctx, /on the phone/);
+		await until(
+			read.cards,
+			(rows) => rows.some((c) => c.title === "Offline" && c.stage === "done"),
+			within("B done", ctx),
+		);
+		for (let n = 0; n < 120 && !(await transcript(session!)).includes("#2 Offline: done"); n++)
+			await new Promise((r) => setTimeout(r, 100));
+		assert.match(await transcript(session!), /#2 Offline: done/);
+		return { session: session!, request: question.request };
+	});
+	t = await t.restart(context);
+	await as(owner, async (ctx) => {
+		await new Promise((r) => setTimeout(r, 3200));
+		assert.deepEqual(
+			(await waiting(ctx)).map((r) => r.request),
+			[request],
+		);
+		const said = await transcript(session);
+		assert.equal(said.match(/Results for/g)?.length, 1);
+		assert.doesNotMatch(said, /#1 Phone: done/);
+	});
+});
+
+it("keeps the offered diff pinned and refuses stale direct and Inbox approvals", async () => {
+	await script([
+		turn(
+			`await tools.bash({command:"echo old > b && git add . && git commit -qm old"});await ${NS}ready({board,card:mine.id,changed:"Offered",tests:"Checked"});return 1;`,
+		),
+		"Waiting.",
+		"Preserved.",
+	]);
+	await as(owner, async (ctx) => {
+		const { read, write, manage } = await held(ctx);
+		const [card] = await write.create({ cards: [plain("Card", { begin: "now" })] }, ctx);
+		const request = await asked(ctx, /Offered/);
+		const [offered] = await until(read.cards, (rows) => rows[0]?.stage === "review", ctx);
+		await assert.rejects(manage.land({ card: card!, review: "previous" }, ctx), /errorOldChanges/);
+		sh("echo new > b && git commit -qam new", offered!.worktree);
+		const diff = await read.diff({ card: card! }, ctx);
+		assert.equal(diff.to, offered!.review!.tip);
+		assert.equal(sh(`git show ${diff.to}:b`), "old");
+		await answer(request, { land: true }, ctx);
+		await until(
+			read.cards,
+			(rows) => rows[0]?.stage === "working" && !rows[0].job && !rows[0].review,
+			within("superseded", ctx),
+		);
+		assert.equal(sh("git log -1 --format=%s"), "first");
+		assert.equal(sh("cat b", offered!.worktree), "new");
+	});
 });
 
 it("batches concurrent runs for a busy lead without repeating a shared result", async () => {
@@ -676,7 +744,7 @@ it("shows what a card changed, sends comments on lines with the request, and kee
 	});
 	const again = await waitCard(card, (now) => now.summary === "Again" && now.run === "idle", "the second offer");
 	assert.ok((await transcript(again.session!)).includes("A digit, please"));
-	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card }, ctx));
+	await as(owner, async (ctx) => (await held(ctx)).manage.land({ card, review: again.review!.id }, ctx));
 	await waitCard(card, (now) => now.stage === "done" && now.job === null, "the landing");
 	await as(owner, async (ctx) => {
 		const { read } = await held(ctx);
@@ -773,7 +841,7 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 		const row = await asked(ctx, /Broke it/);
 		assert.match(JSON.stringify(row.input), /"changed":"Did x".*"lead":"Broke it, the test caught it\."/);
 		const [card] = await until(read.cards, () => true, ctx);
-		await manage.land({ card: card!.id }, ctx);
+		await manage.land({ card: card!.id, review: card!.review!.id }, ctx);
 		await until(read.runs, (now) => now[0]?.state === "done", within("the end", ctx));
 		// Landed another way: nobody is asked any more.
 		const inbox = await ctx.get(RequestInbox, {});
@@ -836,23 +904,28 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	});
 });
 
-it("offers a pull request with its checks, sends red ones back by itself, and merges what a person approved", async () => {
-	process.env.KANBANESTRATOR_HASTE = "50";
-	// No GitHub: `origin` is a repository beside, and `gh` a script that answers from a file and merges there.
-	const beside = await realpath(await mkdtemp(join(tmpdir(), "board-gh-")));
-	const path = process.env.PATH;
-	const check = (conclusion: string) => ({
-		state: "OPEN",
-		mergeCommit: null,
-		reviewDecision: "",
-		statusCheckRollup: [{ status: "COMPLETED", conclusion }],
-	});
-	const says = (state: object) => writeFile(join(beside, "state.json"), JSON.stringify(state));
-	try {
-		await mkdir(join(beside, "bin"));
-		await writeFile(
-			join(beside, "bin/gh"),
-			`#!/bin/sh
+for (const drift of [false, true])
+	it(
+		drift
+			? "preserves an unreviewed GitHub head without merging or republishing"
+			: "offers a pull request with its checks, sends red ones back by itself, and merges what a person approved",
+		async () => {
+			process.env.KANBANESTRATOR_HASTE = "50";
+			// No GitHub: `origin` is a repository beside, and `gh` a script that answers from a file and merges there.
+			const beside = await realpath(await mkdtemp(join(tmpdir(), "board-gh-")));
+			const path = process.env.PATH;
+			const check = (conclusion: string) => ({
+				state: "OPEN",
+				mergeCommit: null,
+				reviewDecision: "",
+				statusCheckRollup: [{ status: "COMPLETED", conclusion }],
+			});
+			const says = (state: object) => writeFile(join(beside, "state.json"), JSON.stringify(state));
+			try {
+				await mkdir(join(beside, "bin"));
+				await writeFile(
+					join(beside, "bin/gh"),
+					`#!/bin/sh
 echo "$@" >> "${beside}/calls"
 case "$2" in
 create) touch "${beside}/made"; echo https://github.com/acme/demo/pull/7 ;;
@@ -860,54 +933,65 @@ checks) echo "test fail 3s"; exit 1 ;;
 merge)
   git -C "${beside}/origin.git" update-ref refs/heads/main refs/heads/subtask/1-card
   printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"reviewDecision":"","statusCheckRollup":[]}' "$(git -C "${beside}/origin.git" rev-parse main)" > "${beside}/state.json" ;;
-view) case "$*" in *url,state*) test -e "${beside}/made" && echo '{"url":"https://github.com/acme/demo/pull/7","state":"OPEN"}' ;; *) cat "${beside}/state.json" ;; esac ;;
+view) case "$*" in *url,state*) test -e "${beside}/made" && echo '{"url":"https://github.com/acme/demo/pull/7","state":"OPEN"}' ;; *) sed "s/^{/{\\"headRefOid\\":\\"$(git -C '${beside}/origin.git' rev-parse refs/heads/subtask/1-card)\\",\\"baseRefName\\":\\"main\\",\\"headRefName\\":\\"subtask\\/1-card\\",/" "${beside}/state.json" ;; esac ;;
 esac
 `,
-		);
-		await chmod(join(beside, "bin/gh"), 0o755);
-		process.env.PATH = `${beside}/bin:${path}`;
-		sh(
-			`git init -q --bare "${beside}/origin.git" && git config url."${beside}/origin.git".insteadOf https://github.com/acme/demo.git && git remote add origin https://github.com/acme/demo.git && git push -q origin main`,
-		);
-		await says(check("FAILURE"));
-		await script([
-			turn(
-				`await tools.bash({ command: "echo b > b && git add . && git commit -qm x" }); await ${NS}ready({ board, card: mine.id, changed: "Did b", tests: "Ran them" }); return 1;`,
-			),
-			"Offered.",
-			turn(
-				`await tools.bash({ command: "until grep -q SUCCESS ${beside}/state.json; do sleep 0.1; done; echo c > c && git add . && git commit -qm y" }); await ${NS}ready({ board, card: mine.id, changed: "Did b and c", tests: "Ran them" }); return 1;`,
-			),
-			"Offered again.",
-		]);
-		const id = await as(owner, async (ctx) => {
-			const { write, settings } = await held(ctx);
-			await settings.configure({ config: { ...LOCAL, publish: "pr" } }, ctx);
-			return (await write.create({ cards: [plain("Card", { begin: "now" })] }, ctx))[0]!;
-		});
-		await as(owner, async (ctx) => {
-			const { read } = await held(ctx);
-			await until(read.desks, (now) => now[0]?.redone === 1, within("the red checks", ctx));
-			assert.equal((await waiting(ctx)).length, 0, "nobody hears of red checks at first");
-			await says(check("SUCCESS"));
-			const row = await asked(ctx);
-			assert.match(JSON.stringify(row.input), /"changed":"Did b and c".*pull\/7.*"checks":"passing"/);
-			const [card] = await until(read.cards, () => true, ctx);
-			assert.ok((await transcript(card!.session!)).includes("test fail 3s"));
-			assert.doesNotMatch(sh(`cat "${beside}/calls"`), /pr merge/, "nothing lands before a person says so");
-			await answer(row, { land: true }, ctx);
-		});
-		const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the merge");
-		assert.equal(done.problem, null);
-		assert.equal(done.pr, "https://github.com/acme/demo/pull/7");
-		assert.equal(sh("git rev-parse main"), done.landed?.commit, "the base came home");
-		assert.equal(sh(`git -C "${beside}/origin.git" branch --list 'subtask/*'`), "");
-		assert.match(sh(`grep merge "${beside}/calls"`), /--squash --match-head-commit [0-9a-f]{40}/);
-	} finally {
-		process.env.PATH = path;
-		await rm(beside, { recursive: true, force: true });
-	}
-});
+				);
+				await chmod(join(beside, "bin/gh"), 0o755);
+				process.env.PATH = `${beside}/bin:${path}`;
+				sh(
+					`git init -q --bare "${beside}/origin.git" && git config url."${beside}/origin.git".insteadOf https://github.com/acme/demo.git && git remote add origin https://github.com/acme/demo.git && git push -q origin main`,
+				);
+				await says(check("FAILURE"));
+				await script([
+					turn(
+						`await tools.bash({ command: "echo b > b && git add . && git commit -qm x" }); await ${NS}ready({ board, card: mine.id, changed: "Did b", tests: "Ran them" }); return 1;`,
+					),
+					"Offered.",
+					turn(
+						`await tools.bash({ command: "until grep -q SUCCESS ${beside}/state.json; do sleep 0.1; done; echo c > c && git add . && git commit -qm y" }); await ${NS}ready({ board, card: mine.id, changed: "Did b and c", tests: "Ran them" }); return 1;`,
+					),
+					"Offered again.",
+				]);
+				const id = await as(owner, async (ctx) => {
+					const { write, settings } = await held(ctx);
+					await settings.configure({ config: { ...LOCAL, publish: "pr" } }, ctx);
+					return (await write.create({ cards: [plain("Card", { begin: "now" })] }, ctx))[0]!;
+				});
+				await as(owner, async (ctx) => {
+					const { read } = await held(ctx);
+					await until(read.desks, (now) => now[0]?.redone === 1, within("the red checks", ctx));
+					assert.equal((await waiting(ctx)).length, 0, "nobody hears of red checks at first");
+					await says(check("SUCCESS"));
+					const row = await asked(ctx);
+					assert.match(JSON.stringify(row.input), /"changed":"Did b and c".*pull\/7.*"checks":"passing"/);
+					const [card] = await until(read.cards, () => true, ctx);
+					assert.ok((await transcript(card!.session!)).includes("test fail 3s"));
+					assert.doesNotMatch(sh(`cat "${beside}/calls"`), /pr merge/, "nothing lands before a person says so");
+					if (drift) sh(`git -C "${beside}/origin.git" update-ref refs/heads/subtask/1-card main`);
+					await answer(row, { land: true }, ctx);
+				});
+				if (drift) {
+					await waitCard(id, (c) => c.stage === "working" && !c.job && !c.review, "fresh review required");
+					assert.doesNotMatch(sh(`cat "${beside}/calls"`), /pr merge/);
+					assert.equal(
+						sh(`git -C "${beside}/origin.git" rev-parse refs/heads/subtask/1-card`),
+						sh("git rev-parse main"),
+					);
+					return;
+				}
+				const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the merge");
+				assert.equal(done.problem, null);
+				assert.equal(done.pr, "https://github.com/acme/demo/pull/7");
+				assert.equal(sh("git rev-parse main"), done.landed?.commit, "the base came home");
+				assert.equal(sh(`git -C "${beside}/origin.git" branch --list 'subtask/*'`), "");
+				assert.match(sh(`grep merge "${beside}/calls"`), /--squash --match-head-commit [0-9a-f]{40}/);
+			} finally {
+				process.env.PATH = path;
+				await rm(beside, { recursive: true, force: true });
+			}
+		},
+	);
 
 /** An answer no provider can give: the run fails. */
 const BROKEN = "\u0001call broken {";

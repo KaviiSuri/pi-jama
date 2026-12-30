@@ -12,6 +12,7 @@ import {
 	type LandOptions,
 	land,
 	makeWorktree,
+	mergePullRequest,
 	type Place,
 	preciousIgnored,
 	type Repo,
@@ -20,6 +21,7 @@ import {
 	repoOf,
 	saveWork,
 	slug,
+	unsavedIn,
 	workState,
 	worktreePath,
 } from "../server/git.ts";
@@ -52,6 +54,7 @@ async function sh(cwd: string, command: string): Promise<string> {
 }
 
 const OPTIONS: LandOptions = {
+	reviewed: "",
 	shape: "squash",
 	publish: "local",
 	checks: [],
@@ -108,7 +111,12 @@ describe("landing", () => {
 			const place = await started("x");
 			await sh(place.path, "echo two > b && git add . && git commit -qm b1 && echo 3 >> b && git commit -qam b2");
 			await sh(top, "echo other > c && git add c && git commit -qm c && echo mine >> a");
-			const answer = await land(run, repo, place, { ...OPTIONS, shape });
+			if (shape === "rebase") await sh(place.path, "git rebase -q main");
+			const answer = await land(run, repo, place, {
+				...OPTIONS,
+				reviewed: await sh(place.path, "git rev-parse HEAD"),
+				shape,
+			});
 			assert.equal(answer.kind, "landed");
 			if (answer.kind !== "landed") return;
 			assert.equal(await sh(top, "git rev-parse main"), answer.commit);
@@ -129,7 +137,11 @@ describe("landing", () => {
 		await sh(place.path, "echo theirs > a && git commit -qam x");
 		await sh(top, "echo ours > a && git commit -qam y");
 		for (const shape of ["squash", "rebase"] as const) {
-			const answer = await land(run, repo, place, { ...OPTIONS, shape });
+			const answer = await land(run, repo, place, {
+				...OPTIONS,
+				reviewed: await sh(place.path, "git rev-parse HEAD"),
+				shape,
+			});
 			assert.equal(answer.kind, "agent");
 			if (answer.kind === "agent") assert.match(answer.text, /conflicts in:\na/);
 			assert.equal(await sh(place.path, "git status --porcelain"), "");
@@ -140,33 +152,52 @@ describe("landing", () => {
 	it("refuses uncommitted work, and overlapping edits in the project folder", async () => {
 		const place = await started("x");
 		await sh(place.path, "echo new > b");
-		assert.equal((await land(run, repo, place, OPTIONS)).kind, "agent");
+		assert.equal(
+			(await land(run, repo, place, { ...OPTIONS, reviewed: await sh(place.path, "git rev-parse HEAD") })).kind,
+			"agent",
+		);
 		await sh(place.path, "echo theirs > a && git add . && git commit -qm x");
 		await sh(top, "echo mine > a");
 		const before = await sh(top, "git rev-parse main");
-		assert.equal((await land(run, repo, place, OPTIONS)).kind, "person");
+		assert.equal(
+			(await land(run, repo, place, { ...OPTIONS, reviewed: await sh(place.path, "git rev-parse HEAD") })).kind,
+			"person",
+		);
 		assert.equal(await sh(top, "git rev-parse main"), before);
 		assert.equal(await sh(top, "cat a"), "mine");
 	});
 
-	it("runs the checks on the merged result, and starts over when a commit arrives meanwhile", async () => {
+	it("rejects commits arriving during checks and leaves the branch intact", async () => {
 		const place = await started("x");
 		await sh(place.path, "echo b > b && git add . && git commit -qm b");
 		await sh(top, "echo c > c && git add . && git commit -qm c");
-		const failed = await land(run, repo, place, { ...OPTIONS, checks: ["echo nope; exit 3"] });
+		await sh(place.path, "git merge -q --no-edit main");
+		const failed = await land(run, repo, place, {
+			...OPTIONS,
+			reviewed: await sh(place.path, "git rev-parse HEAD"),
+			checks: ["echo nope; exit 3"],
+		});
 		assert.ok(failed.kind === "agent" && failed.why === "checks" && failed.text.includes("nope"));
 		const late = "test -f b && test -f c && { test -f late || { echo l > late; git add .; git commit -qm late; }; }";
-		const answer = await land(run, repo, place, { ...OPTIONS, checks: [late] });
-		assert.equal(answer.kind, "landed");
-		assert.equal(await sh(top, "cat late"), "l");
+		const answer = await land(run, repo, place, {
+			...OPTIONS,
+			reviewed: await sh(place.path, "git rev-parse HEAD"),
+			checks: [late],
+		});
+		assert.equal(answer.kind, "agent");
+		assert.equal(await sh(place.path, "cat late"), "l");
+		assert.equal(await sh(top, "git ls-files late"), "");
 	});
 
 	it("answers nothing when the base has it all, and moves a base checked out nowhere", async () => {
 		const place = await started("x");
-		assert.equal((await land(run, repo, place, OPTIONS)).kind, "nothing");
+		assert.equal(
+			(await land(run, repo, place, { ...OPTIONS, reviewed: await sh(place.path, "git rev-parse HEAD") })).kind,
+			"nothing",
+		);
 		await sh(place.path, "echo b > b && git add . && git commit -qm b");
 		await sh(top, "git checkout -qb elsewhere");
-		const answer = await land(run, repo, place, OPTIONS);
+		const answer = await land(run, repo, place, { ...OPTIONS, reviewed: await sh(place.path, "git rev-parse HEAD") });
 		assert.equal(answer.kind, "landed");
 		if (answer.kind === "landed") assert.equal(await sh(top, "git rev-parse main"), answer.commit);
 	});
@@ -181,11 +212,54 @@ describe("landing", () => {
 			join(root, "other"),
 			"git pull -q origin main && echo o > o && git add . && git commit -qm o && git push -q origin HEAD:main",
 		);
-		const answer = await land(run, repo, place, { ...OPTIONS, publish: "push" });
+		const answer = await land(run, repo, place, {
+			...OPTIONS,
+			reviewed: await sh(place.path, "git rev-parse HEAD"),
+			publish: "push",
+		});
 		assert.equal(answer.kind, "landed");
 		assert.equal(await sh(top, "git rev-parse main"), await sh(join(root, "origin.git"), "git rev-parse main"));
 		assert.equal(await sh(top, "cat o b"), "o\nb");
 	});
+});
+
+it("rejects a changed tip or untracked file at publication, even without checks", async () => {
+	const place = await started("race");
+	const initial = await sh(top, "git rev-parse HEAD");
+	await sh(place.path, "echo b > b && git add . && git commit -qm b");
+	for (const command of ["echo next >> b && git commit -qam next", "echo mine > draft"]) {
+		const reviewed = await sh(place.path, "git rev-parse HEAD");
+		const result = await land(run, repo, place, {
+			...OPTIONS,
+			reviewed,
+			step: async (step) => {
+				if (step === "publishing") await sh(place.path, command);
+			},
+		});
+		assert.equal(result.kind, "agent");
+		assert.equal(await sh(top, "git rev-parse HEAD"), initial);
+	}
+	assert.equal(await sh(place.path, "cat draft"), "mine");
+	assert.equal(await sh(place.path, "git log -1 --format=%s"), "next");
+	assert.ok(await mergePullRequest(async () => assert.fail("must not run gh"), repo, "7", "merge", ""));
+});
+
+it("discounts only the recorded squash tip with the same tree on base", async () => {
+	const place = await started("squash");
+	await sh(place.path, "echo b > b && git add . && git commit -qm b");
+	const tip = await sh(place.path, "git rev-parse HEAD");
+	const commit = await sh(
+		top,
+		"git merge --squash card/squash >/dev/null && git commit -qm squash && git rev-parse HEAD",
+	);
+	const read = async (saved: string) => unsavedIn(run, repo, place.path, "main", false, [{ tip, commit: saved }]);
+	assert.equal((await read(commit))?.ahead, 0);
+	await sh(top, "echo other > c && git add . && git commit -qm other");
+	assert.equal((await read(await sh(top, "git rev-parse HEAD")))?.ahead, 1);
+	await sh(place.path, "echo draft > draft");
+	assert.deepEqual((await read(commit))?.dirty, ["?? draft"]);
+	await sh(place.path, "git add . && git commit -qm next");
+	assert.equal((await read(commit))?.ahead, 2);
 });
 
 describe("unlanded work", () => {
