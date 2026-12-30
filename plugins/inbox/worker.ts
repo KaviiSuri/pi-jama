@@ -20,7 +20,7 @@ export default defineFacet((host, self) => {
 	serveVoice(host);
 	switchedTools(self, AskTools, [ask()]);
 	switchesTools(self, AskTools, {
-		description: `Asking people: \`${ASK}\` puts one short question with buttons into their Inbox. Use it instead of asking in the chat.`,
+		description: `Inbox: \`${ASK}\` asks for a necessary decision, permission or physical action. Never duplicate a board request.`,
 		names: SWITCHES,
 		seed: "Asking people",
 	});

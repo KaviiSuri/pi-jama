@@ -128,7 +128,7 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("claim"),
 			description:
-				"Claim a checklist item or assign it to another session. Work through your active items one at a time. Only the owner or lead can transfer a claim. Pass the returned version to close.",
+				"Assign without starting work. One owner per item, many items per session. Work on the active one. Only the owner or lead may transfer. Use the returned version to close.",
 			parameters: obj(CLAIM),
 			structuredOutputSchema: CLAIM_RESULT,
 			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.claim(args, ctx))),
@@ -148,11 +148,8 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("start"),
 			description:
-				"Starts a task, as the person's Start button does. Call it as soon as they say start, go, do it or anything that " +
-				"means it, and before you touch any code: `start({})` for the task of this chat. It gives the work git worktrees " +
-				"of its own, so the main branch stays clean until they approve. Your turn ends with it: the work arrives as a " +
-				"message. With `waitsFor` in the answer it starts by itself once those tasks are done. Writing a task down never " +
-				"starts it.",
+				"Start an authorized, unstarted task once. For this chat use `start({})` alone and end the turn. " +
+				"Wait for the isolated assignment before editing. `waitsFor` means queued, not a retry. Never restart active work.",
 			parameters: obj(START),
 			structuredOutputSchema: STARTED,
 			execute: async (args, _api, context) => {

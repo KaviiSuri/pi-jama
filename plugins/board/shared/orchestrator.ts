@@ -43,6 +43,14 @@ export function cardResult(board: BoardId, card: Card, desk?: Desk): string | un
 /** The longest spec put into every request. */
 const SPEC_MAX = 20_000;
 
+function specSection(goal: string): string {
+	if (!goal.trim()) return "";
+	return `
+<spec>
+${goal.length > SPEC_MAX ? `${goal.slice(0, SPEC_MAX)}\n(Full spec: kavii__tasks__tools__read({}))` : goal}
+</spec>`;
+}
+
 /** The section in every request of the orchestrator's session. */
 export function orchestratorSection(given: {
 	readonly board: BoardId;
@@ -70,18 +78,9 @@ export function orchestratorSection(given: {
 			});
 			return `- “${run.title}”. Goal: ${run.goal}\n  ${states.join(", ")}`;
 		});
-	return `You coordinate board ${board}. Leave the main checkout unchanged.${
-		goal.trim() === ""
-			? ""
-			: `
+	return `You coordinate board ${board}. Leave the main checkout unchanged.${specSection(goal)}
 
-What the task is for:
-<spec>
-${goal.length > SPEC_MAX ? `${goal.slice(0, SPEC_MAX)}\n(cut here)` : goal}
-</spec>`
-	}
-
-Use ${TOOLS}__run for delegated work. End your turn after starting it. Questions, failures and reviews go directly to Inbox. Do not poll, repeat them or contact workers outside the board. You receive each subtask result as it arrives, grouped if you were busy. There is no separate end report. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
+For authorized delegation use ${TOOLS}__run, then end the turn. Results arrive here. Questions, failures and reviews go directly to Inbox. Don't poll, duplicate requests or contact workers outside the board. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
 
 Now: ${counts}.${active.length === 0 ? " No run is active." : `\nActive runs:\n${active.join("\n")}`}
 
@@ -91,22 +90,10 @@ ${guide}
 </instructions>${waits ? NOT_STARTED : ""}`;
 }
 
-/** What a chat whose task nobody started goes by: the one way to start, whoever does the work after it. */
-const START = `When the person says to start ("start", "go", "do it", whatever plainly means it), call \`kavii__tasks__tools__start\` first, before you touch any code, and end your turn. It does what their Start button does: the work gets git worktrees of its own and comes to you as a message, so the main branch stays as it is until they approve. Until then talk, plan and write things down. If they plainly ask for a small edit right here in the project folder, just do it.`;
-
 const NOT_STARTED = `
 
-This task grew from this chat and nobody has started it yet, which comes before the instructions above. ${START}`;
+This task hasn't begun. Answer questions and plan here. On authorization to begin, call kavii__tasks__tools__start once and end the turn. If already queued, wait. Don't edit before the assignment arrives.`;
 
-/** The section of a chat that is a task of its own, before it leads anyone or works on it. */
 export function chatSection(goal: string): string {
-	const spec =
-		goal.trim() === ""
-			? " It has no spec yet."
-			: ` Its spec:
-<spec>
-${goal.length > SPEC_MAX ? `${goal.slice(0, SPEC_MAX)}\n(cut here)` : goal}
-</spec>`;
-	return `This chat is a task of its own now, and nobody has started it yet.${spec}
-${START}`;
+	return `This chat is a tracked task.${NOT_STARTED}${specSection(goal)}`;
 }

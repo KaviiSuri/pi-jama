@@ -197,6 +197,21 @@ it("gives a small task to one agent, without a lead", async () => {
 	});
 });
 
+it("answers a question in a shaped task without starting a worker or changing checkouts", async () => {
+	await script(["It exports notes."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		await tasks.save({ name: "Export", spec: "Export notes." }, ctx);
+		const before = git("worktree", "list", "--porcelain");
+		await say(chat, "What does this do?");
+		for (let i = 0; i < 100 && !(await control(chat)).answers.length; i++) await pause(50);
+		assert.equal((await control(chat)).answers[0]?.text, "It exports notes.");
+		assert.equal((await tasks.list({}, ctx)).tasks[0]?.started, false);
+		assert.equal(git("worktree", "list", "--porcelain"), before);
+	});
+});
+
 it("makes a chat its own task, once, and starts nothing until it is told to", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
@@ -237,6 +252,8 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 			false,
 		);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
+		await assert.rejects(tasks.start({}, ctx), /started already/);
+		await assert.rejects(tasks.close({}, ctx), /approves/);
 	});
 });
 
@@ -270,6 +287,7 @@ it("lets a chat do its task alone, in a worktree with what it had not committed"
 		const { read } = await boardOf(task, ctx);
 		const [asks] = await until(read.cards, (now) => now[0]?.asking === true, within("the question", ctx));
 		assert.equal(asks!.session, chat);
+		assert.equal((await tasks.save({ labels: ["active"] }, ctx)).next, "");
 		await answer(/Take that along/, "Take it along", ctx);
 		const [card] = await until(read.cards, (now) => !!now[0]?.worktree, within("its worktree", ctx));
 		for (let i = 0; i < 100 && !existsSync(join(card!.worktree, "draft")); i++) await pause(50);
@@ -446,10 +464,14 @@ it("has a task wait for another: it starts by itself only if it was told to", as
 	await asOwner(async (ctx) => {
 		const tasks = await ctx.get(SessionTasks, { session: await newChat(ctx) });
 		const first = (await tasks.save({ name: "First", spec: "1", separate: true }, ctx)).task;
-		const told = (await tasks.save({ name: "Told", spec: "2", waitsFor: ["First"], separate: true }, ctx)).task;
+		const told = (await tasks.save({ name: "Told", spec: "2", waitsFor: ["First"] }, ctx)).task;
 		const quiet = (await tasks.save({ name: "Quiet", spec: "3", waitsFor: ["first"], separate: true }, ctx)).task;
 		await assert.rejects(tasks.edit({ task: first, waitsFor: ["Told"] }, ctx), /circle|each other/);
 		assert.deepEqual((await tasks.start({ task: told }, ctx)).waitsFor, ["First"]);
+		// While blocked another call records the start request again, unlike a running task.
+		assert.deepEqual((await tasks.start({}, ctx)).waitsFor, ["First"]);
+		assert.match((await tasks.brief({}, ctx)).text, /Start already queued/);
+		assert.match((await tasks.save({ labels: ["queued"] }, ctx)).next, /already queued/);
 		const seen = async (task: WorkspaceId) => (await tasks.list({}, ctx)).tasks.find((each) => each.task === task)!;
 		await pause(4_000);
 		assert.deepEqual([(await seen(told)).started, (await seen(told)).startsItself], [false, true]);
@@ -488,6 +510,11 @@ it("gives a project one lead, told of the board as it is, which writes tasks dow
 		const { text } = await tasks.brief({}, ctx);
 		assert.match(text, /"name":"Sync"/);
 		assert.match(text, /"column":"shaped","started":false/);
+		const { task } = await tasks.save({ name: "History", spec: "Keep evidence" }, ctx);
+		await tasks.close({ task, comment: "Verified" }, ctx);
+		assert.doesNotMatch((await tasks.brief({}, ctx)).text, /History/);
+		assert.ok((await tasks.list({ closed: true }, ctx)).tasks.some((row) => row.task === task));
+		assert.equal((await tasks.read({ task }, ctx)).comments[0]?.text, "Verified");
 		assert.equal((await (await ctx.get(SessionTasks, { session: await newChat(ctx) })).brief({}, ctx)).text, "");
 	});
 });
