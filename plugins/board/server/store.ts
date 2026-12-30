@@ -48,6 +48,7 @@ import {
 	Config,
 	Desk,
 	DeskV1,
+	DeskV2,
 	Entry,
 	FIRST_STATUSES,
 	NO_DESK,
@@ -388,7 +389,10 @@ const DesksV1 = boardPlugin.table("desks", {
 	key: ["board", "card"],
 });
 
-const Desks = evolveTable(DesksV1, (t) => t.json("body", json(Desk, { version: 2, migrate: (old) => old as Desk })));
+const DesksV2 = evolveTable(DesksV1, (t) =>
+	t.json("body", json(DeskV2, { version: 2, migrate: (old) => old as Desk })),
+);
+const Desks = evolveTable(DesksV2, (t) => t.json("body", json(Desk, { version: 3, migrate: (old) => old as Desk })));
 
 export const NO_ORCHESTRATOR: Orchestrator = { session: null, by: null, guide: "" };
 

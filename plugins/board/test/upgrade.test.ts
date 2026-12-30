@@ -21,3 +21,9 @@ it("preserves legacy desks and versions both changed request forms", () => {
 	assert.equal(Ask.version, 2);
 	assert.equal(Trouble.version, 2);
 });
+
+it("keeps long v1 request identities intact when reading old desks", () => {
+	const legacy = { card: "one", ...NO_DESK, about: "ask:" + JSON.stringify({ more: "a".repeat(1000) }) };
+	assert.notEqual(checkValue(DeskV1, legacy), undefined);
+	assert.equal(checkValue(Desk, legacy), undefined);
+});

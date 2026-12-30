@@ -437,7 +437,10 @@ const deskV1 = {
 	about: opt(str({ max: 400 })),
 };
 export const DeskV1 = obj(deskV1);
-export const Desk = obj({ ...deskV1, ask: opt(nullable(AskInput)), offeredReview: opt(str()) });
+const deskV2 = { ...deskV1, ask: opt(nullable(AskInput)), offeredReview: opt(str()) };
+export const DeskV2 = obj(deskV2);
+// about is a serialized request identity. It must retain the whole value, not a display excerpt.
+export const Desk = obj({ ...deskV2, about: opt(str()) });
 export type Desk = Static<typeof Desk>;
 export const NO_DESK = {
 	handed: false,
@@ -809,15 +812,16 @@ const BoardKindV8 = BoardKindV7.evolve((e) =>
 		}),
 );
 const approval = { ...one, review: opt(str()) };
-export const BoardKind = BoardKindV8.evolve((e) =>
+const BoardKindV9 = BoardKindV8.evolve((e) =>
 	e
 		.state("cards", arr(Card))
-		.state("desks", arr(Desk))
+		.state("desks", arr(DeskV2))
 		.args("ask", obj({ card: CardId, ask: AskInput }))
 		.args("land", obj(approval))
 		.args("landFor", obj(approval))
 		.args("move", obj({ ...approval, status: str(), before: str() })),
 );
+export const BoardKind = BoardKindV9.evolve((e) => e.state("desks", arr(Desk)));
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();
 
