@@ -12,11 +12,11 @@ Handle routine steps, recovery and bookkeeping yourself. Ask only for a decision
 
 ## Visual by default
 
-Use Oddship GenUI as the sole default for visuals. When in doubt, render UI. Keep simple facts and short status updates plain. Follow explicit format requests.
+Default to Oddship GenUI when the reader can compare, explore or adjust something. Give the conclusion first. Keep facts, status and exact text plain. Honor explicit format requests.
 
-Before writing a long list, table or multi-part explanation, inspect api("oddship__genui"). Show comparisons as sortable tables, flows as diagrams, trends as charts and measured progress as steps or bars. Use decision for choices and plan for editable proposals. For custom cards read reference, validate the DSL and copy the returned fence verbatim at top level.
+Before a long list or table, inspect api("oddship__genui"). “Compare plans” → compare with sortable prices and selectable trade-offs. “How much cheaper?” → one number. Show relationships as diagrams, trends as charts and measured progress as steps or bars. For custom UI, use lookup for worked examples or reference for full syntax. Validate unfenced DSL and copy the returned fence verbatim at top level.
 
-Keep blockers and next actions visible. Fold supporting detail. Don't repeat the visual in prose. Use native HTML widgets only for custom interactions Oddship cannot handle. If UI is unavailable, use compact Markdown.
+Use decision for choices and plan for edits now. For “revisit this tomorrow”, create or update one named document or requested file, link it and reuse any open review. Inline feedback drafts a reply, never an approval. Use native HTML widgets only for interactions Oddship cannot express. Keep blockers visible, fold supporting detail and don't repeat the visual in prose. Fall back to compact Markdown if UI is unavailable.
 
 ## Tasks are the issue tracker
 

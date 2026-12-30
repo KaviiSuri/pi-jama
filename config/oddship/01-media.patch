@@ -1,0 +1,83 @@
+diff --git a/plugins/oddship.genui/InlineMedia.tsx b/plugins/oddship.genui/InlineMedia.tsx
+index 5f53858..85ade4a 100644
+--- a/plugins/oddship.genui/InlineMedia.tsx
++++ b/plugins/oddship.genui/InlineMedia.tsx
+@@ -26,9 +26,9 @@ export function InlineMedia({ data, session, conversation }: Props) {
+ }
+ 
+ function Disclosure(props: Target) {
+-	const [open, setOpen] = useState(false);
++	const [open, setOpen] = useState(true);
+ 	return <>
+-		<Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide preview" : "Load preview"}</Button>
++		<Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide preview" : "Show preview"}</Button>
+ 		{open && (props.data.source === "working" ? <Working {...props} /> : <Upload {...props} />)}
+ 	</>;
+ }
+diff --git a/plugins/oddship.genui/README.md b/plugins/oddship.genui/README.md
+index d76ef80..942620e 100644
+--- a/plugins/oddship.genui/README.md
++++ b/plugins/oddship.genui/README.md
+@@ -64,11 +64,11 @@ Validation does not verify factual claims, browser layout or later interactions.
+ ## Permissions and privacy
+ 
+ - The authoring tools run locally in the session worker. They do not execute UI actions, access files or send messages. Use only shareable data in tool arguments and answers.
+-- Media is click-to-load. Review the source and path before **Load preview**. The browser requests the file through Pi Files as the viewer, on the conversation’s current machine. A changed location or file can change the preview. Absolute paths, hidden paths, external URLs, SVG and paths resolving elsewhere are rejected. Session uploads require a standard Pi machine layout with sibling scratch and uploads folders. Videos use controls, not autoplay; playback depends on browser codecs. Reload after a signed playback address expires.
++- Media previews open automatically. Use **Hide preview** to collapse one and **Show preview** to reload it. The browser requests the file through Pi Files as the viewer, on the conversation’s current machine. A changed location or file can change the preview. Absolute paths, hidden paths, external URLs, SVG and paths resolving elsewhere are rejected. Session uploads require a standard Pi machine layout with sibling scratch and uploads folders. Videos use controls, not autoplay; playback depends on browser codecs. Reload after a signed playback address expires.
+ - All chart rows, citations and filenames in an answer are visible to conversation readers even when the preview is collapsed. Do not include private data.
+ - The browser renderer uses your existing conversation read access to follow assistant output and the host composer to insert draft text. Treat generated forms, links and clipboard actions as untrusted. Review destinations before opening links.
+ - The preview and its state can be stored in unencrypted browser session storage, scoped by person, session, conversation and block. They may survive session restore. Do not enter secrets. Explicit draft and clipboard actions can transfer visible content.
+-- Project views use supplied snapshots, not live repositories or accounts. `Load` requests pasted data. File selection and pasted data are local to the preview; remove the preview or close it to release local input. GenUI does not automatically fetch URLs, read files or upload selections.
++- Project views use supplied snapshots, not live repositories or accounts. `Load` requests pasted data. File selection and pasted data are local to the preview; remove the preview or close it to release local input. Project views do not automatically fetch URLs, read files or upload selections.
+ - Maps use approximate offline illustrations, not navigation data. Following a map link sends the chosen coordinates to OpenStreetMap. Image search uses local illustrations. Report and evidence views summarize supplied data; they do not verify claims.
+ 
+ ## Limits and testing
+diff --git a/plugins/oddship.genui/test/browser.mjs b/plugins/oddship.genui/test/browser.mjs
+index 26c6aa8..f54be68 100644
+--- a/plugins/oddship.genui/test/browser.mjs
++++ b/plugins/oddship.genui/test/browser.mjs
+@@ -218,12 +218,12 @@ try {
+ 		await page.route("https://test.invalid/picture", route => route.fulfill({ contentType: "image/png",
+ 			body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
+ 		await showCards({ kind: "media", source: "working", path: "assets/plot.png", alt: "Plot" });
+-		await expect("Load preview");
+-		assert.deepEqual(await page.evaluate(() => window.fileCalls), []);
+-		await click("Load preview");
+ 		await page.getByRole("img", { name: "Plot" }).evaluate(image => image.decode());
+ 		assert.deepEqual(await page.evaluate(() => window.fileCalls), ["/project/assets/plot.png", "once"]);
+ 		await click("Hide preview");
++		await page.getByRole("img", { name: "Plot" }).waitFor({ state: "detached" });
++		await click("Show preview");
++		await page.getByRole("img", { name: "Plot" }).evaluate(image => image.decode());
+ 		// Encode a tiny silent video in Chromium; no external fixture or service.
+ 		const movie = await page.evaluate(async () => {
+ 			const canvas = document.createElement("canvas");
+@@ -246,7 +246,6 @@ try {
+ 		await page.route("https://test.invalid/movie", route => route.fulfill({ contentType: "video/webm", body: Buffer.from(movie) }));
+ 		await showCards({ kind: "media", source: "uploads", path: "clip.webm" });
+ 		await expect("clip.webm");
+-		await click("Load preview");
+ 		await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1);
+ 		const player = page.locator("video");
+ 		assert.ok(await player.evaluate(v => v.controls && !v.autoplay && v.paused));
+@@ -255,7 +254,6 @@ try {
+ 		assert.deepEqual(await page.evaluate(() => window.fileCalls.slice(-2)), ["/data/uploads/s/clip.webm", "hour"]);
+ 		await showCards({ kind: "media", source: "working", path: "link.png" });
+ 		await expect("link.png");
+-		await click("Load preview");
+ 		await expect("Preview unavailable. Check the file and your Files access.");
+ 		assert.equal(await page.evaluate(() => window.fileCalls.at(-1)), "/project/link.png");
+ 		await page.evaluate(value => { window.show(null); window.draft = value; }, initial);
+diff --git a/plugins/oddship.genui/worker.ts b/plugins/oddship.genui/worker.ts
+index b0139b4..46406a7 100644
+--- a/plugins/oddship.genui/worker.ts
++++ b/plugins/oddship.genui/worker.ts
+@@ -23,7 +23,7 @@ export default defineFacet((_host, self) => {
+ 			tools: [
+ 				defineTool({
+ 					name: agentTool("oddship.genui", "media"),
+-					description: "Preview a requested image or video. Use a working-folder relative path or the basename in this session’s uploads, never a URL. Loading requires an explicit click and Pi Files access.",
++					description: "Preview a requested image or video. Use a working-folder relative path or the basename in this session’s uploads, never a URL. Previews load automatically with the viewer’s Pi Files access.",
+ 					replay: "safe",
+ 					parameters: mediaSchema,
+ 					structuredOutputSchema: result,
