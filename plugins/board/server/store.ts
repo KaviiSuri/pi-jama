@@ -78,7 +78,7 @@ const innerFields = {
 	landedBy: str(),
 	/** The newest answer of its session the engine has judged. */
 	judged: int({ min: 0 }),
-	/** Whether the agent was reminded since it last reported. */
+	/** Legacy field required by stored cards. Leave it unchanged. */
 	reminded: bool(),
 	/** Its agent stopped to wait for `blockedBy`. */
 	waiting: bool(),

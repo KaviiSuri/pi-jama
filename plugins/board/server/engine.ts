@@ -470,7 +470,6 @@ class Engine {
 			// At work as of now: a run that fails again at once is a new failure, not the old one still showing.
 			await this.#change({ board, card }, () => ({
 				body: { problem: null, run: "busy" },
-				inner: { reminded: false },
 			}));
 		}
 	}
@@ -1099,7 +1098,6 @@ class Engine {
 						? undefined
 						: {
 								body: { ...moved(now.body, board.statuses, "working"), problem: null },
-								inner: { reminded: false },
 								entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
 							},
 				);
@@ -1269,7 +1267,6 @@ class Engine {
 				const answer = outcome.result as Static<typeof Trouble.answer>;
 				const who = outcome.answers[0];
 				this.#leadTries.delete(session);
-				await again.setDesk({ board, card: LEAD, change: { nudges: 0 } }, server);
 				if (!answer.again && answer.text === LEAVE_OUT) {
 					await again.setDesk({ board, card: LEAD, change: { left: true } }, server);
 					return;
@@ -1342,7 +1339,6 @@ class Engine {
 					? undefined
 					: {
 							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null, review: null },
-							inner: { reminded: false },
 							entries: [
 								entry(
 									BOARD,
@@ -1429,7 +1425,6 @@ class Engine {
 								? undefined
 								: {
 										body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
-										inner: { reminded: false },
 										entries: [
 											entry(
 												BOARD,
@@ -1519,7 +1514,6 @@ class Engine {
 								? undefined
 								: {
 										body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
-										inner: { reminded: false },
 										entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
 									},
 						root,
@@ -1816,7 +1810,7 @@ class Engine {
 					);
 				if (body.stage === "working" && this.#desks().some((desk) => desk.card === row.card && desk.body.handed))
 					await (await root.get(BoardStore, {})).setDesk(
-						{ board: row.board, card: row.card, change: { handed: false, note: "", nudges: 0 } },
+						{ board: row.board, card: row.card, change: { handed: false, note: "" } },
 						root,
 					);
 				continue;
@@ -2032,7 +2026,7 @@ class Engine {
 							return { body: { job: newJob("land"), problem: null }, inner: { request: "", landedBy: by.name } };
 						return {
 							body: { ...moved(now.body, board.statuses, "working"), problem: null },
-							inner: { request: "", reminded: false },
+							inner: { request: "" },
 							entries: [entry(by, "comment", withNotes(answer.text, mine), "pending")],
 						};
 					}
@@ -2101,7 +2095,6 @@ export function goOn(body: Card, by: Entry["author"]): Changed | undefined {
 	if (kind === "agent" || kind === "stalled" || kind === "stopped")
 		return {
 			body: { problem: null },
-			inner: { reminded: false },
 			entries: [entry(by, "event", "Go on with the subtask.", "pending")],
 		};
 	return {
@@ -2116,7 +2109,6 @@ export function goOn(body: Card, by: Entry["author"]): Changed | undefined {
 function told(body: Card, by: Entry["author"], text: string): Changed {
 	return {
 		body: { asking: false, ...(body.session === null ? {} : { problem: null }) },
-		inner: { reminded: false },
 		entries: [entry(by, "comment", text, body.session === null ? "none" : "pending")],
 	};
 }
