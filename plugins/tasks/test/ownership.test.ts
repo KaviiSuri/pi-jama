@@ -12,6 +12,7 @@ import { ids, owner, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { type BoardId, BoardKind } from "../../board/contract.ts";
 import { setupCopy } from "../../board/test/script.ts";
 import { SessionTasks } from "../contract.ts";
+import { taskStart } from "../facts.ts";
 
 it("races claims, fences stale evidence even after a round trip, and advances one assignment at a time", async () => {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "claims-")));
@@ -67,7 +68,16 @@ it("races claims, fences stale evidence even after a round trip, and advances on
 			const list = await ctx.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
 			const thing = (await until(list.list, (l) => !!l.rows.length, ctx)).rows[0]!.thing as BoardId;
 			const board = withTicks(await ctx.get(BoardKind.contract, { workspace: task, thing }), "write")!;
-			const card = (await until(board.cards, (c) => c.length === 2, ctx)).find((c) => c.number === 1)!.id;
+			const cards = await until(board.cards, (c) => c.length === 2, ctx);
+			const item = cards.find((c) => c.number === 1)!;
+			const card = item.id;
+			const now = { cards, desks: [], runs: [], orchestrator: await until(board.orchestrator, () => true, ctx) };
+			assert.equal(taskStart(now), "reserved");
+			assert.equal((await first.list({}, ctx)).tasks[0]?.started, false);
+			const passive = { ...item, assignee: undefined };
+			assert.equal(taskStart({ ...now, cards: [passive] }), "available");
+			assert.equal(taskStart({ ...now, cards: [{ ...passive, autoStart: true }] }), "reserved");
+			assert.equal(taskStart({ ...now, cards: [{ ...passive, session: sessions[i]! }] }), "started");
 			await assert.rejects(board.start({ card }, ctx));
 			await assert.rejects(board.change({ card, change: { autoStart: true } }, ctx));
 			const second = await first.claim({ ...a, version: 1, assignee: sessions[1 - i]! }, ctx);

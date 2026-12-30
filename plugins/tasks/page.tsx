@@ -24,7 +24,7 @@ import { type AppRoute, BoardFrame } from "../board/contract.web.ts";
 import { Unfinished } from "./after.tsx";
 import { useBoardOf, usePage } from "./board.ts";
 import { type Comment, Task, TaskNotes } from "./contract.ts";
-import { chatOf, countsOf, isOver, isStarted, type Subtask, sessionsOf, subtasksOf } from "./facts.ts";
+import { chatOf, countsOf, isOver, type Subtask, sessionsOf, subtasksOf, taskStart } from "./facts.ts";
 import { messages } from "./messages.ts";
 import styles from "./tasks.module.css";
 import { useWaiting } from "./waiting.tsx";
@@ -74,7 +74,8 @@ function Overview({
 	);
 	const lead = orchestrator.session;
 	const chat = lead ?? chatOf(held.data);
-	const started = isStarted(held.data);
+	const startState = taskStart(held.data);
+	const started = startState === "started";
 	const {
 		labels = [],
 		closed = false,
@@ -124,7 +125,7 @@ function Overview({
 						{t(shaped ? "unshape" : "shape")}
 					</Button>
 				)}
-				{started || closed || told || notes === undefined ? null : (
+				{startState !== "available" || closed || told || notes === undefined ? null : (
 					<Button
 						data-start=""
 						disabled={starting.pending}

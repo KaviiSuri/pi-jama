@@ -9,7 +9,7 @@ import {
 	SHAPED,
 	type Status,
 } from "../board/contract.ts";
-import { isAbandoned, isDone, LEAD, markOf, needsPeople, shownIn } from "../board/shared/cards.ts";
+import { checklistItem, isAbandoned, isDone, LEAD, markOf, needsPeople, shownIn } from "../board/shared/cards.ts";
 import type { Comment, Tracked } from "./contract.ts";
 
 export type State =
@@ -131,15 +131,21 @@ export const wholeText = (spec: string, comments: readonly Comment[]): string =>
 		.filter((part) => part.trim() !== "")
 		.join("\n\n---\n\n");
 
-/** Whether anyone was set to work on a task. */
-export function isStarted(now: BoardNow): boolean {
+export const untouched = (card: Card) => checklistItem(card) && !card.assignee;
+
+/** A claim or queued card prevents a competing whole-task start without implying execution. */
+export function taskStart(now: BoardNow): "available" | "reserved" | "started" {
 	const lead = now.desks.find((desk) => desk.card === LEAD);
-	return (
-		lead?.begun === true ||
-		(now.orchestrator.session !== null && !lead?.seat) ||
-		now.cards.some((card) => !card.archived && (card.session !== null || card.autoStart || card.job !== null))
-	);
+	if (lead?.begun || (now.orchestrator.session !== null && !lead?.seat)) return "started";
+	let reserved = false;
+	for (const card of now.cards) {
+		if (card.archived) continue;
+		if (card.session !== null || card.job !== null) return "started";
+		if (!untouched(card)) reserved = true;
+	}
+	return reserved ? "reserved" : "available";
 }
+export const isStarted = (now: BoardNow) => taskStart(now) === "started";
 
 /** The chat a task grew from. */
 export const chatOf = (now: BoardNow): string | null => now.desks.find((desk) => desk.card === LEAD)?.seat ?? null;

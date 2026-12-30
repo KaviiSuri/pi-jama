@@ -237,7 +237,7 @@ class Engine {
 	/** What each board's lead itself asks people, while it is open. */
 	readonly #leadAsks = new Map<
 		BoardId,
-		{ readonly about: string; readonly stop: AbortController; request: RequestId | undefined }
+		{ readonly about: string; readonly stop: AbortController; readonly request: RequestId }
 	>();
 	/** Boards grown from a chat whose queued cards may start: the chat has no unsaved work, or it may be left out. */
 	readonly #clear = new Set<BoardId>();
@@ -254,6 +254,7 @@ class Engine {
 	readonly #landings = new Map<string, Promise<unknown>>();
 	/** Pull requests being opened or watched until their checks are through. */
 	readonly #offers = new Set<CardId>();
+	readonly #asking = new Set<CardId>();
 	readonly #deliveries = new Map<string, Promise<void>>();
 	readonly #reviews = new Map<string, AbortController>();
 	/** Cards being written by a reaction to a change, so one change reacts once. */
@@ -861,14 +862,13 @@ class Engine {
 	}
 
 	/**
-	 * Give delegated work a session. Checklist entries in the task chat need no separate seat.
+	 * Reserve sessions for queued starts and pre-start failures, never passive backlog items.
 	 */
 	async #seats(root: Root): Promise<void> {
 		const store = await root.get(BoardStore, {});
 		const things = await root.get(Things, {});
 		const byId = new Map(this.#cards.map((row) => [row.card, row.body]));
 		const desks = new Map(this.#desks().map((row) => [row.card, row.body]));
-		const delegated = new Set(this.#runs.map((row) => row.board));
 		for (const { board: id, card, body, inner } of this.#cards) {
 			const board = this.#boards.get(id);
 			if (board === undefined || this.#away.has(board.workspace) || body.archived || body.worker !== "agent")
@@ -881,8 +881,7 @@ class Engine {
 				!body.assignee &&
 				body.session === null &&
 				body.job === null &&
-				(body.problem !== null ||
-					(body.stage === "backlog" && (!this.#leadDesk(id).seat || body.autoStart || delegated.has(id))));
+				(body.problem !== null || (body.stage === "backlog" && body.autoStart));
 			if (waits && !desk?.seat) {
 				desk = await store.desk(at, root);
 				if (!desk.seat) {
@@ -964,63 +963,73 @@ class Engine {
 	 * Sees to it that whatever needs people is an open request of theirs, in Pi's Inbox: offered work, questions and
 	 * failures. One whose matter changed since is taken back and asked anew.
 	 */
-	async #askPeople(root: Root): Promise<void> {
-		const store = await root.get(BoardStore, {});
-		for (const [id, board] of this.#boards) {
-			if (this.#away.has(board.workspace)) continue;
-			const mine = this.#cards.filter((row) => row.board === id);
-			if (!mine.some((row) => needsPeople(row.body))) continue;
-			const { session: lead } = await store.orchestrator({ board: id }, root);
-			for (const { card } of mine) {
-				if (this.#reacting.has(card)) continue;
-				const at = { board: id, card };
-				// As stored now: what the engine saw may be a moment old.
-				const row = await store.card(at, root);
-				const desk = await store.desk(at, root);
-				if (row === null || !needsPeople(row.body)) continue;
-				const asked = askOf(row, desk, board);
-				if (row.inner.request !== "") {
-					if (asked === undefined || (desk.about ?? "") !== asked.about) this.#dropReview(row);
-					continue;
-				}
-				const session = row.body.session ?? desk.seat ?? lead;
-				if (asked === undefined || session === null) continue;
-				if (
-					asked.type === Review.name &&
-					row.body.branch &&
-					(!row.body.review?.tip || row.body.review.policy !== reviewPolicy(board.config))
-				) {
-					await this.#stale(row, board, store, root);
-					continue;
-				}
-				// Work for a pull request: people see it with its checks, so those come first.
-				if (
-					asked.type === Review.name &&
-					board.config.publish === "pr" &&
-					row.body.branch !== "" &&
-					desk.offeredReview !== row.body.review?.id
-				) {
-					this.#offer(row);
-					continue;
-				}
-				const asks = (desk.asks ?? 0) + 1;
-				const request = await this.#raise(
-					session,
-					asked.type,
-					asked.input,
-					`${card}:${asks}:${row.body.review?.id ?? ""}`,
-					root,
-				);
-				await store.setDesk({ ...at, change: { asks, about: asked.about } }, root);
-				const stored = await this.#change(at, (now) =>
-					now.inner.request === "" && needsPeople(now.body) && askOf(now, desk, board)?.about === asked.about
-						? { inner: { request } }
-						: undefined,
-				);
-				if (stored.inner.request !== request)
-					await (await root.get(CardAgent, { session })).withdraw({ request }, root);
-			}
+	#askPeople(): void {
+		// Each request retries independently. A disconnected agent may not even reject its call.
+		for (const { board: id, card, body } of this.#cards) {
+			const board = this.#boards.get(id);
+			if (
+				!board ||
+				this.#away.has(board.workspace) ||
+				!needsPeople(body) ||
+				this.#reacting.has(card) ||
+				this.#asking.has(card)
+			)
+				continue;
+			this.#asking.add(card);
+			void this.#asServer((root) => this.#askOne(board, card, root), this.#life)
+				.catch((error: unknown) => this.#report(`Inbox for subtask ${card}`, error))
+				.finally(() => this.#asking.delete(card));
 		}
+	}
+
+	async #askOne(board: StoredBoard, card: CardId, root: Root): Promise<void> {
+		const store = await root.get(BoardStore, {});
+		const at = { board: board.board, card };
+		const row = await store.card(at, root);
+		const desk = await store.desk(at, root);
+		if (row === null || !needsPeople(row.body)) return;
+		const asked = askOf(row, desk, board);
+		if (row.inner.request !== "") {
+			if (asked === undefined || (desk.about ?? "") !== asked.about) this.#dropReview(row);
+			return;
+		}
+		const session = row.body.session ?? desk.seat ?? (await store.orchestrator({ board: board.board }, root)).session;
+		if (asked === undefined || session === null) return;
+		if (
+			asked.type === Review.name &&
+			row.body.branch &&
+			(!row.body.review?.tip || row.body.review.policy !== reviewPolicy(board.config))
+		) {
+			await this.#stale(row, board, store, root);
+			return;
+		}
+		// Work for a pull request: people see it with its checks, so those come first.
+		if (
+			asked.type === Review.name &&
+			board.config.publish === "pr" &&
+			row.body.branch !== "" &&
+			desk.offeredReview !== row.body.review?.id
+		) {
+			this.#offer(row);
+			return;
+		}
+		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+		if (!state || state.archived) return;
+		const asks = (desk.asks ?? 0) + 1;
+		const request = await this.#raise(
+			session,
+			asked.type,
+			asked.input,
+			`${card}:${asks}:${row.body.review?.id ?? ""}`,
+			root,
+		);
+		await store.setDesk({ ...at, change: { asks, about: asked.about } }, root);
+		const stored = await this.#change(at, (now) =>
+			now.inner.request === "" && needsPeople(now.body) && askOf(now, desk, board)?.about === asked.about
+				? { inner: { request } }
+				: undefined,
+		);
+		if (stored.inner.request !== request) await (await root.get(CardAgent, { session })).withdraw({ request }, root);
 	}
 
 	/** Opens a card's pull request, or brings it up to date, and waits for its checks. Red ones go back to its agent. */
@@ -1140,6 +1149,8 @@ class Engine {
 				).say({ board, author: THE_BOARD, text, pictures: [], requestId: `lead:${session}:${key}` }, root));
 			const tried = this.#leadTries.get(session);
 			if (facts.run === "failed") {
+				const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+				if (!state || state.archived) continue;
 				if (tried === undefined || tried.judged !== facts.answeredAt) {
 					// Without a model every try fails alike.
 					const tries = facts.reason === "no_model" ? RETRY_MS.length : (tried?.tries ?? 0);
@@ -1227,14 +1238,6 @@ class Engine {
 		const { board } = row;
 		const open = this.#leadAsks.get(board);
 		if (open?.about === about) return;
-		open?.stop.abort();
-		const stop = new AbortController();
-		const asking: { about: string; stop: AbortController; request: RequestId | undefined } = {
-			about,
-			stop,
-			request: undefined,
-		};
-		this.#leadAsks.set(board, asking);
 		const input: Static<typeof Trouble.input> = {
 			...NOTHING_ASKED,
 			board,
@@ -1251,8 +1254,11 @@ class Engine {
 		// One still open from before a restart is the same request; one that was settled is asked anew.
 		const asks = (desk.asks ?? 0) + (desk.about === about ? 0 : 1);
 		const request = await this.#raise(session, Trouble.name, input, `lead:${asks}`, root);
-		asking.request = request;
 		await store.setDesk({ board, card: LEAD, change: { asks, about } }, root);
+		// A failed raise must not suppress the next attempt. Lead checks run serially.
+		open?.stop.abort();
+		const stop = new AbortController();
+		this.#leadAsks.set(board, { about, stop, request });
 		let declined = false;
 		void this.#asServer(
 			async (server) => {
@@ -1719,7 +1725,6 @@ class Engine {
 				await this.#asServer((root) => this.#nameLeads(root), this.#life);
 				await this.#asServer((root) => this.#leads(root), this.#life);
 				await this.#asServer((root) => this.#unsaved(root), this.#life);
-				await this.#asServer((root) => this.#askPeople(root), this.#life);
 				if (Date.now() - swept > 60 * 60 * 1000) {
 					swept = Date.now();
 					await this.#asServer(async (root) => {
@@ -1779,6 +1784,7 @@ class Engine {
 
 	async #look(root: Root): Promise<void> {
 		await this.#whereabouts(root);
+		this.#askPeople();
 		this.#count();
 		const rows = this.#cards.filter(
 			(row) => row.body.session !== null && !row.body.archived && row.body.stage !== "done",

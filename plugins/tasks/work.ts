@@ -29,6 +29,8 @@ import {
 	startWords,
 	subtaskColumnOf,
 	subtasksOf,
+	taskStart,
+	untouched,
 	wholeText,
 } from "./facts.ts";
 import { messages } from "./messages.ts";
@@ -67,8 +69,6 @@ export async function open(task: WorkspaceId, ctx: Root) {
 }
 
 export const isOpen = (card: Card) => !isDone(card) && !isAbandoned(card);
-/** Not begun by anyone: nothing of it could be lost or landed. */
-export const untouched = (card: Card) => checklistItem(card) && !card.assignee;
 
 export function assignment(card: Card, solo: Card["session"] | undefined, active: ReadonlySet<string>) {
 	const assignee = card.session ?? card.assignee ?? (checklistItem(card) ? solo : undefined);
@@ -182,7 +182,8 @@ async function beginOnce(
 	const store = await root.get(TaskStore, {});
 	const { write, read, settings, now, info } = await open(task, root);
 	const desk = now.desks.find((each) => each.card === LEAD);
-	if (isStarted(now)) {
+	const state = taskStart(now);
+	if (state === "started") {
 		const session =
 			now.orchestrator.session ??
 			checklistOwner(now) ??
@@ -190,8 +191,10 @@ async function beginOnce(
 			null;
 		return { session, waitsFor: [], alone: false, existing: true };
 	}
-	if (now.cards.some((card) => !card.archived && !untouched(card)))
-		throw invalid("args", "tasks: It has started already.", { message: messages.message("errorStarted") });
+	if (state === "reserved")
+		throw invalid("args", "tasks: Existing assignments or queued work prevent a whole-task start.", {
+			message: messages.message("errorStarted"),
+		});
 	const blockers = await blockersOf(task, root);
 	if (blockers.length > 0) {
 		if (!(await store.tracked({ task }, root)).told) await store.track({ task, told }, root);

@@ -40,6 +40,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type BoardId, BoardKind, type Card, type CardId, FIRST_CONFIG, type NewCard } from "../contract.ts";
+import { BoardStore, changeCard } from "../server/store.ts";
 import { currentCard } from "../shared/cards.ts";
 import { cardSection } from "../shared/prompt.ts";
 import { NS, setupCopy, turnOn } from "./script.ts";
@@ -1146,31 +1147,55 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	});
 });
 
-it("gives each subtask a session at once, named after what it waits for, and works in that one", async () => {
+it("creates sessions only for requested starts, even on a board without a lead", async () => {
 	await script([turn(`await ${NS}finish({ board, card: mine.id, summary: "Done" }); return 1;`), "Over."]);
-	const names = async (ctx: Root) =>
-		(await until((await ctx.get(Workspace, { workspace: project })).children, () => true, ctx)).rows
-			.map((row) => row.name)
-			.sort();
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
 		const [one, two] = await write.create({ cards: [plain("One"), plain("Two", { blockedBy: ["#1"] })] }, ctx);
-		const seats = await until(
-			read.desks,
-			(now) => now.filter((desk) => desk.seat).length === 2,
-			within("the sessions", ctx),
-		);
-		assert.deepEqual(await names(ctx), ["One", "Two · after One"]);
 		await write.start({ card: one! }, ctx);
 		const done = await waitCard(one!, (card) => card.stage === "done" && card.job === null, "the first");
-		assert.equal(done.session, seats.find((desk) => desk.card === one)!.seat);
-		for (let i = 0; i < 50 && (await names(ctx)).includes("Two · after One"); i++)
-			await new Promise((resolve) => setTimeout(resolve, 200));
-		assert.deepEqual(await names(ctx), ["One", "Two"]);
-		await write.move({ card: two!, status: "abandoned", before: "" }, ctx);
-		for (let i = 0; i < 50 && (await names(ctx)).length > 1; i++)
-			await new Promise((resolve) => setTimeout(resolve, 200));
-		assert.deepEqual(await names(ctx), ["One"]);
+		assert.ok(done.session);
+		const children = (await ctx.get(Workspace, { workspace: project })).children;
+		assert.deepEqual(
+			(await until(children, () => true, ctx)).rows.map((r) => r.name),
+			["One"],
+		);
+		assert.ok(!(await until(read.desks, () => true, ctx)).some((d) => d.card === two && d.seat));
+		await write.start({ card: two! }, ctx);
+		const next = await waitCard(two!, (c) => c.stage === "done", "the second");
+		assert.ok(next.session && next.session !== done.session);
+	});
+});
+
+it("delivers unrelated Inbox requests while another session is archived and retries on restore", async () => {
+	await script([
+		callAnswer("codemode", { code: `return await ${NS}wait_for({reason:"evidence",text:"Waiting"});` }),
+		"Waiting.",
+	]);
+	await as(owner, async (ctx) => {
+		const { write } = await held(ctx);
+		const ids = await write.create({ cards: [plain("Old", { begin: "now" }), plain("Live", { begin: "now" })] }, ctx);
+		const [old] = await Promise.all(
+			ids.map((id) => waitCard(id, (c) => c.rest === "evidence" && c.run === "idle", "parked")),
+		);
+		const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move")!;
+		const workspace = old!.session!;
+		await move.archiveWorkspace({ workspace, archived: true }, ctx);
+		await t.host.root(async (root) => {
+			const store = await root.get(BoardStore, {});
+			for (const card of ids)
+				await changeCard(
+					store,
+					{ board, card },
+					({ body }) => ({ body: { problem: { kind: "stalled", text: `Check ${body.title}` } } }),
+					root,
+				);
+		}, context);
+		const live = await asked(ctx, /Check Live/);
+		assert.equal((await waiting(ctx)).length, 1);
+		await move.archiveWorkspace({ workspace, archived: false }, ctx);
+		await asked(ctx, /Check Old/);
+		assert.equal((await waiting(ctx)).filter((r) => r.request === live.request).length, 1);
 	});
 });
 
