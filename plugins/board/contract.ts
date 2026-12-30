@@ -30,7 +30,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
-import { Artifact, AskInput } from "../inbox/contract.ts";
+import { Artifact, AskInput, AskInputV1 } from "../inbox/contract.ts";
 import { messages } from "./messages.ts";
 import { boardPlugin } from "./plugin.ts";
 
@@ -397,7 +397,7 @@ export type Note = Static<typeof Note>;
  * What a card has beside itself (this lab's addition): who looks at it first, the model its agent gets, and its pull
  * request's state. A card of an active run is its orchestrator's to judge until it is `handed` to people.
  */
-export const Desk = obj({
+const deskV1 = {
 	card: CardId,
 	/** The orchestrator, or the board in its place, passed what the card asks now on to people. */
 	handed: bool(),
@@ -419,14 +419,13 @@ export const Desk = obj({
 	changed: opt(str({ max: 160 })),
 	tests: opt(str({ max: 120 })),
 	/** What its agent asks and nobody answered yet. */
-	ask: opt(nullable(AskInput)),
+	ask: opt(nullable(AskInputV1)),
 	/** Its session while it hasn't started: it shows in the sidebar from the beginning. */
 	seat: opt(nullable(SessionId)),
 	/** The name its session has. */
 	named: opt(str({ max: 200 })),
 	/** Whether its pull request shows what it offers now; and how often red checks sent it back without a person. */
 	offered: opt(bool()),
-	offeredReview: opt(str()),
 	redone: opt(int({ min: 0 })),
 	/** Of a chat that takes its whole task on: whether its uncommitted changes come along to its worktree. */
 	carry: opt(oneOf("ask", "take", "leave")),
@@ -436,7 +435,9 @@ export const Desk = obj({
 	/** How many requests it raised so far, and what the open one is about. */
 	asks: opt(int({ min: 0 })),
 	about: opt(str({ max: 400 })),
-});
+};
+export const DeskV1 = obj(deskV1);
+export const Desk = obj({ ...deskV1, ask: opt(nullable(AskInput)), offeredReview: opt(str()) });
 export type Desk = Static<typeof Desk>;
 export const NO_DESK = {
 	handed: false,
@@ -663,7 +664,7 @@ const BoardKindV4 = BoardKindV3.evolve((e) =>
 /** A board: one per workspace, held by every session below it. Version 5 is this lab's: see `Desk`. */
 const BoardKindV5 = BoardKindV4.evolve((e) =>
 	e
-		.addState("desks", arr(Desk))
+		.addState("desks", arr(DeskV1))
 		/** How many agents work at once over all boards of the Pi. */
 		.addState("atOnceAll", int({ min: 1, max: AT_ONCE_MAX }))
 		.addMethod("setAtOnceAll", obj({ atOnce: int({ min: 1, max: AT_ONCE_MAX }) }), nul())
@@ -675,7 +676,7 @@ const BoardKindV5 = BoardKindV4.evolve((e) =>
 		/** Starts the task with its chat alone, as its one subtask. */
 		.addMethod("adopt", obj({ title: Title, description: Text }), CardId)
 		/** A card's agent asks: its lead first, people where it has none or the lead passes it on. */
-		.addMethod("ask", obj({ card: CardId, ask: AskInput }), nul())
+		.addMethod("ask", obj({ card: CardId, ask: AskInputV1 }), nul())
 		/** The orchestrator's: passes a card it judged on to people. The board then asks them. */
 		.addMethod("handOver", obj({ card: CardId, note: str({ max: 8_000 }) }), nul())
 		.addMethod("setModel", obj({ card: CardId, model: str({ max: 200 }), thinking: str({ max: 40 }) }), nul())
@@ -811,6 +812,8 @@ const approval = { ...one, review: opt(str()) };
 export const BoardKind = BoardKindV8.evolve((e) =>
 	e
 		.state("cards", arr(Card))
+		.state("desks", arr(Desk))
+		.args("ask", obj({ card: CardId, ask: AskInput }))
 		.args("land", obj(approval))
 		.args("landFor", obj(approval))
 		.args("move", obj({ ...approval, status: str(), before: str() })),
@@ -854,26 +857,35 @@ export const Review = boardPlugin.request("review", {
 });
 
 /** Anything else a card or its lead needs a person for: a question passed on, a failure retries didn't help. */
+const troubleInput = obj({
+	board: BoardId,
+	/** `""`: the lead's own. */
+	card: str({ max: 60 }),
+	place: WorkspaceId,
+	title: str({ min: 1, max: 200 }),
+	line: Line,
+	artifact: opt(Artifact),
+	options: arr(str({ min: 1, max: 60 }), { max: 4 }),
+	recommended: nullable(int({ min: 0 })),
+	because: str({ max: 200 }),
+	more: str({ max: 30_000 }),
+	/** Whether trying again makes sense, and whether words reach an agent. */
+	again: bool(),
+	words: bool(),
+});
+const troubleAnswer = union([
+	obj({ again: lit(true) }),
+	obj({ again: lit(false), text: str({ min: 1, max: 20_000 }) }),
+]);
 export const Trouble = boardPlugin.request("trouble", {
 	...asked,
-	version: 1,
-	input: obj({
-		board: BoardId,
-		/** `""`: the lead's own. */
-		card: str({ max: 60 }),
-		place: WorkspaceId,
-		title: str({ min: 1, max: 200 }),
-		line: Line,
-		artifact: opt(Artifact),
-		options: arr(str({ min: 1, max: 60 }), { max: 4 }),
-		recommended: nullable(int({ min: 0 })),
-		because: str({ max: 200 }),
-		more: str({ max: 30_000 }),
-		/** Whether trying again makes sense, and whether words reach an agent. */
-		again: bool(),
-		words: bool(),
-	}),
-	answer: union([obj({ again: lit(true) }), obj({ again: lit(false), text: str({ min: 1, max: 20_000 }) })]),
+	version: 2,
+	input: troubleInput,
+	answer: troubleAnswer,
+	migrate: {
+		input: (old) => old as Static<typeof troubleInput>,
+		answer: (old) => old as Static<typeof troubleAnswer>,
+	},
 	title: messages.message("troubleTitle"),
 	describe: ({ line }) => plain(line),
 });
