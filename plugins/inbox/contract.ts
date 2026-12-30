@@ -12,13 +12,7 @@ export const Artifact = obj({
 	test: opt(obj({ steps: arr(str({ min: 1, max: 240 }), { min: 1, max: 8 }), expected: str({ min: 1, max: 500 }) })),
 });
 export type Artifact = Static<typeof Artifact>;
-export const AskFields = {
-	artifact: opt(
-		described(
-			Artifact,
-			"For a decision or physical test, link the document and evidence here. Include test steps and expected result for observations. The reply is not code approval.",
-		),
-	),
+const askV1 = {
 	question: described(
 		str({ min: 1, max: 160 }),
 		"One line that can be answered without reading anything else. Don't list the options in it. At most 160 characters.",
@@ -39,6 +33,16 @@ export const AskFields = {
 			"Background in Markdown, folded away. Never the options again. At most 3000 characters.",
 		),
 	),
+};
+export const AskInputV1 = obj(askV1);
+export const AskFields = {
+	artifact: opt(
+		described(
+			Artifact,
+			"For a decision or physical test, link the document and evidence here. Include test steps and expected result for observations. The reply is not code approval.",
+		),
+	),
+	...askV1,
 };
 export const AskInput = obj(AskFields);
 export type AskInput = Static<typeof AskInput>;
@@ -79,7 +83,8 @@ export function faultOf({ artifact, question, options = [], recommended, more = 
 
 /** An agent's question to the people of its session. Its answer comes back into the conversation. */
 export const Ask = inboxPlugin.request("ask", {
-	version: 1,
+	version: 2,
+	migrate: { input: (old) => old as AskInput, answer: (old) => old as Static<typeof AskAnswer> },
 	input: AskInput,
 	answer: AskAnswer,
 	answeredBy: { atLeast: participant },

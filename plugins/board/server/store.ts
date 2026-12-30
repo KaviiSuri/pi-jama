@@ -47,6 +47,7 @@ import {
 	ChangeCount,
 	Config,
 	Desk,
+	DeskV1,
 	Entry,
 	FIRST_STATUSES,
 	NO_DESK,
@@ -381,11 +382,13 @@ const Notes = boardPlugin.table("notes", {
 	key: ["board", "card", "id"],
 });
 
-const Desks = boardPlugin.table("desks", {
+const DesksV1 = boardPlugin.table("desks", {
 	version: 1,
-	columns: { board: BoardId, card: str(), body: json(Desk, { version: 1 }) },
+	columns: { board: BoardId, card: str(), body: json(DeskV1, { version: 1 }) },
 	key: ["board", "card"],
 });
+
+const Desks = evolveTable(DesksV1, (t) => t.json("body", json(Desk, { version: 2, migrate: (old) => old as Desk })));
 
 export const NO_ORCHESTRATOR: Orchestrator = { session: null, by: null, guide: "" };
 
