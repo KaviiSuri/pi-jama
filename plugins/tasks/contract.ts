@@ -14,6 +14,7 @@ import {
 	opt,
 	Pi,
 	Server,
+	Session,
 	SessionId,
 	type Static,
 	str,
@@ -286,3 +287,11 @@ export const SWITCHES = [
 	"start",
 ] as const;
 export const TaskTools = tasksPlugin.thing("tools", { ...toolSwitches(SWITCHES, "Task tools"), version: 2 });
+
+export const Updates = tasksPlugin.remote("updates", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: { deliver: method(obj({ id: str(), task: WorkspaceId, name: str(), text: str() })) },
+});

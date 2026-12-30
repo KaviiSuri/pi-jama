@@ -29,6 +29,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	type Tx,
 	uuidv7,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -60,8 +61,9 @@ import {
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { boardPlugin } from "../plugin.ts";
-import { withAbandoned } from "../shared/cards.ts";
+import { LEAD, withAbandoned } from "../shared/cards.ts";
 import { cardResult } from "../shared/orchestrator.ts";
+import { delta, notice, ownerOf, TaskEvent, ticketChange } from "./task-events.ts";
 
 /** What a card keeps that the board's list doesn't show. */
 const innerFields = {
@@ -197,10 +199,18 @@ const DeskChange = obj({
 
 const oneCard = { board: BoardId, card: CardId };
 
+const Events = boardPlugin.table("task-events", {
+	version: 1,
+	columns: { id: str(), event: json(TaskEvent, { version: 1 }) },
+	key: ["id"],
+});
 export const BoardStore = boardPlugin.local("store", {
-	version: 7,
+	version: 8,
 	params: {},
 	members: {
+		owners: method(obj({ task: WorkspaceId }), arr(SessionId)),
+		events: queries(TaskEvent, { all: obj({}) }),
+		ackEvents: method(obj({ ids: arr(str()) })),
 		boards: queries(StoredBoard, { all: obj({}), one: obj({ board: BoardId }) }),
 		cards: queries(StoredCard, { ofBoard: obj({ board: BoardId }), all: obj({}) }),
 		/** Entries on their way to an agent, oldest first. */
@@ -408,8 +418,72 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const notes = self.table(Notes);
 		const desks = self.table(Desks);
 		const limits = self.table(Limits);
+		const events = self.table(Events);
+		const audience = async (tx: Tx, board: BoardId, card?: Card, previous?: Card) => {
+			const owners = new Set<SessionId>();
+			const add = (session?: SessionId | null) => {
+				if (session) owners.add(session);
+			};
+			add(ownerOf(card));
+			add(ownerOf(previous));
+			const lead = await tx.get(desks, { board, card: LEAD });
+			if (lead?.body.begun && !(await tx.get(orchestrators, { board }))?.body.session) add(lead.body.seat);
+			for await (const row of tx.rows(
+				cards,
+				query(Cards).where((r) => eq(r.board, board)),
+			)) {
+				if (!row.body.archived && (!card || row.body.blockedBy.includes(card.id))) add(ownerOf(row.body));
+			}
+			return [...owners];
+		};
+		const emit = async (
+			tx: Tx,
+			board: BoardId,
+			data: object,
+			card?: Card,
+			previous?: Card,
+			direct: SessionId[] = [],
+			supplement = "",
+		) => {
+			const place = await tx.get(boards, { board });
+			if (!place) return;
+			const owners = await audience(tx, board, card, previous);
+			if (card?.stage === "done" && previous?.stage !== "done") {
+				const lead = (await tx.get(orchestrators, { board }))?.body.session;
+				if (lead)
+					for await (const r of tx.rows(
+						runs,
+						query(Runs).where((r) => eq(r.board, board)),
+					))
+						if (r.body.state === "active" && r.body.cards.includes(card.id)) {
+							direct.push(lead);
+							break;
+						}
+			}
+			const event = notice(place.workspace, data, card?.number, owners, direct, supplement);
+			tx.put(events, { id: event.id, event });
+		};
 		const cardRow = ({ session: _session, ...row }: { session: string } & StoredCard): StoredCard => row;
 		return {
+			owners: ({ task }, ctx) =>
+				self.tx(async (tx) => {
+					for await (const row of tx.rows(
+						boards,
+						query(Boards).where((r) => eq(r.workspace, task)),
+					))
+						return audience(tx, row.board);
+					return [];
+				}, ctx),
+			events: self.queries(
+				events,
+				{ map: (r) => r.event, reads: ["event"] },
+				{ all: (_args: Record<string, never>) => query(Events).orderBy((r) => r.id, "asc") },
+			),
+			ackEvents: ({ ids }, ctx) =>
+				self.tx(async (tx) => {
+					for (const id of ids) tx.delete(events, { id });
+					return null;
+				}, ctx),
 			boards: self.queries(
 				boards,
 				{
@@ -488,7 +562,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					const now = (await tx.get(desks, { board, card }))?.body ?? { card, ...NO_DESK };
 					const next = { ...now, ...change };
 					// The same again wakes nobody.
-					if (JSON.stringify(next) !== JSON.stringify(now)) tx.put(desks, { board, card, body: next });
+					if (JSON.stringify(next) !== JSON.stringify(now)) {
+						tx.put(desks, { board, card, body: next });
+						const changed = delta(now, {
+							checks: next.checks,
+							verdict: next.verdict,
+							note: next.note,
+							carry: next.carry,
+							begun: next.begun,
+						});
+						if (Object.keys(changed).length) {
+							const ticket = (await tx.get(cards, { board, card }))?.body;
+							await emit(
+								tx,
+								board,
+								ticket ? { number: ticket.number, title: ticket.title, changed } : changed,
+								ticket,
+							);
+						}
+					}
 					return null;
 				}, ctx),
 			changesOf: (key, ctx) => self.tx(async (tx) => (await tx.get(changes, key))?.body ?? null, ctx),
@@ -631,7 +723,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			setGoal: ({ board, goal }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(boards, { board })) !== undefined) tx.update(boards, { board }, { goal });
+					const old = await tx.get(boards, { board });
+					if (old && old.goal !== goal) {
+						tx.update(boards, { board }, { goal });
+						await emit(tx, board, { spec: goal });
+					}
 					return null;
 				}, ctx),
 			addBoard: ({ board, workspace, owner, location, goal, config }, ctx) =>
@@ -660,12 +756,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					// Only a board that is still there, and never its numbering (`addCards` owns it), its limit (`setAtOnce`) or its goal.
 					const { numbered: _numbered, atOnce: _atOnce, goal: _goal, board, ...rest } = row;
-					if ((await tx.get(boards, { board })) !== undefined) tx.update(boards, { board }, rest);
+					const old = await tx.get(boards, { board });
+					if (old) {
+						tx.update(boards, { board }, rest);
+						const changed = delta(old, { config: rest.config, statuses: rest.statuses });
+						if (Object.keys(changed).length) await emit(tx, board, changed);
+					}
 					return null;
 				}, ctx),
 			setAtOnce: ({ board, atOnce }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(boards, { board })) !== undefined) tx.update(boards, { board }, { atOnce });
+					const old = await tx.get(boards, { board });
+					if (old && old.atOnce !== atOnce) {
+						tx.update(boards, { board }, { atOnce });
+						await emit(tx, board, { atOnce });
+					}
 					return null;
 				}, ctx),
 			removeBoard: ({ board }, ctx) =>
@@ -757,6 +862,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							mine.push(file.file);
 						}
 						const card = withFiles({ ...body, number: numbered }, mine);
+						const change = ticketChange(undefined, { body: card, inner }, []);
+						if (change) await emit(tx, board, change.data, card, undefined, change.direct, change.supplement);
 						tx.put(cards, { board, card: body.id, session: body.session ?? "", rev: 1, body: card, inner });
 					}
 					tx.update(boards, { board }, { numbered });
@@ -775,12 +882,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						tx.update(files, { id }, { card, file: kept });
 						mine.push(kept);
 					}
+					const body = withFiles(next.body, mine);
+					const change = ticketChange(row, { body, inner: next.inner }, added);
+					if (change) await emit(tx, board, change.data, body, row.body, change.direct, change.supplement);
 					tx.put(cards, {
 						board,
 						card,
 						session: next.body.session ?? "",
 						rev: rev + 1,
-						body: withFiles(next.body, mine),
+						body,
 						inner: next.inner,
 					});
 					for (const entry of added)

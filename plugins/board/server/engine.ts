@@ -1804,21 +1804,9 @@ class Engine {
 			const answered = now.answeredAt > row.inner.judged;
 			const { body } = row;
 			if (run === "busy") {
-				// At work again, whatever was wrong before.
-				const cleared = body.problem !== null && ["stalled", "stopped", "agent"].includes(body.problem.kind);
-				if (body.run !== run || body.asking || cleared)
-					this.#once(row, () => ({ body: { run, asking: false, ...(cleared ? { problem: null } : {}) } }));
-				// It went on after asking: answered some other way.
-				if (body.asking)
-					await (await root.get(BoardStore, {})).setDesk(
-						{ board: row.board, card: row.card, change: { ask: null } },
-						root,
-					);
-				if (body.stage === "working" && this.#desks().some((desk) => desk.card === row.card && desk.body.handed))
-					await (await root.get(BoardStore, {})).setDesk(
-						{ board: row.board, card: row.card, change: { handed: false, note: "" } },
-						root,
-					);
+				// A follow-up may be informational or about another assignment. Only an
+				// explicit answer or card action resolves a question, handoff or problem.
+				if (body.run !== run) this.#once(row, () => ({ body: { run } }));
 				continue;
 			}
 			// While a job runs, its end decides what comes next: judged right after it, never on what was before.
@@ -1902,7 +1890,8 @@ class Engine {
 						c.body.dispatchedVersion !== c.body.assignmentVersion &&
 						this.#runs.some((r) => r.board === row.board && r.body.cards.includes(c.card)),
 				);
-				const quiet = asking || inner.waiting || queued || facts.answeredAt <= inner.judged;
+				const quiet =
+					body.problem !== null || asking || inner.waiting || queued || facts.answeredAt <= inner.judged;
 				if (quiet) {
 					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
 					return { body: base, inner: { judged } };
