@@ -1,6 +1,6 @@
 # Skill library
 
-Open **Skill library** in Global. The owner can manage skills on This device. Choose a local Pi project to include its configured folder. This is the project checkout, not a chat's separate worktree.
+Open **Skill library** in Ops. The owner can manage skills on This device. Choose a local Pi project to include its configured folder. This is the project checkout, not a chat's separate worktree.
 
 - **Installed** lists ordinary skill directories with `SKILL.md` in `.pi/skills`, `.agents/skills`, `~/.config/pi/skills` and `~/.agents/skills`, in that order. Shadowing assumes both Skills switches are on. Pi's own Skills settings remain authoritative for mentions and agent access, including nested and linked skills.
 - **New skill** needs a folder name and frontmatter description. Edit the manifest or select a supporting text file. Save before moving or copying. Disable moves the folder to `skills-disabled` beside `skills`. Changes to shared folders affect other agents too.

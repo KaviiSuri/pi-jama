@@ -1,6 +1,6 @@
 # pi-jama
 
-My Pi in the installed Pi Roam app: big changes run as tasks with a lead and subtasks, everything that needs me is in one Inbox, and ordinary chats stay ordinary chats.
+My Pi in the installed Pi Roam app: tasks have one worker unless I ask for delegation, everything that needs me is in one Inbox, and ordinary chats stay ordinary chats.
 
 This checkout is the live plugin source. Edit and commit here, then run `bin/pi-roam apply` for plugin changes or `bin/configure` for instructions. No separate export repo.
 
@@ -21,15 +21,17 @@ It sets up the app's own Pi (`default`, port 8799); sessions and settings that a
 ## How work goes
 
 - **Everything starts in Pi's own composer**, as a plain chat. Beside it are two options: *Worktree* (the chat gets a git worktree and branch of its own) and *Save to Backlog* (kept as a task nobody starts, no model is asked).
-- **A chat grows into a task** when I ask for its spec to be saved, run `/to-spec` or `/to-tickets` in it, or use its ⋯ › *Turn into a task*. It stays the same chat. With subtasks it becomes their lead and is called Lead; without any it does the work itself.
+- **A chat grows into a task** when I ask for its spec to be saved, run `/to-spec` or `/to-tickets` in it, or use its ⋯ › *Turn into a task*. It stays the same chat. One agent owns the task and its checklist. Ask for delegation (`start({split:true})`) to use separate workers.
 - **Nothing starts until I say so**: *Start* on the task's page, or saying "start", "go" or the like in its chat: both are the same action. The chat's turn ends there, and its work comes back to it once it has a worktree.
 - **A task can wait for other tasks**, a subtask for subtasks. What was told to start and waits starts by itself once those are done.
 - **Every project has a board, and so has Global**, for chats and tasks in no project: *Board* in the sidebar, or under the composer. It is there by itself; a project's comes back when it is removed. It has Backlog, Shaped, Running, Needs you, Done, for tasks alone or with every subtask; a task's own board has the same columns. Chats that are no task are cards there too, marked *Chat*: Running, Needs you (a question or failure) or Idle, until I archive them. It is worked out from facts, no model is asked. *Project lead* there is one chat that adds, shapes and tidies tasks and does none of their work.
 - Each task has its own goal, limit, pause and merge rules. Its page shows the spec, then where it stands.
 - **Tasks are the issue tracker for skills** (`to-spec`, `to-tickets`, `triage`, `wayfinder`), whatever a repository's own docs name: `config/tracker.md`.
-- Each subtask gets a session, a git worktree in `../<repo>.subtasks` and, where the repository is on GitHub, a pull request; elsewhere it merges locally. I see it once its checks are through and the lead has looked at it. Red checks go back to the agent by themselves, twice. **Approve merges it.**
+- Each delegated subtask gets a session, a git worktree in `../<repo>.subtasks` and, where the repository is on GitHub, a pull request; elsewhere it merges locally. Questions and reviews go straight to Inbox. The lead receives one summary when the run ends. Red checks go back to the agent by themselves, twice. **Approve merges it.**
 - At most 3 agents per task and 6 over all tasks work at once (task settings). Leads don't count.
 - A finished task is archived as one. A new task takes the settings of the project's newest one.
+
+Workers can park with `wait_for` (paused or waiting for evidence) without opening a request. A message from the person can resume the work. Dismissing a board request does not restart the worker.
 
 ## What reaches the Inbox
 
@@ -39,11 +41,11 @@ Use the sidebar menu, chat controls or board card to mark an answer unread again
 
 Snoozed chats leave the active sidebar, including Pinned. Expand *Snoozed* above Archive to see them in wake order. Use a row’s ⋯ menu to change the time or unsnooze. Chats return unread at the chosen time. A new answer ends the snooze early. *Mark all read* clears only the visible unread answers, not requests or snoozes.
 
-Questions, reviews, failures that three retries didn't fix, work the lead didn't look at after two reminders, and a task in which nothing can move. Agents can only ask in one line, with up to four short options and one of them recommended; the tool refuses anything else.
+Questions, reviews, failures that three retries didn't fix, and a task in which nothing can move. Agents can only ask in one line, with up to four short options and one of them recommended; the tool refuses anything else.
 
 ## Complaints
 
-Every agent can say what in this setup got it stuck, confused it or was missing (`kavii__complaints__tools__complain`); it doesn't wait for an answer. *Complaints* in the sidebar counts them together by what they are about, what most chats ran into first, with links to those chats. *Mark as fixed* closes what I have seen; one that comes in later says that it came back. In any chat, "look at the complaints" lets an agent read them, and mark them once their cause is gone. The tool can be switched off for a place, and its lines in the prompt go with it.
+Agents can report setup problems with `kavii__complaints__triage__complain` without access to Ops. The reports share one store. Put **Complaint box** in Ops to give its agents the read and resolve tools. **Complaints** groups reports by subject and links back to the chats. *Mark as fixed* closes only the reports already seen. The Complaints and Skill library pages are movable: on a new Pi, make them with the respective dashboard tools in the workspace you choose.
 
 ## What is here
 
@@ -57,13 +59,13 @@ Every agent can say what in this setup got it stuck, confused it or was missing 
 | `plugins/inbox` | The Inbox row and Home tile, short questions, and bringing answers back to the agent |
 | `plugins/complaints` | The complaint box: a tool for every agent, a few lines in its prompt that say when to use it, and the *Complaints* page in the sidebar |
 | `plugins/look` | Tokyo Night and Haze |
-| `derived/` | The task board: our changes to Kanbanestrator, see below |
+| [`plugins/board`](plugins/board) | Task board, agents and diff viewer |
 | `vendor.txt` | Single folders of other people's plugins, pinned: generative UI, worktrees for chats, Mac alerts, annotations, secrets, archive suggestions, chat names, Ardia, pull requests, Neovim |
-| `plugins.txt` | Whole plugin repositories, pinned: Claude through the Claude Code sign-in; Automations |
+| `plugins.txt` | Whole plugin repositories, pinned: Claude through the Claude Code sign-in |
 | `config/where.md`, `tracker.md` | What every agent is told besides my global `AGENTS.md`; how skills use Tasks |
 | `config/hooks` | Setup scripts for new worktrees, see below |
 
-Git ignores `derived/board`, `vendor` and `local`; `setup` fetches the first two. Sign-ins, data and logs are in `~/Library`, never here.
+Git ignores `vendor` and `local`; `setup` fetches external plugins. Sign-ins, data and logs are in `~/Library`, never here.
 
 ## Setup scripts for new worktrees
 
@@ -75,11 +77,9 @@ It uses the dispatcher of [bb-plugin-worktree-setup](https://github.com/KaviiSur
 
 A project's ⋯ › *Clean up worktrees…* lists the worktrees Pi Roam made, for chats and subtasks, in every project. Whoever makes one leaves a note in git's own folder for it (`lib/worktree-mark.ts`); without that note it is never listed, so BB's and those made by hand can't be removed here. Safe means nothing uncommitted, every commit on a remote or in the main branch, no ignored file that differs from the main checkout's, and no chat in it. Anything else asks by name for what would be lost. Branches stay. A branch that was squash-merged counts as not pushed once GitHub deleted it.
 
-## The task board isn't ours
+## Task board
 
-The installer fetches [Kanbanestrator](https://github.com/mitsuhiko/pi-kanban-orchestrator) by Armin Ronacher at `08610b4`. The upstream repository has no redistribution license. This repo does not include the checkout or a conventional patch. `derived/edits.json` records edit positions and inserted lines; `derived/removed.txt` lists files to remove. `bin/board get` verifies the reconstructed Git tree before installing it. Tasks and Pulls depend on this board.
-
-Work on it in `derived/board` (a clone of its own), commit there, then `bin/board save`.
+Edit `plugins/board` directly. It is part of this repository, based on [Kanbanestrator](https://github.com/mitsuhiko/pi-kanban-orchestrator/tree/08610b4941c2c4698ab8ecd8c06512c44f0277ad) by Armin Ronacher. The same commit can change the board and Tasks. No separate checkout or generation step is needed.
 
 ## What was checked in the outside plugins
 
@@ -95,14 +95,16 @@ Work on it in `derived/board` (a clone of its own), commit there, then `bin/boar
 | [Auto title](https://github.com/narumiruna/pi-roam-plugins) (MIT) | all | One model request after each reply. Our prompt keeps the title unless an unrelated topic makes it misleading. with the chat's own model. Only replaces the first-message name or one it gave. The board reads that name, so a chat it named still becomes Lead |
 | [Ardia](https://github.com/dbachelder/pi-roam-ardia) (MIT) | how it runs programs, who is let in, the live socket, the agent's tools | Drives a real, signed-in tab through the `ardia` command. Only a person can pick the tab; only the owner's own sessions get it. *Pause Pi* keeps the agent off, reading included. It asks before buying or sending only because it is told to |
 | [Pull requests](https://github.com/Yoliani/pi-roam-stack) (MIT) | its GitHub calls, linking, Watch, the parts on the page | Reads GitHub through `gh`, never writes. Used without `web.tsx`: `plugins/pulls` puts it in chats only, as the board does this work in tasks |
-| [Automation](https://github.com/badlogic/pi-roam-automation) (MIT) by Mario Zechner | all but its texts and tests | An automation is a thing in a session and wakes that session's agent, on a timer (at least 15 minutes apart) or once; a reminder is a one-off. No network, programs or files, only its own table. An agent makes one without asking, in its own session alone, at most 20 there |
+| [SuperDAO Automations](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins/tree/main/automations) (MIT) | pinned in `setup` under `local/t3` | Schedules, webhooks and watched folders can start a fresh session or reuse one. Only the automations folder is installed. |
 | [Neovim](https://github.com/LittleJianCH/pi-nvim) (**no license**) | server, processes, config sync, its build script | Personal use only, never published; it is in `vendor/`, outside git. Runs `nvim --embed` with `~/.config/nvim` as it is. *Sync config* writes to `~/.config/pi-nvim` on the machine picked, only when pressed. Quit it before updating plugins: that ends the process |
 
 ## Changing things
 
 ```sh
 bin/pi-roam apply                         # after editing a plugin
-cd plugins/tasks && npx tsc -p . && node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit test/*.test.ts
+cd plugins/tasks && npx tsc -p . && node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit test/*.test.ts
 ```
+
+Keep the timeout: page waits have no deadline of their own, and only a test that times out names the wait it stopped in.
 
 Use `mise exec --` in front of `npx` and `node`. A stored table or a contract that a Pi has seen can't be edited in place ("a history edited in place"): add a version, or `bin/delete` a Pi that holds nothing.

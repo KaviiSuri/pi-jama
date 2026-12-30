@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { Library } from "./contract.ts";
+import { OwnMemory } from "./own.ts";
 
 test("agent saves and recalls, owner edits and deletes", async (t) => {
 	const plugins = [import.meta.dirname];
@@ -172,6 +173,12 @@ for (const inherited of [true, false])
 			);
 			const other = await server.client(guest, context);
 			await assert.rejects(other.root(async (ctx) => (await ctx.get(Library, {})).history({ id }, ctx), context));
+			await assert.rejects(
+				other.root(
+					async (ctx) => (await ctx.get(OwnMemory, {})).tryOut({ text: "private", note: "" }, ctx),
+					context,
+				),
+			);
 			const result = await call(`const results=[];for(const run of [
 ()=>${ns}search({query:""}),
 ()=>${ns}read({id:"${id}"}),
@@ -204,3 +211,84 @@ return results`);
 			}
 		},
 	);
+
+test("owner remote changes the same vault agents see; stale edits fail, undo reopens a decision", async (t) => {
+	const plugins = [import.meta.dirname];
+	const server = await testServer({ plugins }, context);
+	t.after(() => server.close(context));
+	const client = await server.client(await owner(server, context), context);
+	await client.root(async (ctx) => {
+		const page = await ctx.get(OwnMemory, {});
+		const library = await ctx.get(Library, {});
+		const line = { file: "About me.md", head: "## Notes", text: "Use local time" };
+		const result = await page.add(line, ctx);
+		assert.equal(result.kind, "done", result.why);
+		assert.equal(
+			(await page.change({ ...line, key: result.change, to: "Use UTC", details: "Include offsets" }, ctx)).kind,
+			"done",
+		);
+		assert.equal((await page.forget({ ...line, key: result.change }, ctx)).kind, "failed");
+		const [hit] = await library.list({ project: "", query: "offsets", offset: 0 }, ctx);
+		assert.equal(hit?.summary, "Use UTC");
+		const conflict = await page.add({ ...line, text: "Use UTC" }, ctx);
+		assert.equal(conflict.kind, "failed");
+		const key = `${hit.id}_${hit.revision}`;
+		assert.equal((await page.confirm({ ...line, key }, ctx)).kind, "failed");
+		await assert.rejects(library.remove({ id: hit.id, revision: hit.revision }, ctx));
+		const answer = await page.settle(
+			{ question: `${hit.id}_${hit.revision}`, pick: "own", text: "Show both clocks" },
+			ctx,
+		);
+		assert.equal(answer.kind, "done", answer.why);
+		assert.equal((await page.undo({ change: answer.change }, ctx)).kind, "done");
+		assert.equal((await page.settle({ question: `${hit.id}_4`, pick: "first", text: "" }, ctx)).kind, "done");
+		const archive = await page.forget({ ...line, key: `${hit.id}_5` }, ctx);
+		assert.equal(archive.kind, "done");
+		const versions = await library.history({ id: hit.id }, ctx);
+		assert.equal(versions.length, 6);
+		assert.ok(versions[0].archived);
+		await library.remove({ id: hit.id, revision: 6 }, ctx);
+		assert.deepEqual(await library.history({ id: hit.id }, ctx), []);
+		assert.equal((await page.undo({ change: archive.change }, ctx)).kind, "failed");
+	}, context);
+});
+
+test("a disputed topic stays out of the worker prompt, direct read and history until corrected", async (t) => {
+	const plugins = [import.meta.dirname];
+	const server = await testServer({ plugins: [...plugins, TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	const client = await server.client(await owner(server, context), context);
+	const h = await testHarness(server, { plugins }, context);
+	t.after(() => h.close(context));
+	const call = async (expression: string) => {
+		const code = `try{return await tools.kavii__memory__tools__${expression}}catch(e){return String(e)}`;
+		h.respond([
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Done.")]),
+		]);
+		await h.ask("Check the runtime.", context);
+		return h.results().at(-1)!.text;
+	};
+	assert.match(await call(`remember({scope:'global',topic:'node',summary:'Node 18',details:''})`), /Node 18/);
+	assert.match(
+		await call(`remember({scope:'global',topic:'node',summary:'Node 26',details:''})`),
+		/Queued for owner review/,
+	);
+	const id = await client.root(async (ctx) => {
+		const library = await ctx.get(Library, {});
+		return (await library.list({ project: "", query: "node", offset: 0 }, ctx))[0].id;
+	}, context);
+	for (const tool of ["read", "history"]) {
+		const result = await call(`${tool}({id:'${id}'})`);
+		assert.match(result, /Unresolved conflict/);
+		assert.doesNotMatch(result, /Node 18|Node 26/);
+		assert.doesNotMatch(JSON.stringify([...h.sections()]), /Node 18|Node 26/);
+	}
+	assert.match(
+		await call(
+			`update({scope:'global',id:'${id}',revision:1,summary:'Node 26',details:'',reason:'Explicit correction'})`,
+		),
+		/Node 26/,
+	);
+	assert.match(await call(`read({id:'${id}'})`), /Node 26/);
+});

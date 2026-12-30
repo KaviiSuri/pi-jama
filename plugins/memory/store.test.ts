@@ -76,7 +76,7 @@ test("same topic is scoped, replay is idempotent, agent revisions preserve prove
 	assert.deepEqual(s.learn("mint", { ...args, summary: " Use  BUN " }, "two"), first);
 	assert.throws(() => s.learn("mint", { ...args, summary: "Use npm" }, "two"), /Read and update/);
 	assert.notEqual(s.learn("tea", args, "two").id, first.id);
-	assert.deepEqual(s.list("mint", "integration"), [first]);
+	assert.deepEqual(s.list("mint", "integration"), []); // withheld until resolved
 	const patch = {
 		...args,
 		id: first.id,
@@ -161,7 +161,7 @@ test("one catalog budget, pinned before project before global, overflow is discl
 	assert.match(full, /Showing \d+ of 124/);
 	assert.match(full, /First pinned/);
 });
-test("only successful full reads bump usage and rank, without touching revisions or FTS", (t) => {
+test("only successful full reads bump usage, never rank, without touching revisions or FTS", (t) => {
 	const s = new Store(":memory:");
 	t.after(() => s.db.close());
 	const a = s.learn("mint", { scope: "project", summary: "First note", details: "alpha", topic: "a" }, "one");
@@ -171,14 +171,14 @@ test("only successful full reads bump usage and rank, without touching revisions
 	s.list("mint", "alpha");
 	assert.throws(() => s.access("tea", a.id));
 	assert.deepEqual(counts(), []);
-	s.access("mint", b.id);
-	s.access("mint", b.id);
+	s.access("mint", a.id);
+	s.access("mint", a.id);
 	assert.equal(counts()[0].access_count, 2);
 	assert.ok(Number(counts()[0].last_accessed_at) >= b.updated);
 	assert.ok(s.prompt("mint").indexOf(b.id) < s.prompt("mint").indexOf(a.id));
 	assert.deepEqual(s.list("mint", "beta"), [b]);
 	assert.equal(s.history(b.id).length, 1);
-	s.remove(b.id, 1);
+	s.remove(a.id, 1);
 	assert.deepEqual(counts(), []);
 });
 test("agent history only follows active scope and agents cannot remove pins", (t) => {

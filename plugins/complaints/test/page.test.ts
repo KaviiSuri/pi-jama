@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { openPage, owner, TEST_MODEL_PROVIDER, testHarness } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
+import { ComplaintsPage } from "../contract.ts";
 
 const ROOT = await setupCopy();
 const SHOTS = process.env.SHOTS;
@@ -41,9 +43,23 @@ it("shows complaints to the owner, most serious first, and lets them mark one as
 		context,
 	);
 	try {
+		await page.server.host.root(async (ctx) => {
+			const things = await ctx.get(Things, {});
+			await makeThing(
+				things,
+				ComplaintsPage,
+				{
+					workspace: await things.pi({}, ctx),
+					name: "Complaints",
+					input: {},
+					by: { kind: "person", person: await things.owner({}, ctx) },
+				},
+				ctx,
+			);
+		}, context);
 		const h = await testHarness(page.server, { plugins: [ROOT] }, context);
 		try {
-			const code = `for (const each of ${JSON.stringify(COMPLAINTS)}) await tools.kavii__complaints__tools__complain(each);`;
+			const code = `for (const each of ${JSON.stringify(COMPLAINTS)}) await tools.kavii__complaints__triage__complain(each);`;
 			h.respond([
 				fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("Done.")]),
@@ -54,7 +70,7 @@ it("shows complaints to the owner, most serious first, and lets them mark one as
 				if (SHOTS !== undefined) await browser.screenshot(`${SHOTS}/${name}.png`);
 			};
 			await page.open("/");
-			const tile = `[...document.querySelectorAll("a")].find((each) => each.textContent.includes("Complaints (2)"))`;
+			const tile = `[...document.querySelectorAll("a, button")].find((each) => each.textContent.includes("Complaints (2)"))`;
 			await browser.wait(tile);
 			await shot("home");
 			await browser.evaluate(`${tile}.click()`);

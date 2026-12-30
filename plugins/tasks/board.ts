@@ -1,7 +1,7 @@
 // How the page holds a task's board.
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { useThing, useThings } from "@earendil-works/pi-roam/v1/web";
-import { type BoardId, BoardKind } from "../../derived/board/contract.ts";
+import { type BoardId, BoardKind } from "../board/contract.ts";
 
 /** The board of task `workspace`; `undefined` until it is known. */
 export function useBoardOf(workspace: WorkspaceId): BoardId | undefined {

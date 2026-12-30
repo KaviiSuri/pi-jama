@@ -8,17 +8,8 @@ import {
 	type Desk,
 	SHAPED,
 	type Status,
-} from "../../derived/board/contract.ts";
-import {
-	asksNow,
-	isAbandoned,
-	isDone,
-	judgedFirst,
-	LEAD,
-	markOf,
-	needsPeople,
-	shownIn,
-} from "../../derived/board/shared/cards.ts";
+} from "../board/contract.ts";
+import { isAbandoned, isDone, LEAD, markOf, needsPeople, shownIn } from "../board/shared/cards.ts";
 import type { Comment, Tracked } from "./contract.ts";
 
 export type State =
@@ -63,11 +54,11 @@ export function subtasksOf(now: BoardNow): Subtask[] {
 	const live = now.cards.filter((card) => !card.archived);
 	const byId = new Map<CardId, Card>(now.cards.map((card) => [card.id, card]));
 	const desks = new Map(now.desks.map((desk) => [desk.card, desk]));
-	const first = judgedFirst(now);
+
 	const stateOf = (card: Card): State => {
 		if (isDone(card) && card.problem === null) return "done";
 		if (isAbandoned(card)) return "abandoned";
-		if (first.has(card.id) && asksNow(card)) return "checking";
+		if (card.rest && card.stage === "working" && !card.problem) return "waits";
 		if (card.problem !== null) return card.problem.kind === "stopped" ? "stopped" : "trouble";
 		if (card.asking) return "asking";
 		if (card.job?.kind === "pr") return "pr";
@@ -86,7 +77,7 @@ export function subtasksOf(now: BoardNow): Subtask[] {
 				const other = byId.get(id);
 				return other === undefined || isDone(other) ? [] : [other.title];
 			}),
-			yours: needsPeople(card) && !first.has(card.id),
+			yours: needsPeople(card),
 			session: card.session ?? desks.get(card.id)?.seat ?? null,
 			desk: desks.get(card.id),
 		}));
@@ -120,6 +111,10 @@ export function countsOf(subtasks: readonly Subtask[]): Counts {
 		yours: live.filter((each) => each.yours).length,
 	};
 }
+
+/** Checklist items are part of the solo worker's assignment, not available for a second claim. */
+export const checklistOwner = (now: BoardNow) =>
+	now.orchestrator.session === null ? now.desks.find((d) => d.card === LEAD && d.begun)?.seat : undefined;
 
 /** Whether nothing of a task is left to do. */
 export const isOver = (counts: Counts): boolean => counts.all > 0 && counts.done === counts.all;
@@ -174,8 +169,8 @@ export function columnOf(now: BoardNow, tracked: Tracked, asks: number): Column 
 }
 
 /** Where a subtask stands: its column on its task's own board, whose names people may change. */
-export function subtaskColumnOf(now: BoardNow, card: Card, statuses: readonly Status[]): Column {
-	const id = shownIn(card, statuses, judgedFirst(now));
+export function subtaskColumnOf(card: Card, statuses: readonly Status[]): Column {
+	const id = shownIn(card, statuses);
 	if (id === SHAPED) return "shaped";
 	if (id === ABANDONED) return "abandoned";
 	const stage = statuses.find((status) => status.id === id)?.stage ?? card.stage;

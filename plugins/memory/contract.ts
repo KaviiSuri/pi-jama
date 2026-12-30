@@ -6,7 +6,6 @@ import {
 	obj,
 	oneOf,
 	opt,
-	plugin,
 	Server,
 	SessionId,
 	type Static,
@@ -14,7 +13,8 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
-export const memory = plugin("kavii.memory");
+import { memoryPlugin as memory } from "./plugin.ts";
+export { memory };
 export const messages = memory.messages({ en: { title: "Memory", problem: (text: string) => text } });
 export const Page = memory.thing("page", {
 	version: 1,
@@ -22,6 +22,7 @@ export const Page = memory.thing("page", {
 	ticks: { read: { label: messages.message("title"), atLeast: viewer } },
 	seed: { name: "Memory", input: {} },
 });
+export const Pages = memory.selection("pages", { kinds: [Page], depth: "everything", sort: [] });
 export const View = memory.view("page");
 export const names = ["search", "read", "remember", "update", "forget", "history"] as const;
 export const Tools = memory.thing("tools", toolSwitches(names, "Memory"));
@@ -50,12 +51,12 @@ export const Library = memory.remote("library", {
 		list: method(obj({ project: str(), query: str({ max: 200 }), offset: int() }), arr(hit)),
 		history: method(obj({ id: str() }), arr(entry)),
 		save: method(obj({ ...key, ...text, pinned: bool() })),
-		remove: method(obj(key)),
+		remove: method(obj({ ...key, includePending: opt(bool()) })),
 		restore: method(obj(key)),
 	},
 });
 export const Search = obj({ query: str({ max: 200 }) });
-export const Hits = obj({ matches: arr(hit) });
+export const Hits = obj({ matches: arr(hit), passages: opt(arr(obj({ file: str(), line: int(), text: str() }))) });
 export const Read = obj({ id: str() });
 const scope = oneOf("global", "project");
 const reason = str({ min: 1, max: 500 });
@@ -80,7 +81,7 @@ export const Desk = memory.remote("desk", {
 	...remote,
 	params: { session: SessionId },
 	methods: {
-		prompt: method(obj({}), str()),
+		prompt: method(obj({ query: opt(str({ max: 8000 })) }), str()),
 		search: method(Search, Hits),
 		read: method(Read, entry),
 		history: method(History, Versions),

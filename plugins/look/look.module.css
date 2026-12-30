@@ -43,3 +43,7 @@
 :global([class*="composer-module_inputGroup"]) {
 	background: var(--look-field, var(--semantic-color-background-fill-secondary));
 }
+
+[data-coding-item]:has([data-look-retired]) {
+	display: none;
+}

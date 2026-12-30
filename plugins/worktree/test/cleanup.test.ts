@@ -19,7 +19,7 @@ import {
 	type TestServer,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { markCommand } from "../../../lib/worktree-mark.ts";
 import { Cleanup, type Tree } from "../contract.ts";
 
@@ -140,4 +140,19 @@ it("isn't safe while a chat that isn't archived works there", async () => {
 	assert.deepEqual([row!.safe, row!.chats.map(({ session, name }) => [session, name])], [false, [[session, "Mine"]]]);
 	await assert.rejects(remove(row!, false), /errorNotSafe/);
 	assert.ok(existsSync(path));
+});
+
+it("reopens the moved page instead of creating another one in Global", async () => {
+	const client = await t.client(owner, context);
+	const open = () => client.root(async (ctx) => (await ctx.get(Cleanup, {})).page({}, ctx), context);
+	const first = await open();
+	await client.root(
+		async (ctx) =>
+			(await ctx.get(Workspace, { workspace: project })).moveThing!(
+				{ from: first.workspace, thing: first.page },
+				ctx,
+			),
+		context,
+	);
+	assert.deepEqual(await open(), { workspace: project, page: first.page });
 });

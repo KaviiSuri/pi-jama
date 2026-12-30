@@ -1,0 +1,20 @@
+{
+	"name": "kavii-memory",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"description": "Local global and project memories with searchable details and revision history.",
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0"
+	},
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "UNLICENSED"
+}

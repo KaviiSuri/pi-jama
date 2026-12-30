@@ -4,6 +4,7 @@ import {
 	bool,
 	eq,
 	type FacetHost,
+	int,
 	json,
 	method,
 	nullable,
@@ -44,6 +45,16 @@ const Leads = tasksPlugin.table("leads", {
 	columns: { project: Id, session: str<SessionId>() },
 	key: ["project"],
 });
+// Positive numbers follow one ticket; -1 follows the whole task. Zero indexes a possible
+// assignment, never a grant: the board is authoritative even after a handoff.
+const Follow = obj({ task: Id, subtask: int() });
+const Seen = obj({ key: str(), version: str() });
+const Mail = obj({ follows: arr(Follow), seen: arr(Seen) });
+const Mailboxes = tasksPlugin.table("mailboxes", {
+	version: 1,
+	columns: { session: str<SessionId>(), mail: json(Mail, { version: 1 }) },
+	key: ["session"],
+});
 const Row = obj({ task: Id, tracked: Tracked });
 export const NOTHING: Static<typeof Tracked> = {
 	labels: [],
@@ -55,9 +66,12 @@ export const NOTHING: Static<typeof Tracked> = {
 };
 
 export const TaskStore = tasksPlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
+		mail: method(obj({ session: SessionId }), Mail),
+		follow: method(obj({ session: SessionId, task: Id, subtask: int(), enabled: bool() })),
+		seen: method(obj({ session: SessionId, updates: arr(Seen) })),
 		one: queries(Row, { of: obj({ task: Id }) }),
 		put: method(obj({ task: Id, input: TaskInput })),
 		tracked: method(obj({ task: Id }), Tracked),
@@ -85,7 +99,26 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(TaskStore, (_params, self) => {
 		const rows = self.table(Tasks);
 		const leads = self.table(Leads);
+		const mailboxes = self.table(Mailboxes);
 		return {
+			mail: ({ session }, ctx) =>
+				self.tx(async (tx) => (await tx.get(mailboxes, { session }))?.mail ?? { follows: [], seen: [] }, ctx),
+			follow: ({ session, task, subtask, enabled }, ctx) =>
+				self.tx(async (tx) => {
+					const old = (await tx.get(mailboxes, { session }))?.mail;
+					const follows = (old?.follows ?? []).filter((f) => f.task !== task || f.subtask !== subtask);
+					if (enabled) follows.push({ task, subtask });
+					tx.put(mailboxes, { session, mail: { follows, seen: old?.seen ?? [] } });
+					return null;
+				}, ctx),
+			seen: ({ session, updates }, ctx) =>
+				self.tx(async (tx) => {
+					const mail = (await tx.get(mailboxes, { session }))?.mail ?? { follows: [], seen: [] };
+					const keys = new Set(updates.map((u) => u.key));
+					const seen = [...mail.seen.filter((s) => !keys.has(s.key)), ...updates].slice(-1000);
+					tx.put(mailboxes, { session, mail: { ...mail, seen } });
+					return null;
+				}, ctx),
 			one: self.queries(
 				rows,
 				{ map: ({ task, tracked }) => ({ task, tracked }), reads: ["task", "tracked"] },
