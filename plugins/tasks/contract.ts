@@ -237,7 +237,7 @@ export const START = {
 	split: opt(
 		described(
 			bool(),
-			"Only true when the person requests delegation. Otherwise one worker owns the whole checklist.",
+			"True starts delegated execution, not ticket splitting. Leave false for one agent working through any number of tickets.",
 		),
 	),
 };

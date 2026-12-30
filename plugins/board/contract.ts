@@ -403,7 +403,7 @@ const deskV1 = {
 	handed: bool(),
 	/** What people are told with it. */
 	note: str({ max: 8_000 }),
-	/** How often the board reminded the orchestrator of it. */
+	/** Legacy counter required by existing desks. Leave it unchanged. */
 	nudges: int({ min: 0 }),
 	/** The model and thinking its agent starts with; `""`: the project's. */
 	model: str({ max: 200 }),

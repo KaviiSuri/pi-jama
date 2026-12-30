@@ -154,4 +154,4 @@ export default defineFacet((host, self) => {
 	});
 });
 
-const INSTRUCTIONS = `Only delegate when requested. Checklists belong to one worker by default. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;
+const INSTRUCTIONS = `One worker can own the whole checklist. Delegate only independent work when authorized. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;

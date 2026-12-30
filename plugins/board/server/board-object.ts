@@ -375,7 +375,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							inner: {
 								...(asked.description === undefined ? {} : { description: asked.description }),
 								// Under way already: its agent stops, and is woken once they are done.
-								...(holds(body) ? { waiting: true, reminded: false } : {}),
+								...(holds(body) ? { waiting: true } : {}),
 							},
 							entries: [
 								...(holds(body)
@@ -760,13 +760,13 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					reporting(await cardNow(card, ctx));
 					const fault = faultOf(ask);
 					if (fault !== undefined) throw invalid("args", fault);
-					await store.setDesk({ board, card, change: { ask, handed: false, note: "", nudges: 0 } }, ctx);
+					await store.setDesk({ board, card, change: { ask, handed: false, note: "" } }, ctx);
 					const options = (ask.options ?? []).map(
 						(option, index) => `- ${option}${index === ask.recommended ? " (recommended)" : ""}`,
 					);
 					const said = [ask.question, options.join("\n"), ask.because ?? "", ask.more ?? ""];
 					const words = entry(await author(ctx), "comment", said.filter((part) => part !== "").join("\n\n"));
-					await change(card, () => ({ body: { rest: null }, inner: { reminded: false }, entries: [words] }), ctx);
+					await change(card, () => ({ body: { rest: null }, entries: [words] }), ctx);
 					return null;
 				},
 				cards: () =>
@@ -829,7 +829,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 										problem: null,
 										autoStart: false,
 									},
-									inner: { judged: 0, reminded: false, request: "", base: "" },
+									inner: { judged: 0, request: "", base: "" },
 									entries: [said],
 								};
 							},
@@ -963,7 +963,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 								no("errorBusy");
 							return {
 								body: { ...moved(now.body, row.statuses, "working"), job: null, problem: null },
-								inner: { reminded: false },
 								entries: [said],
 								files: files ?? [],
 								entryOf: said.id,
@@ -972,7 +971,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						ctx,
 					);
 					await sentNotes(card, notes, ctx);
-					await store.setDesk({ board, card, change: { handed: false, note: "", nudges: 0, redone: 0 } }, ctx);
+					await store.setDesk({ board, card, change: { handed: false, note: "", redone: 0 } }, ctx);
 					return null;
 				},
 				tell: async (said, ctx) => {
@@ -1195,7 +1194,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 											? {}
 											: { ...moved(body, row.statuses, "backlog"), session: null, run: "none" as const }),
 									},
-									inner: body.stage === "done" ? {} : { judged: 0, reminded: false, request: "", base: "" },
+									inner: body.stage === "done" ? {} : { judged: 0, request: "", base: "" },
 									entries: [event("Restored.", { kind: "board" })],
 								};
 							},
@@ -1269,7 +1268,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 									card,
 									() => ({
 										body: { problem: null },
-										inner: { reminded: false },
 										entries: [entry({ kind: "board" }, "event", RESUMED, "pending")],
 									}),
 									ctx,
@@ -1314,7 +1312,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							reporting(now);
 							return {
 								body: { rest: null, progress: text.replace(/\s+/g, " ").trim() },
-								inner: { reminded: false },
 							};
 						},
 						ctx,
@@ -1336,7 +1333,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						{
 							board,
 							card,
-							change: { handed: false, note: "", nudges: 0, changed, tests, ask: null, offered: false },
+							change: { handed: false, note: "", changed, tests, ask: null, offered: false },
 						},
 						ctx,
 					);
@@ -1363,7 +1360,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 									rest: null,
 									progress: "",
 								},
-								inner: { reminded: false, waiting: false },
+								inner: { waiting: false },
 								entries: [said],
 								files: files ?? [],
 								entryOf: said.id,
@@ -1382,7 +1379,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						card,
 						({ body }) => {
 							if (body.stage !== "working") no("errorStage");
-							return { body: { rest: null, blockedBy: all }, inner: { waiting: true, reminded: false } };
+							return { body: { rest: null, blockedBy: all }, inner: { waiting: true } };
 						},
 						ctx,
 					);
@@ -1439,7 +1436,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 								progress: "",
 								job: newJob("land"),
 							},
-							inner: { landedBy: "", reminded: false },
+							inner: { landedBy: "" },
 							entries: [said],
 						}),
 						ctx,
