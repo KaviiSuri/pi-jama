@@ -8,19 +8,24 @@ import { inboxPlugin } from "./plugin.ts";
 export const AskFields = {
 	question: described(
 		str({ min: 1, max: 160 }),
-		"One line that can be answered without reading anything else. Don't list the options in it.",
+		"One line that can be answered without reading anything else. Don't list the options in it. At most 160 characters.",
 	),
 	options: opt(
 		described(
 			arr(str({ min: 1, max: 60 }), { min: 2, max: 4 }),
-			"The answers, each a button of a few words. Leave out for a written reply.",
+			"The 2 to 4 answers, each a button of a few words, at most 60 characters. Leave out for a written reply.",
 		),
 	),
 	recommended: opt(
 		described(int({ min: 0, max: 3 }), "Which option you would take, counted from 0. Required with `options`."),
 	),
-	because: opt(described(str({ max: 140 }), "Why you would take it, in one short sentence.")),
-	more: opt(described(str({ max: 3_000 }), "Background in Markdown, folded away. Never the options again.")),
+	because: opt(described(str({ max: 140 }), "Why you would take it, in one short sentence. At most 140 characters.")),
+	more: opt(
+		described(
+			str({ max: 3_000 }),
+			"Background in Markdown, folded away. Never the options again. At most 3000 characters.",
+		),
+	),
 };
 export const AskInput = obj(AskFields);
 export type AskInput = Static<typeof AskInput>;
