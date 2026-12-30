@@ -154,18 +154,43 @@ async function workBrief(
 	return lines.join("\n\n");
 }
 
+const starting = new Map<WorkspaceId, Promise<void>>();
+
 /**
  * Starts a task, or has it wait for the tasks before it. `lead`: explicitly delegated.
  * `one`: its chat does all of it, one made for it where it grew from none.
  */
-export async function begin(
+// Include creating the chat in the critical section. The board's adoption lock alone
+// protects the assignment but would leave a competing caller's empty chat behind.
+export async function begin(task: WorkspaceId, told: Told, root: Root) {
+	const previous = starting.get(task);
+	const turn = Promise.withResolvers<void>();
+	starting.set(task, turn.promise);
+	try {
+		await previous;
+		return await beginOnce(task, told, root);
+	} finally {
+		turn.resolve();
+		if (starting.get(task) === turn.promise) starting.delete(task);
+	}
+}
+
+async function beginOnce(
 	task: WorkspaceId,
 	told: Told,
 	root: Root,
-): Promise<{ session: SessionId | null; waitsFor: string[]; alone: boolean }> {
+): Promise<{ session: SessionId | null; waitsFor: string[]; alone: boolean; existing?: boolean }> {
 	const store = await root.get(TaskStore, {});
 	const { write, read, settings, now, info } = await open(task, root);
 	const desk = now.desks.find((each) => each.card === LEAD);
+	if (isStarted(now)) {
+		const session =
+			now.orchestrator.session ??
+			checklistOwner(now) ??
+			now.cards.find((c) => !c.archived && isOpen(c) && c.session)?.session ??
+			null;
+		return { session, waitsFor: [], alone: false, existing: true };
+	}
 	if (
 		now.cards.some((card) => !card.archived && !untouched(card)) ||
 		(now.orchestrator.session !== null && desk?.begun)
@@ -173,7 +198,7 @@ export async function begin(
 		throw invalid("args", "tasks: It has started already.", { message: messages.message("errorStarted") });
 	const blockers = await blockersOf(task, root);
 	if (blockers.length > 0) {
-		await store.track({ task, told }, root);
+		if (!(await store.tracked({ task }, root)).told) await store.track({ task, told }, root);
 		return { session: null, waitsFor: blockers.map((each) => each.name), alone: false };
 	}
 	const { comments } = await store.tracked({ task }, root);

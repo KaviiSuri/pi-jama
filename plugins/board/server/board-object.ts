@@ -1078,6 +1078,8 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 										body: {
 											assignee: action.assignee,
 											assignmentVersion: version + 1,
+											assignmentOrder:
+												cards.reduce((max, c) => Math.max(max, c.assignmentOrder ?? c.number), 0) + 1,
 											...(version > 0 || session === action.assignee ? {} : { delegatedBy: session }),
 										},
 									};

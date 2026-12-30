@@ -156,9 +156,9 @@ export default defineFacet((host, self) => {
 			parameters: obj(START),
 			structuredOutputSchema: STARTED,
 			execute: async (args, _api, context) => {
-				const { waitsFor, alone } = await on(context, (tasks, ctx) => tasks.start(args, ctx));
+				const { alone, ...started } = await on(context, (tasks, ctx) => tasks.start(args, ctx));
 				if (alone) handOver();
-				return answered({ waitsFor });
+				return answered(started);
 			},
 		}),
 	]);

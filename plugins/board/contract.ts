@@ -197,6 +197,7 @@ export const Card = obj({
 	assignee: opt(SessionId),
 	delegatedBy: opt(SessionId),
 	assignmentVersion: opt(int({ min: 1 })),
+	assignmentOrder: opt(int({ min: 1 })),
 	dispatchedVersion: opt(int({ min: 1 })),
 });
 export type Card = Static<typeof Card>;

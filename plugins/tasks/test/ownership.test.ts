@@ -84,6 +84,20 @@ it("races claims, fences stale evidence even after a round trip, and advances on
 			assert.equal((await first.read(a, ctx)).comments[0]!.text, "Verified");
 			assert.equal((await first.read(b, ctx)).active, true);
 			await first.close(b, ctx);
+			await first.add(
+				{
+					task,
+					subtasks: [
+						{ title: "Earlier", body: "New" },
+						{ title: "Current", body: "In progress" },
+					],
+				},
+				ctx,
+			);
+			await first.claim({ task, subtask: 4 }, ctx);
+			await other.claim({ task, subtask: 3, assignee: sessions[i]! }, ctx);
+			assert.equal((await first.read({ task, subtask: 4 }, ctx)).active, true);
+			assert.equal((await first.read({ task, subtask: 3 }, ctx)).active, false);
 		}, context);
 	} finally {
 		await server.close(context);

@@ -386,7 +386,12 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						const { person } = await maker(root);
 						const task = await find(ref, root);
 						const begun = await begin(task, { how: split ? "lead" : "one", person }, root);
-						return { waitsFor: begun.waitsFor, alone: begun.alone && begun.session === session };
+						return {
+							session: begun.session,
+							existing: begun.existing ?? false,
+							waitsFor: begun.waitsFor,
+							alone: begun.alone && begun.session === session,
+						};
 					}, ctx),
 			};
 		},
