@@ -690,12 +690,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			cardOfSession: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					// Index by_session.
-					const found = await tx.page(
+					let latest: StoredCard | null = null;
+					for await (const row of tx.rows(
 						cards,
 						query(Cards).where((row) => eq(row.session, session)),
-						1,
-					);
-					return found.items[0] === undefined ? null : cardRow(found.items[0]);
+					)) {
+						if (!latest || row.body.number > latest.body.number) latest = cardRow(row);
+					}
+					return latest;
 				}, ctx),
 			addCards: ({ board, cards: made }, ctx) =>
 				self.tx(async (tx) => {
@@ -703,6 +705,27 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (row === undefined) throw invalid("args", "kanbanestrator: no such board");
 					let numbered = row.numbered;
 					for (const { body, inner, files: taken } of made) {
+						// Reserve a continuation in the same transaction as insertion. A concurrent
+						// archive or another continuation invalidates the completed card we saw.
+						if (body.session && body.createdFrom) {
+							const prior = await tx.get(cards, { board, card: body.createdFrom });
+							if (
+								!prior ||
+								prior.session !== body.session ||
+								prior.body.stage !== "done" ||
+								prior.body.archived ||
+								prior.body.job ||
+								prior.body.problem
+							)
+								throw invalid("args", "The completed assignment changed.");
+							for await (const other of tx.rows(
+								cards,
+								query(Cards).where((row) => eq(row.session, body.session!)),
+							)) {
+								if (other.board !== board || other.body.number > prior.body.number)
+									throw invalid("args", "This chat already continued.");
+							}
+						}
 						numbered += 1;
 						const mine: CardFile[] = [];
 						for (const id of taken) {
@@ -712,7 +735,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							mine.push(file.file);
 						}
 						const card = withFiles({ ...body, number: numbered }, mine);
-						tx.put(cards, { board, card: body.id, session: "", rev: 1, body: card, inner });
+						tx.put(cards, { board, card: body.id, session: body.session ?? "", rev: 1, body: card, inner });
 					}
 					tx.update(boards, { board }, { numbered });
 					return null;

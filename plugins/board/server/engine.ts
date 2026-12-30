@@ -634,11 +634,18 @@ class Engine {
 		// The chat the task grew from takes it on: what it did so far comes along.
 		const chat = card.body.session;
 		if (chat !== null) await this.#idle(chat, store, at, root);
+		// A continuation is reserved with both a session and its repository before
+		// the branch is allocated. On restart, its branch path is already recorded.
+		const followUp = chat !== null && card.body.createdFrom !== null && card.inner.repo !== "";
+		if (followUp && (!ground || card.inner.repo !== ground.repo.common))
+			throw new GitProblem("The previous assignment's repository changed.");
 		if (ground !== undefined && board.location !== null) {
 			const { run, repo } = ground;
 			const base = card.inner.base || (await baseBranch(run, repo, board.config.base));
 			const desk = await store.desk(at, root);
-			const work = chat === null ? undefined : await this.#workOf(chat, board, root);
+			// An adopted chat can bring its work. A follow-up must never adopt a checkout,
+			// stash dirty files, or use the chat's HEAD instead of the current base.
+			const work = chat === null || followUp ? undefined : await this.#workOf(chat, board, root);
 			const there = work?.linked === true && work.branch !== "" && work.branch !== base ? work : undefined;
 			if (there !== undefined && card.body.branch === "") {
 				// It has a worktree and a branch of its own already.
@@ -664,7 +671,8 @@ class Engine {
 				return;
 			}
 			if (card.body.branch === "") {
-				const name = `${card.body.number}-${slug(card.body.title)}`;
+				// Card numbers repeat across boards sharing a repository. Never recycle a closed PR branch.
+				const name = `${card.body.number}-${slug(card.body.title)}${followUp ? `-${card.card}` : ""}`;
 				// Written before it is made: a restart finds what this one left.
 				card = await changeCard(
 					store,
@@ -694,9 +702,12 @@ class Engine {
 			}
 		}
 
+		// A question may have started another turn while setup ran.
+		if (followUp) await this.#idle(chat, store, at, root);
 		await this.#step(store, at, "session", root);
 		const things = await root.get(Things, {});
-		if (chat !== null) await this.#seated(chat, folder, undefined, root);
+		if (chat !== null && !(await this.#seated(chat, folder, undefined, root)))
+			throw new GitProblem("The assigned session is unavailable.");
 		if (card.body.session === null) {
 			const person = card.body.responsible?.person ?? board.owner;
 			const desk = await store.desk({ board: at.board, card: at.card }, root);
@@ -1281,6 +1292,7 @@ class Engine {
 					job: newJob("cleanup"),
 					problem: null,
 					progress: "",
+					run: "idle",
 					asking: false,
 				},
 				inner: { landedTip: tip, waiting: false },
@@ -1392,7 +1404,9 @@ class Engine {
 
 	async #archive(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
 		const at = keyOf(row);
-		const { session } = row.body;
+		// Archiving an old review must not stop or archive its successor's chat.
+		const chat = row.body.session;
+		const session = chat && (await store.cardOfSession({ session: chat }, root))?.card === row.card ? chat : null;
 		if (session !== null) {
 			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
 			await this.#idle(session, store, at, root);
@@ -1561,7 +1575,9 @@ class Engine {
 	async #look(root: Root): Promise<void> {
 		await this.#whereabouts(root);
 		this.#count();
-		const rows = this.#cards.filter((row) => row.body.session !== null && !row.body.archived);
+		const rows = this.#cards.filter(
+			(row) => row.body.session !== null && !row.body.archived && row.body.stage !== "done",
+		);
 		if (rows.length === 0) return;
 		const facts = await this.#facts(
 			rows.map((row) => row.body.session!),

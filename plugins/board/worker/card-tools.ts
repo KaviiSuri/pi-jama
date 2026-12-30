@@ -312,10 +312,32 @@ export function attachment() {
 	});
 }
 
+export function followUp() {
+	return defineTool({
+		name: "follow-up",
+		description:
+			"Only for a requested change after completion. Give the finished card id. End the turn immediately: the board waits for idle, moves this chat to a new worktree, then sends its assignment. Never edit main.",
+		parameters: obj({
+			board: opt(BoardId),
+			card: CardId,
+			title: shortLine(TITLE_MAX),
+			description: str({ min: 1, max: 20000 }),
+		}),
+		structuredOutputSchema: obj({ card: CardId }),
+		execute: async ({ board, card, title, description }, _api, context) =>
+			answered({
+				card: await chord(async (ctx) => {
+					const { target } = await ownWork(board, card, ctx, true);
+					return target.followUp({ card, title, description }, ctx);
+				}, context),
+			}),
+	});
+}
+
 const reportTarget = { board: opt(BoardId), card: opt(CardId) };
 
 /** Explicit ids still work. Never guess between assignments or bypass the server's ownership check. */
-async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root) {
+async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root, completed = false) {
 	if (board !== undefined && card !== undefined) return { id: board, card, target: await work(board, ctx) };
 	if (ctx.principal?.kind !== "worker") throw new Error("Only the assigned worker can report.");
 	const session = ctx.principal.session;
@@ -327,7 +349,12 @@ async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx
 		if (!id || (board !== undefined && board !== id)) continue;
 		const cards = await until((await read(id, ctx)).cards, () => true, ctx);
 		for (const c of cards)
-			if (c.session === session && !c.archived && (card === undefined || card === c.id))
+			if (
+				c.session === session &&
+				!c.archived &&
+				(completed ? c.stage === "done" : c.stage === "working" || c.stage === "review") &&
+				(card === undefined || card === c.id)
+			)
 				matches.push({ id, card: c.id });
 	}
 	if (matches.length !== 1)

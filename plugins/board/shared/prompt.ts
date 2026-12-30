@@ -70,9 +70,15 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 	const head = `This session belongs to subtask #${card.number} “${card.title}” (id ${card.id}).`;
 	if (card.archived) return `${head} The subtask is archived: don't work on it any more.`;
 	if (isAbandoned(card)) return `${head} People abandoned the subtask: don't work on it any more.`;
+	if (
+		card.stage === "backlog" ||
+		(card.job?.kind === "start" && card.job.step !== "session") ||
+		card.problem?.kind === "start"
+	)
+		return `${head} Wait for the board's assignment message before editing or reporting. End this turn so the board can move this session safely. Never edit the main checkout.`;
 	switch (card.stage) {
 		case "done":
-			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Its worktree is gone and you are now in the project's main checkout. Answer questions here, but don't change files: put further work on a new subtask with \`${TOOLS}__create\`.`;
+			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Answer questions here without starting work. Never edit the main checkout or reuse the old branch. For a requested change (including “fix it”), call \`${TOOLS}__follow_up\` with card ${card.id}, title and description, then end this turn. The board will resume this same chat in a fresh worktree for separate review. Don't delegate unless explicitly asked.`;
 		case "review":
 			return `${head} You offered it for review. Unless you are asked for changes, leave the branch as it is. After changes, commit and use \`${TOOLS}__ready\` again.`;
 		case "working": {
@@ -82,8 +88,6 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 				return `${head} ${card.progress}. Only resume on new evidence or explicit instruction; use progress to resume.`;
 			return `${head}${waits} Report with board tools (omit board and card): ready for code review, finish if done without changes, block for dependencies, ask for human input or wait_for to park. No direct messages.`;
 		}
-		case "backlog":
-			return head;
 	}
 }
 
