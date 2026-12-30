@@ -781,8 +781,34 @@ const BoardKindV7 = BoardKindV6.evolve((e) =>
 		)
 		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist"] }),
 );
+const BoardKindV8 = BoardKindV7.evolve((e) =>
+	e
+		.addMethod(
+			"followUp",
+			obj({ ...one, title: Title, description: Text, worktree: str({ min: 1 }), branch: str({ min: 1 }) }),
+			CardId,
+		)
+		.changeTick("work", {
+			gives: [
+				"read",
+				"progress",
+				"checkReady",
+				"ready",
+				"block",
+				"finish",
+				"agentLand",
+				"startRun",
+				"answer",
+				"landFor",
+				"handOver",
+				"ask",
+				"waitFor",
+				"followUp",
+			],
+		}),
+);
 const approval = { ...one, review: opt(str()) };
-export const BoardKind = BoardKindV7.evolve((e) =>
+export const BoardKind = BoardKindV8.evolve((e) =>
 	e
 		.state("cards", arr(Card))
 		.args("land", obj(approval))

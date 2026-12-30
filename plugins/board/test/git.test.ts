@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	baseBranch,
+	checkCheckout,
 	type LandOptions,
 	land,
 	makeWorktree,
@@ -93,6 +94,33 @@ describe("a worktree", () => {
 		await rm(place.path, { recursive: true });
 		await makeWorktree(run, repo, place, false, "It");
 		assert.ok(existsSync(join(place.path, "b")));
+	});
+
+	it("accepts either an existing branch or an agent-prepared branch without switching or allocating", async () => {
+		const place = await started("old");
+		await sh(top, "echo current > newer && git add newer && git commit -qm current");
+		await sh(place.path, "echo local > .env");
+		await checkCheckout(run, repo, place);
+		assert.equal(await sh(place.path, "git branch --show-current"), place.branch);
+		assert.ok(!existsSync(join(place.path, "newer")));
+		await sh(place.path, "git switch -qc card/new main");
+		const next = { ...place, branch: "card/new" };
+		await checkCheckout(run, repo, next);
+		assert.equal(await sh(place.path, "cat newer .env"), "current\nlocal");
+		assert.equal(await sh(top, "git worktree list | wc -l"), "2");
+		await sh(place.path, "echo mine > a");
+		await assert.rejects(checkCheckout(run, repo, next), /Uncommitted/);
+		await assert.rejects(makeWorktree(run, repo, next, false, "retry"), /Uncommitted/);
+		assert.equal(await sh(place.path, "cat a && git branch --show-current"), "mine\ncard/new");
+	});
+	it("rejects a missing checkout, mismatched branch and the project folder without replacing them", async () => {
+		const place = await started("old");
+		await assert.rejects(checkCheckout(run, repo, { ...place, path: top, branch: "main" }), /isolated/);
+		await assert.rejects(checkCheckout(run, repo, { ...place, branch: "card/new" }), /Expected/);
+		await rm(place.path, { recursive: true });
+		await assert.rejects(checkCheckout(run, repo, place), /linked/);
+		assert.ok(!existsSync(place.path));
+		assert.equal(await sh(top, "git branch --show-current"), "main");
 	});
 
 	it("can live outside the project", () => {

@@ -67,12 +67,14 @@ import {
 	baseBranch,
 	broughtHome,
 	carryOver,
+	checkCheckout,
 	failingChecks,
 	GitProblem,
 	land,
 	makeWorktree,
 	matchesReview,
 	mergePullRequest,
+	occupied,
 	offerPullRequest,
 	type Place,
 	preciousIgnored,
@@ -651,7 +653,26 @@ class Engine {
 		// The chat the task grew from takes it on: what it did so far comes along.
 		const chat = card.body.session;
 		if (chat !== null) await this.#idle(chat, store, at, root);
-		if (ground !== undefined && board.location !== null) {
+		// A session can be assigned to several successive cards, never to its own delegation.
+		const parent =
+			chat && card.body.createdFrom
+				? await store.card({ board: at.board, card: card.body.createdFrom }, root)
+				: null;
+		const followUp = parent !== null && parent.body.session === chat;
+		if (followUp) {
+			// The agent chose the branch and path. Recheck after the queue and on restart, never substitute another checkout.
+			if (!ground || !board.location || card.inner.repo !== ground.repo.common)
+				throw new GitProblem("The previous assignment's repository changed.");
+			await checkCheckout(ground.run, ground.repo, {
+				path: card.body.worktree,
+				branch: card.body.branch,
+				base: card.inner.base,
+			});
+			folder = {
+				machine: board.location.machine,
+				folder: `${card.body.worktree}/${ground.repo.prefix}`.replace(/\/$/, "") as FolderPath,
+			};
+		} else if (ground !== undefined && board.location !== null) {
 			const { run, repo } = ground;
 			const base = card.inner.base || (await baseBranch(run, repo, board.config.base));
 			const desk = await store.desk(at, root);
@@ -681,13 +702,34 @@ class Engine {
 				return;
 			}
 			if (card.body.branch === "") {
+				const saved = card.inner.saved;
 				const name = `${card.body.number}-${slug(card.body.title)}`;
+				const location = (name: string) => ({
+					path: worktreePath(repo, board.config.worktrees, name),
+					branch: `subtask/${name}`,
+					base,
+				});
+				// Card numbers repeat across boards. Only resume work this card deliberately saved.
+				const place = (await occupied(run, repo, location(name)))
+					? location(`${name}-${card.card}`)
+					: location(name);
+				if (saved) {
+					const state = await workState(run, repo, { ...place, branch: saved.branch });
+					if (
+						card.inner.repo !== repo.common ||
+						saved.branch === base ||
+						state.exists ||
+						!saved.tip ||
+						state.tip !== saved.tip
+					)
+						throw new GitProblem(`Saved branch ${saved.branch} changed or is in use.`);
+				}
 				// Written before it is made: a restart finds what this one left.
 				card = await changeCard(
 					store,
 					at,
 					() => ({
-						body: { branch: `subtask/${name}`, worktree: worktreePath(repo, board.config.worktrees, name) },
+						body: { branch: saved?.branch ?? place.branch, worktree: place.path },
 						inner: { base, repo: repo.common },
 					}),
 					root,
@@ -713,7 +755,8 @@ class Engine {
 
 		await this.#step(store, at, "session", root);
 		const things = await root.get(Things, {});
-		if (chat !== null) await this.#seated(chat, folder, undefined, root);
+		if (chat !== null && !(await this.#seated(chat, folder, undefined, root)))
+			throw new GitProblem("The assigned session is unavailable.");
 		if (card.body.session === null) {
 			const person = card.body.responsible?.person ?? board.owner;
 			const desk = await store.desk({ board: at.board, card: at.card }, root);
@@ -1424,6 +1467,7 @@ class Engine {
 								job: newJob("cleanup"),
 								problem: null,
 								progress: "",
+								run: "idle",
 								asking: false,
 							},
 							inner: { landedTip: tip, waiting: false },
@@ -1512,7 +1556,21 @@ class Engine {
 			// Nobody needs to answer it any more.
 			await (await root.get(CardAgent, { session })).dropQuestions({}, root).catch(() => null);
 		}
+		// A completed review is immutable, but its live chat still owns the checkout.
+		// Don't switch, clean or delete anything here, even if someone edited it after approval.
+		if (!abandoned && row.body.session && !board.config.archiveSessions && row.body.worktree && row.body.branch) {
+			await changeCard(
+				store,
+				at,
+				() => ({
+					body: { job: null, problem: null, branch: "", worktree: "" },
+				}),
+				root,
+			);
+			return;
+		}
 		let left = "";
+		let saved: StoredCard["inner"]["saved"] = null;
 		await this.#idle(row.body.session, store, at, root);
 		const ground = await this.#ground(row, board, root);
 		if (ground !== undefined) {
@@ -1535,7 +1593,10 @@ class Engine {
 				const work = state.dirty.length > 0 || state.ahead > 0;
 				if (state.dirty.length > 0) await saveWork(run, place);
 				await removeWorktree(run, repo, place, { tip: state.tip, keepBranch: work });
-				if (work) left = `Its work is on the branch ${place.branch}.`;
+				if (work) {
+					saved = { branch: place.branch, tip: (await workState(run, repo, place)).tip };
+					left = `Its work is on the branch ${place.branch}.`;
+				}
 			} else await removeWorktree(run, repo, place, { tip: row.inner.landedTip });
 		}
 		if (board.config.archiveSessions && row.body.session !== null)
@@ -1545,6 +1606,7 @@ class Engine {
 			at,
 			() => ({
 				body: { job: null, problem: null, branch: "", worktree: "" },
+				inner: { saved },
 				entries: left === "" ? [] : [event(left)],
 			}),
 			root,
@@ -1553,7 +1615,9 @@ class Engine {
 
 	async #archive(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
 		const at = keyOf(row);
-		const { session } = row.body;
+		// Archiving an old review must not stop or archive its successor's chat.
+		const chat = row.body.session;
+		const session = chat && (await store.cardOfSession({ session: chat }, root))?.card === row.card ? chat : null;
 		if (session !== null) {
 			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
 			await this.#idle(session, store, at, root);
@@ -1722,7 +1786,9 @@ class Engine {
 	async #look(root: Root): Promise<void> {
 		await this.#whereabouts(root);
 		this.#count();
-		const rows = this.#cards.filter((row) => row.body.session !== null && !row.body.archived);
+		const rows = this.#cards.filter(
+			(row) => row.body.session !== null && !row.body.archived && row.body.stage !== "done",
+		);
 		if (rows.length === 0) return;
 		const facts = await this.#facts(
 			rows.map((row) => row.body.session!),

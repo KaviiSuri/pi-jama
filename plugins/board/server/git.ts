@@ -1,5 +1,5 @@
 // The git work behind cards, on whatever machine the repository is on: a worktree and branch per started card, landing
-// its branch into the base, and removing both. Mechanical steps only: a conflict, a failing check or overlapping edits
+// its branch into the base, and keeping the checkout for the session. A conflict, failing check or overlapping edits
 // is an answer (`LandAnswer`), never something solved here.
 //
 // Rules: merging happens in the card's worktree, never in the project folder; what lands is exactly the tree that was
@@ -140,6 +140,32 @@ async function exclude(run: Run, repo: Repo, path: string): Promise<void> {
 /** A card's place in the repository, decided before anything is made. */
 export type Place = { readonly path: string; readonly branch: string; readonly base: string };
 
+/** New cards on different boards can have the same number and slug. Never take another session's checkout. */
+export async function occupied(run: Run, repo: Repo, place: Place): Promise<boolean> {
+	return (
+		(await worktrees(run, repo)).some((w) => w.path === place.path || w.branch === place.branch) ||
+		(await commitOf(run, repo.top, `refs/heads/${place.branch}`)) !== undefined
+	);
+}
+
+/** Verify the agent's choice without switching branches, fetching, or allocating a checkout. */
+export async function checkCheckout(run: Run, repo: Repo, place: Place): Promise<void> {
+	const { path, branch, base } = place;
+	if (path === repo.top || branch === base || branch === "main" || !branch)
+		throw new GitProblem("Choose an isolated worktree and a non-base branch.");
+	const here = await repoOf(run, path);
+	if (
+		here?.top !== path ||
+		here.common !== repo.common ||
+		(await must(run, path, ["rev-parse", "--path-format=absolute", "--git-dir"])) === repo.common
+	)
+		throw new GitProblem("Choose a linked worktree in this repository.");
+	if ((await must(run, path, ["symbolic-ref", "--quiet", "HEAD"])) !== `refs/heads/${branch}`)
+		throw new GitProblem(`Expected ${branch} in ${path}.`);
+	if (await must(run, path, ["status", "--porcelain", "--untracked-files=all"]))
+		throw new GitProblem(`Uncommitted changes in ${path}. The checkout was left untouched.`);
+}
+
 /** Makes the worktree and branch of `place`, or finds them as an earlier try left them. */
 export async function makeWorktree(
 	run: Run,
@@ -153,7 +179,12 @@ export async function makeWorktree(
 ): Promise<void> {
 	await must(run, repo.top, ["worktree", "prune"]);
 	const there = (await worktrees(run, repo)).find((each) => each.branch === place.branch);
-	if (there !== undefined) return;
+	if (there !== undefined) {
+		if (there.path !== place.path) throw new GitProblem(`Branch ${place.branch} is in use elsewhere.`);
+		if (head === undefined && (await must(run, place.path, ["status", "--porcelain", "--untracked-files=all"])))
+			throw new GitProblem(`Uncommitted changes in ${place.path}. The checkout was left untouched.`);
+		return;
+	}
 	await exclude(run, repo, place.path);
 	const kept = (await commitOf(run, repo.top, `refs/heads/${place.branch}`)) !== undefined;
 	if (remote && !kept) await must(run, repo.top, ["fetch", "--quiet", "origin", place.base]);
@@ -169,7 +200,7 @@ export async function makeWorktree(
 	// A hook that failed leaves the worktree there, half set up: gone, so the next try sets it up again. Only ours: git
 	// also fails where something else is in the way.
 	const half = (await worktrees(run, repo)).find((each) => each.branch === place.branch);
-	if (half !== undefined) {
+	if (half !== undefined && half.path === place.path) {
 		await git(run, repo.top, ["worktree", "remove", "--force", half.path]);
 		if (!kept) await git(run, repo.top, ["branch", "--quiet", "-D", place.branch]);
 	}

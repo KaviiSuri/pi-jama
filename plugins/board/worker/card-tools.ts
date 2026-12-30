@@ -313,10 +313,34 @@ export function attachment() {
 	});
 }
 
+export function followUp() {
+	return defineTool({
+		name: "follow-up",
+		description:
+			"Record a requested follow-up in this chat. Choose and prepare your checkout first. Pass the finished card id, absolute worktree root and checked-out branch. This does not create or switch branches. End the turn after calling; the assignment arrives here.",
+		parameters: obj({
+			board: opt(BoardId),
+			card: CardId,
+			title: shortLine(TITLE_MAX),
+			description: str({ min: 1, max: 20000 }),
+			worktree: str({ min: 1 }),
+			branch: str({ min: 1 }),
+		}),
+		structuredOutputSchema: obj({ card: CardId }),
+		execute: async ({ board, card, ...input }, _api, context) =>
+			answered({
+				card: await chord(async (ctx) => {
+					const { target } = await ownWork(board, card, ctx, true);
+					return target.followUp({ card, ...input }, ctx);
+				}, context),
+			}),
+	});
+}
+
 const reportTarget = { board: opt(BoardId), card: opt(CardId) };
 
 /** Explicit ids still work. Never guess between assignments or bypass the server's ownership check. */
-async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root) {
+async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root, completed = false) {
 	if (board !== undefined && card !== undefined) return { id: board, card, target: await work(board, ctx) };
 	if (ctx.principal?.kind !== "worker") throw new Error("Only the assigned worker can report.");
 	const session = ctx.principal.session;
@@ -328,7 +352,12 @@ async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx
 		if (!id || (board !== undefined && board !== id)) continue;
 		const cards = await until((await read(id, ctx)).cards, () => true, ctx);
 		for (const c of cards)
-			if (c.session === session && !c.archived && (card === undefined || card === c.id))
+			if (
+				c.session === session &&
+				!c.archived &&
+				(completed ? c.stage === "done" : c.stage === "working" || c.stage === "review") &&
+				(card === undefined || card === c.id)
+			)
 				matches.push({ id, card: c.id });
 	}
 	if (matches.length !== 1)

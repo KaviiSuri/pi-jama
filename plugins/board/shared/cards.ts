@@ -121,6 +121,13 @@ export function newCard(
 	};
 }
 
+/** A chat keeps its history. Only its newest assignment supplies instructions, even while queued. */
+export function currentCard(cards: readonly Card[], session: NonNullable<Card["session"]>) {
+	let current: Card | undefined;
+	for (const card of cards) if (card.session === session && (!current || card.number > current.number)) current = card;
+	return current;
+}
+
 /** Checklist work has no branch, job or board agent. */
 export const checklistItem = (card: Card) =>
 	!card.archived &&

@@ -55,7 +55,6 @@ export function CardMenu({
 	card,
 	run,
 	workspace,
-	board,
 	onArchive,
 	className,
 }: {
