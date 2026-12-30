@@ -16,7 +16,7 @@ import { admitPresent, type Root } from "../../lib/option-server.ts";
 import { type Card, SHAPED } from "../board/contract.ts";
 import { activeItems, checklistItem } from "../board/shared/cards.ts";
 import { SessionTasks, Task } from "./contract.ts";
-import { checklistOwner, isStarted } from "./facts.ts";
+import { type BoardNow, checklistOwner, isStarted } from "./facts.ts";
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
@@ -39,9 +39,9 @@ import {
 
 const no = (why: string) => new Error(why);
 
-const NEXT =
-	"Written down, not started. Once the person says to start (or already did), call `start` before you touch any code: it gives you a worktree.";
-const NEXT_APART = "Written down, not started. Once the person says to start it, call `start` with its name as `task`.";
+const NEXT = "Saved, not started. If authorized to begin now, call `start` alone before editing.";
+const NEXT_APART = "Saved separately. To start when authorized, pass its id as `task`.";
+const QUEUED = "Start already queued. Wait for the assignment before editing.";
 
 export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
@@ -65,6 +65,11 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 			};
 			const isLead = async (place: WorkspaceId, root: Root) =>
 				(await store.lead({ project: place }, root)) === session;
+			const next = async (task: WorkspaceId, now: BoardNow, apart: boolean, root: Root) => {
+				if (isStarted(now) || now.cards.some((card) => !card.archived && !untouched(card))) return "";
+				if ((await store.tracked({ task }, root)).told) return QUEUED;
+				return apart ? NEXT_APART : NEXT;
+			};
 			/** Other tasks by name or id. */
 			const findAll = async (refs: readonly string[], root: Root) => {
 				const found: WorkspaceId[] = [];
@@ -144,7 +149,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 									{ name },
 									root,
 								);
-							return { task: mine, link: taskLink(mine), next: isStarted(now) ? "" : NEXT };
+							return { task: mine, link: taskLink(mine), next: await next(mine, now, false, root) };
 						}
 						if (name === undefined) throw no("A new task needs a `name`.");
 						const task = apart ? await newTask(place, name, input, root) : await become(name, input, root);
@@ -157,10 +162,11 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						if (ref === undefined && at.task === undefined && name === undefined)
 							throw no("This chat is in no task yet: say its `name` to make it one, or name a `task`.");
 						const input = { shaped: true };
+						const apart = ref === undefined && !at.task && (await isLead(at.place, root));
 						const task =
 							ref !== undefined || at.task !== undefined
 								? await find(ref, root)
-								: (await isLead(at.place, root))
+								: apart
 									? await newTask(at.place, name!, input, root)
 									: await become(name!, input, root);
 						const { write, read, now } = await open(task, root);
@@ -189,11 +195,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						return {
 							task,
 							link: taskLink(task),
-							next: isStarted(now)
-								? ""
-								: task === at.task || (at.task === undefined && ref === undefined)
-									? NEXT
-									: NEXT_APART,
+							next: await next(task, now, task !== at.task && (ref !== undefined || apart), root),
 							numbers: ids.map((id) => cards.find((card) => card.id === id)!.number),
 						};
 					}, ctx),
@@ -217,10 +219,11 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						const { place, task } = await where(root);
 						const lead =
 							task === undefined && (await isLead(place, root))
-								? leadBrief(await listOf(place, undefined, true, root))
+								? leadBrief(await listOf(place, undefined, false, root))
 								: "";
 						const { text, updates } = await mailbox(session, place, task, ctx, root);
-						return { text: [lead, text].filter(Boolean).join("\n"), updates };
+						const queued = task && (await store.tracked({ task }, root)).told ? QUEUED : "";
+						return { text: [lead, queued, text].filter(Boolean).join("\n"), updates };
 					}, ctx),
 				read: ({ task: ref, subtask }, ctx) =>
 					asServer(async (root) => {

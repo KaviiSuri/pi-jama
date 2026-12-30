@@ -18,9 +18,7 @@ A **task** is a spec with its own labels and comments. Its **subtasks** are the 
 | follow without claiming | `subscribe` with `task` and optionally `subtask`. Set `enabled: false` to stop. Ownership and dependencies include updates automatically. |
 | close, resolve | `close` with a last `comment` |
 
-Publishing and labelling start nobody, `ready-for-agent` included. Start with `start({})` before any code: one worker owns the checklist. Only use `start({split:true})` if the person requests delegation.
-
-Close checklist items with evidence. A coding assignment with its own worktree still needs human approval. For delegated work, a lead can include tickets assigned to an existing worker in its run without spawning another worker.
+Labels never start work. Close checklist items with evidence. Use board review for committed changes, not `close`.
 
 ## Where a task stands
 

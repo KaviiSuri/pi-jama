@@ -274,7 +274,9 @@ export async function listOf(place: WorkspaceId, label: string | undefined, clos
 	const store = await root.get(TaskStore, {});
 	const tasks = [];
 	for (const { task, name } of await tasksIn(place, root)) {
-		const [{ now, info }, tracked] = await Promise.all([open(task, root), store.tracked({ task }, root)]);
+		const tracked = await store.tracked({ task }, root);
+		if (tracked.closed && !closed) continue;
+		const { now, info } = await open(task, root);
 		const byId = new Map(now.cards.map((card) => [card.id, card]));
 		const wrote = (comments: readonly Comment[]) => Math.max(0, ...comments.map((each) => each.at));
 		const owned = checklistOwner(now);
@@ -296,7 +298,6 @@ export async function listOf(place: WorkspaceId, label: string | undefined, clos
 				comments: card.comments,
 				link: cardLink(task, card.id),
 			}));
-		if (tracked.closed && !closed) continue;
 		if (label !== undefined && !tracked.labels.includes(label) && subtasks.length === 0) continue;
 		tasks.push({
 			task,
