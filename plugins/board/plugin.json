@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.board",
+	"version": "0.7.0",
+	"title": "Task board",
+	"description": "One worker per checklist, optional delegation and direct Inbox reviews. A local change of Kanbanestrator by Armin Ronacher (mitsuhiko); not for publishing.",
+	"icon": "view_column_2"
+}

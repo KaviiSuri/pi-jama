@@ -37,8 +37,8 @@ import {
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type BoardId, BoardKind, FIRST_CONFIG } from "../../../derived/board/contract.ts";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { type BoardId, BoardKind, FIRST_CONFIG } from "../../board/contract.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { InWorktree, WithWorktree } from "../../worktree/contract.ts";
 import { ProjectBoard, ProjectLead, SessionTasks, Task, type TaskInput, TaskNotes, ToBacklog } from "../contract.ts";
 import { chatColumnOf } from "../facts.ts";
@@ -222,11 +222,40 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 		assert.deepEqual([listed!.started, listed!.column], [false, "shaped"], "a spec makes it shaped");
 		assert.ok(cards.every((card) => card.status === "shaped"));
 
-		// Started by a person: the chat leads.
+		await tasks.comment({ subtask: 2, text: "Keep the old flag." }, ctx);
+		// A checklist does not opt into delegation.
 		assert.equal((await startIt(task, ctx)).session, chat);
-		assert.equal((await until(read.orchestrator, () => true, ctx)).session, chat);
-		cards = await until(read.cards, () => true, ctx);
+		assert.equal((await until(read.orchestrator, () => true, ctx)).session, null);
+		cards = await until(read.cards, (rows) => rows.some((c) => c.session === chat), within("one worker", ctx));
+		assert.equal(cards.filter((c) => c.session !== null).length, 1);
+		assert.equal(cards.filter((c) => c.stage === "backlog" && !c.autoStart).length, 2);
+		const assignment = await read.card({ card: cards.find((c) => c.session === chat)!.id }, ctx);
+		assert.match(assignment.description, /#2 Command after #1\nCall it\.\nComment: Keep the old flag\./);
+		assert.match(assignment.description, /#1 Writer\nWrite it\./);
+		assert.equal(
+			(await tasks.list({}, ctx)).tasks[0]!.subtasks.some((c) => c.ready),
+			false,
+		);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
+	});
+});
+
+it("keeps long checklist details accessible without copying them into the assignment", async () => {
+	await script(["Fine."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const body = "z".repeat(1500);
+		const { task } = await tasks.add({ name: "Long", subtasks: [{ title: "Verify", body }] }, ctx);
+		await startIt(task, ctx);
+		const { read } = await boardOf(task, ctx);
+		const cards = await until(read.cards, (rows) => rows.some((c) => c.session === chat), within("assigned", ctx));
+		const assignment = await read.card({ card: cards.find((c) => c.session === chat)!.id }, ctx);
+		assert.match(assignment.description, /#1 Verify \(read details\)/);
+		assert.ok(!assignment.description.includes(body));
+		assert.equal((await tasks.read({ subtask: 1 }, ctx)).body, body);
+		const other = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		await assert.rejects(other.claim({ task, subtask: 1 }, ctx), /already has a worker/);
 	});
 });
 
@@ -258,7 +287,7 @@ it("asks before subtasks start without the chat's unsaved work, and goes on by i
 		const tasks = await ctx.get(SessionTasks, { session: chat });
 		const { task } = await tasks.add({ name: "Split", subtasks: [one] }, ctx);
 		const { read, write } = await boardOf(task, ctx);
-		await startIt(task, ctx);
+		await tasks.start({ split: true }, ctx);
 		const [card] = await until(read.cards, (now) => now.length === 1, within("it", ctx));
 		await write.start({ card: card!.id }, ctx);
 		await waiting(/uncommitted file/, ctx);
@@ -542,7 +571,10 @@ it("starts from words in the chat as from the button: in worktrees, alone or lea
 		assert.ok(!existsSync(join(folder, "where")));
 		assert.equal(git("rev-list", "--count", "main").trim(), "1");
 	});
-	await script([start, "Started."]);
+	await script([
+		callAnswer("codemode", { code: "return await tools.kavii__tasks__tools__start({split:true});" }),
+		"Started.",
+	]);
 	await asOwner(async (ctx) => {
 		const chat = await newChat(ctx);
 		const { task } = await (await ctx.get(SessionTasks, { session: chat })).add(
@@ -578,6 +610,8 @@ it("calls a chat that leads subtasks Lead, but keeps the name a person gave it a
 		await withTicks(await ctx.get(Workspace, { workspace: named.session }), "rename")!.setName({ name: "Mine" }, ctx);
 		await leads.tasks.add({ name: "Exports", subtasks: [one] }, ctx);
 		await named.tasks.add({ name: "Imports", subtasks: [one] }, ctx);
+		await leads.tasks.start({ split: true }, ctx);
+		await named.tasks.start({ split: true }, ctx);
 		await alone.tasks.save({ name: "Typo", spec: "Fix it." }, ctx);
 		for (let i = 0; i < 200 && (await nameOf(leads.session)) !== "Lead"; i++) await pause(50);
 		await pause(1_500);
@@ -614,4 +648,91 @@ it("puts a chat that is no task where its mark says, and never calls a quiet one
 	const at = (["working", "failed", "unread", "idle"] as const).map((mark) => chatColumnOf(mark, 0));
 	assert.deepEqual(at, ["running", "needs", "idle", "idle"]);
 	assert.equal(chatColumnOf("working", 1), "needs", "it waits for an answer");
+});
+
+it("follows one ticket without claiming or waking, coalesces updates, and stops following", async () => {
+	await script(["No unsolicited messages."]);
+	await asOwner(async (ctx) => {
+		const source = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		const { task } = await source.save({ name: "Mailbox", separate: true }, ctx);
+		await source.add({ task, subtasks: [one, { title: "Other", body: "Separate" }] }, ctx);
+		const chat = await newChat(ctx, "Reader");
+		const reader = await ctx.get(SessionTasks, { session: chat });
+		const snapshot = await reader.subscribe({ task, subtask: 1 }, ctx);
+		assert.match(snapshot.text, /Writer/);
+		assert.doesNotMatch(snapshot.text, /Other/);
+		assert.equal((await reader.brief({}, ctx)).text, "");
+		assert.equal((await source.list({}, ctx)).tasks[0]!.subtasks[0]!.claimed, false);
+		await source.comment({ task, subtask: 2, text: "Invisible" }, ctx);
+		await source.comment({ task, subtask: 1, text: "New evidence" }, ctx);
+		const next = await reader.brief({}, ctx);
+		assert.match(next.text, /New evidence/);
+		assert.doesNotMatch(next.text, /Invisible/);
+		assert.equal((await reader.brief({}, ctx)).text, next.text);
+		await reader.seen({ updates: next.updates! }, ctx);
+		assert.equal((await reader.brief({}, ctx)).text, "");
+		await reader.subscribe({ task, subtask: 1, enabled: false }, ctx);
+		await source.comment({ task, subtask: 1, text: "Later" }, ctx);
+		assert.equal((await reader.brief({}, ctx)).text, "");
+		assert.deepEqual((await control(chat)).answers, []);
+	});
+});
+
+it("tracks two assigned tickets in one worker session and reports the first before the second finishes", async () => {
+	await script(["Fine.", "First result.", "Second result."]);
+	await asOwner(async (ctx) => {
+		const lead = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: lead });
+		const { task } = await tasks.add(
+			{
+				name: "Parallel",
+				subtasks: [
+					{ title: "Worktree", body: "Own the change." },
+					one,
+					{ title: "Second", body: "Next.", after: [2] },
+				],
+			},
+			ctx,
+		);
+		await tasks.start({ split: true }, ctx);
+		const { read, write } = await boardOf(task, ctx);
+		const cards = await until(read.cards, (c) => c.length === 3, ctx);
+		const first = cards.find((c) => c.number === 1)!;
+		await write.start({ card: first.id }, ctx);
+		const started = await until(
+			read.cards,
+			(c) => c.some((k) => k.number === 1 && k.session !== null),
+			within("worker", ctx),
+		);
+		const worker = started.find((c) => c.number === 1)!.session!;
+		for (const subtask of [2, 3]) await tasks.claim({ subtask, assignee: worker }, ctx);
+		const list = await ctx.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
+		const thing = (await until(list.list, (l) => !!l.rows.length, ctx)).rows[0]!.thing as BoardId;
+		await (await t.client({ kind: "worker", session: lead }, context)).root(async (root) => {
+			const ref = await root.get(BoardKind.contract, { workspace: lead, thing });
+			await withTicks(ref, "work")!.startRun(
+				{ title: "Follow", goal: "Together", cards: cards.filter((c) => c.number !== 1).map((c) => c.id) },
+				root,
+			);
+		}, context);
+		await (await t.client({ kind: "worker", session: worker }, context)).root(async (root) => {
+			const mine = await root.get(SessionTasks, { session: worker });
+			for (let n = 0; n < 120 && (await control(worker)).answers.length < 2; n++) await pause(100);
+			assert.equal((await control(worker)).answers.length, 2);
+			await mine.comment({ subtask: 2, text: "Worker sees the assignment" }, root);
+			const before = await mine.brief({}, root);
+			assert.match(before.text, /Writer/);
+			await mine.subscribe({ subtask: 2 }, root);
+			await mine.close({ subtask: 2, comment: "First evidence" }, root);
+			const next = await mine.brief({}, root);
+			assert.equal(next.text.match(/"title":"Writer"/g)?.length, 1);
+			assert.match(next.text, /"title":"Second".*"active":true/);
+			for (let n = 0; n < 120 && (await control(lead)).answers.length < 2; n++) await pause(100);
+			assert.equal((await control(lead)).answers.length, 2);
+			assert.equal((await until(read.runs, () => true, ctx))[0]!.state, "active");
+			await mine.close({ subtask: 3, comment: "Second evidence" }, root);
+		}, context);
+		await until(read.runs, (rs) => rs[0]?.state === "done", within("all received", ctx));
+		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 2);
+	});
 });

@@ -27,10 +27,21 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { admitOwner, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, ServerRuntime, serveSelections, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import type { Root } from "../../lib/option-server.ts";
-import { Box, Complaint, ComplaintsPage, ComplaintTools, Desk, FIXED, groupsOf, keyOf, SWITCHES } from "./contract.ts";
+import {
+	Box,
+	Complaint,
+	ComplaintPages,
+	ComplaintsPage,
+	ComplaintTools,
+	Desk,
+	FIXED,
+	groupsOf,
+	keyOf,
+	SWITCHES,
+} from "./contract.ts";
 import { complaintsPlugin } from "./plugin.ts";
 
 const Switches = complaintsPlugin.thingValue(ComplaintTools, "switches", switchesValue(SWITCHES));
@@ -197,6 +208,7 @@ function serveDesk(host: FacetHost<PiRoamPrincipal>): void {
 }
 
 export default defineFacet((host) => {
+	serveSelections(host, [ComplaintPages]);
 	serveStore(host);
 	serveBox(host);
 	serveDesk(host);

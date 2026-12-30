@@ -1,3 +1,2 @@
 # Plugins from elsewhere, one source per line, each pinned to the commit whose source was read.
 git:github.com/svensvx/pi-roam-claude-sub@28f5e9a10f664e7776fbcedb211fc7b71984a1ca
-git:github.com/badlogic/pi-roam-automation@c67028500948c8c5cafb14057df8142e53a0e43c

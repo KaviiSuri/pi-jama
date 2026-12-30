@@ -1,0 +1,353 @@
+.paper {
+	max-width: 46rem;
+	margin: auto;
+	padding: clamp(16px, 5vw, 60px) 20px 80px;
+}
+.paper fieldset {
+	border: none;
+	padding: 0;
+	margin: 0;
+	min-width: 0;
+}
+.paper nav,
+.paper footer {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex-wrap: wrap;
+}
+.paper button,
+.paper select,
+.paper input {
+	border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+	border-radius: 7px;
+	font: inherit;
+	font-size: 13px;
+	color: inherit;
+	background: transparent;
+	padding: 7px 11px;
+	cursor: pointer;
+}
+.paper button:hover,
+.paper button[aria-pressed="true"] {
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.paper nav button:last-child,
+.paper footer button {
+	margin-left: auto;
+}
+.paper h1 {
+	font:
+		normal clamp(26px, 4vw, 38px) / 1.2 Georgia,
+		serif;
+	margin: 32px 0 16px;
+}
+.paper article,
+.paper textarea {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font:
+		19px / 1.75 Georgia,
+		serif;
+	margin: 24px 0 0;
+	padding: 18px 0;
+	border: none;
+	border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.paper textarea {
+	width: 100%;
+	color: inherit;
+	background: none;
+	min-height: 33vh;
+	resize: vertical;
+	outline-offset: 5px;
+}
+.paper footer {
+	margin-top: 18px;
+}
+.paper footer button {
+	background: #b6d6b4;
+	color: #17291f;
+	font-weight: 600;
+}
+.paper button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.paper small {
+	opacity: 0.75;
+}
+.rhythm {
+	margin-top: 22px;
+	padding: 18px 0;
+	border-block: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.stats {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 6px;
+	margin-bottom: 20px;
+}
+.stats b {
+	font:
+		normal 32px Georgia,
+		serif;
+	display: block;
+}
+.stats small,
+.calendar small {
+	opacity: 0.7;
+	font-size: 12px;
+}
+.calendar {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: 4px;
+	text-align: center;
+	margin-top: 14px;
+}
+.calendar button {
+	padding: 5px 0;
+	border: none;
+	background: color-mix(in srgb, currentColor 5%, transparent);
+	font-variant-numeric: tabular-nums;
+}
+.calendar button[data-written="true"] {
+	color: #183023;
+	background: #afd2aa;
+	font-weight: 650;
+}
+.calendar button[aria-pressed="true"] {
+	outline: 2px solid #c28b47;
+	outline-offset: 0;
+}
+.calendar button[data-muted="true"] {
+	opacity: 0.4;
+}
+.library {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	max-height: 12rem;
+	overflow: auto;
+	margin-top: 14px;
+}
+.wiki input {
+	width: 100%;
+	cursor: text;
+	margin-bottom: 10px;
+}
+.wiki article button {
+	padding: 1px 4px;
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	border: 0;
+}
+.wiki small {
+	opacity: 0.7;
+}
+.paper {
+	max-width: 45rem;
+	padding: clamp(14px, 4vw, 40px) clamp(14px, 3vw, 30px) 60px;
+}
+.paper fieldset > nav {
+	gap: 2px;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	padding-bottom: 10px;
+}
+.paper fieldset > nav button,
+.dateline button {
+	border: 0;
+	padding: 7px 9px;
+}
+.paper[data-focus="true"] fieldset > nav,
+.library[hidden] {
+	display: none;
+}
+.dateline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: clamp(22px, 5vw, 46px) 0 14px;
+}
+.dateline h1 {
+	margin: 0;
+	font-size: clamp(25px, 4vw, 35px);
+	letter-spacing: -0.035em;
+}
+.dateline button {
+	opacity: 0.75;
+	flex-shrink: 0;
+}
+.editor,
+.paper article {
+	font:
+		clamp(18px, 2.5vw, 20px) / 1.72 Georgia,
+		serif;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+.paper article {
+	border: 0;
+	padding: 0;
+	margin-top: 24px;
+}
+.editor {
+	position: relative;
+}
+.editor > div {
+	min-height: 34vh;
+	outline: none;
+	padding: 22px 0;
+	position: relative;
+	z-index: 1;
+	caret-color: currentColor;
+}
+.paper[data-focus="true"] .editor > div {
+	min-height: 55vh;
+}
+.editor p,
+.paper article p {
+	margin: 0 0 0.85em;
+}
+.editor :is(h1, h2, h3),
+.paper article h2 {
+	font:
+		bold 1.3em / 1.35 Georgia,
+		serif;
+	margin: 0 0 0.6em;
+}
+.paper :is(ul, ol) {
+	padding-inline-start: 1.5em;
+}
+.paper ul {
+	list-style: disc;
+}
+.paper ol {
+	list-style: decimal;
+}
+.paper li p {
+	margin: 0;
+}
+.paper blockquote {
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid #82a790;
+	font-style: italic;
+}
+.paper footer {
+	border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	padding-top: 14px;
+}
+.paper footer button {
+	padding: 9px 15px;
+}
+.paper footer button:hover {
+	background: #9abf98;
+}
+.paper footer button:disabled {
+	opacity: 0.55;
+}
+.wiki article button {
+	overflow-wrap: anywhere;
+}
+.paper .wiki > button {
+	margin-bottom: 12px;
+}
+.paper :is(button, input):focus-visible {
+	outline: 2px solid #bd9558;
+	outline-offset: 2px;
+}
+.graph {
+	margin-top: 12px;
+}
+.legend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+	margin-block: 12px;
+}
+.legend button {
+	border: none;
+	padding: 5px 7px;
+	font-size: 12px;
+}
+.legend i {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 100%;
+	margin-right: 6px;
+}
+.map {
+	position: relative;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+	border-radius: 14px;
+	margin-bottom: 12px;
+	overflow: hidden;
+}
+.map svg {
+	display: block;
+	width: 100%;
+	aspect-ratio: 720 / 470;
+	touch-action: none;
+	cursor: grab;
+	user-select: none;
+}
+.map g {
+	cursor: pointer;
+	transition: opacity 0.14s;
+}
+.map text {
+	pointer-events: none;
+	font-weight: 550;
+}
+.zoom {
+	position: absolute;
+	right: 8px;
+	bottom: 8px;
+	display: flex;
+	gap: 3px;
+}
+.zoom button {
+	background: #252928;
+	color: #fff;
+	padding: 5px 8px;
+}
+.graph nav strong {
+	overflow-wrap: anywhere;
+}
+.graph button:hover,
+.legend button:hover {
+	background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.paper[data-focus="true"] .dateline h1 {
+	font:
+		normal 15px Georgia,
+		serif;
+	letter-spacing: 0;
+	opacity: 0.65;
+}
+.paper[data-focus="true"] footer {
+	border: 0;
+}
+.paper[data-focus="true"] .dateline button {
+	font-size: 12px;
+	opacity: 0.65;
+}
+.paper[data-focus="true"] .editor > div {
+	min-height: 60vh;
+}
+.paper[data-focus="true"] footer button:disabled {
+	visibility: hidden;
+}
+.paper[data-focus="true"] footer small {
+	opacity: 0.6;
+}
+.paper[data-focus="true"] .editor > div > div {
+	min-height: 55vh;
+}

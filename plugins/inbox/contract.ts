@@ -16,7 +16,9 @@ export const AskFields = {
 			"The answers, each a button of a few words. Leave out for a written reply.",
 		),
 	),
-	recommended: opt(described(int({ min: 0, max: 3 }), "Which option you would take, counted from 0.")),
+	recommended: opt(
+		described(int({ min: 0, max: 3 }), "Which option you would take, counted from 0. Required with `options`."),
+	),
 	because: opt(described(str({ max: 140 }), "Why you would take it, in one short sentence.")),
 	more: opt(described(str({ max: 3_000 }), "Background in Markdown, folded away. Never the options again.")),
 };

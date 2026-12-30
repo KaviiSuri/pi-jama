@@ -1,6 +1,7 @@
 // The complaint box: one in Pi, for the agents of every session. A complaint names what it is about, and those about the
 // same thing are one row on the page, so what goes wrong often is seen first.
 import {
+	admin,
 	arr,
 	described,
 	EpochMs,
@@ -155,13 +156,21 @@ export const Desk = complaintsPlugin.remote("desk", {
 });
 
 /** The page, a thing in Pi, so the sidebar has a row for it. It holds nothing. */
-export const ComplaintsPage = complaintsPlugin.thing("page", {
+export const ComplaintsPage = complaintsPlugin.thing("dashboard", {
 	version: 1,
 	input: obj({}),
 	ticks: { read: { label: messages.message("complaints"), atLeast: viewer } },
-	seed: { name: "Complaints", input: {} },
+	make: { atLeast: admin },
 });
 export const ComplaintsView = complaintsPlugin.view("page");
 
 export const SWITCHES = ["complain", "list", "fix"] as const;
-export const ComplaintTools = complaintsPlugin.thing("tools", toolSwitches(SWITCHES, "Complaint box"));
+// A seeded thing is permanently fixed in Global. Keep the switch contract but let Ops own it.
+const { seed: _seed, ...triage } = toolSwitches(SWITCHES, "Complaint box");
+export const ComplaintTools = complaintsPlugin.thing("triage", triage);
+
+export const ComplaintPages = complaintsPlugin.selection("pages", {
+	kinds: [ComplaintsPage],
+	depth: "everything",
+	sort: [],
+});

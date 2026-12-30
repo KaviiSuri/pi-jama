@@ -15,6 +15,7 @@ import {
 	ADD,
 	ADDED,
 	CLAIM,
+	CLAIM_RESULT,
 	CLOSE,
 	COMMENT,
 	EDIT,
@@ -26,8 +27,10 @@ import {
 	SAVE,
 	SAVED,
 	SessionTasks,
+	SNAPSHOT,
 	START,
 	STARTED,
+	SUBSCRIBE,
 	SWITCHES,
 	TaskTools,
 } from "./contract.ts";
@@ -114,15 +117,21 @@ export default defineFacet((host, self) => {
 			},
 		}),
 		defineTool({
+			name: nameOf("subscribe"),
+			description:
+				"Follow a task or one subtask without claiming it. Returns current state; updates arrive on your next turn, never waking you. Set enabled:false to stop. Owners and dependencies are included automatically.",
+			parameters: obj(SUBSCRIBE),
+			structuredOutputSchema: SNAPSHOT,
+			execute: async (args, _api, context) =>
+				answered(await on(context, (tasks, ctx) => tasks.subscribe(args, ctx))),
+		}),
+		defineTool({
 			name: nameOf("claim"),
 			description:
-				"Takes a subtask to work on by hand in this chat, so nobody else does. Refused when somebody has it.",
+				"Claim a checklist item or assign it to another session. Work through your active items one at a time. Only the owner or lead can transfer a claim. Pass the returned version to close.",
 			parameters: obj(CLAIM),
-			structuredOutputSchema: NOTHING,
-			execute: async (args, _api, context) => {
-				await on(context, (tasks, ctx) => tasks.claim(args, ctx));
-				return answered({});
-			},
+			structuredOutputSchema: CLAIM_RESULT,
+			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.claim(args, ctx))),
 		}),
 		defineTool({
 			name: nameOf("close"),

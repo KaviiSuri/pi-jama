@@ -16,8 +16,6 @@ import {
 	SelectionList,
 	sessionOf,
 	type ThingId,
-	ThingsList,
-	until,
 	uuidv7,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -43,6 +41,7 @@ import { messages } from "./messages.ts";
 import { chatWorktreePlugin } from "./plugin.ts";
 
 const Sessions = chatWorktreePlugin.selection("sessions", { kinds: [SessionWorkspace], depth: "everything", sort: [] });
+const CleanupPages = chatWorktreePlugin.selection("pages", { kinds: [CleanupPage], depth: "everything", sort: [] });
 const Projects = chatWorktreePlugin.selection("projects", { kinds: [Project], depth: "below", sort: [] });
 
 const refuse = (message: MessageData) => invalid("args", `worktree: ${message.key}`, { message });
@@ -178,7 +177,7 @@ function rowOf(found: Found, machine: MachineId, main: string, all: readonly Cha
 }
 
 export function serveCleanup(host: FacetHost<PiRoamPrincipal>): void {
-	serveSelections(host, [Sessions, Projects]);
+	serveSelections(host, [Sessions, Projects, CleanupPages]);
 	thingServer(host, CleanupPage, { implement: () => ({}) });
 	host.serve(
 		Cleanup,
@@ -272,9 +271,8 @@ export function serveCleanup(host: FacetHost<PiRoamPrincipal>): void {
 				page: (_args, ctx) =>
 					runtime.value.host.root(async (root) => {
 						const pi = await things.pi({}, root);
-						const at = { workspace: pi, kind: CleanupPage.name, from: "here" } as const;
-						const [row] = (await until((await root.get(ThingsList, at)).list, () => true, root)).rows;
-						if (row !== undefined) return { workspace: pi, page: row.thing as ThingId };
+						const [row] = await all(CleanupPages.name, root);
+						if (row?.parent) return { workspace: row.parent, page: row.row as ThingId };
 						const by = { kind: "person", person: await things.owner({}, root) } as const;
 						const asked = { workspace: pi, name: "Clean up", input: {}, by };
 						return { workspace: pi, page: (await makeThing(things, CleanupPage, asked, root)).thing };

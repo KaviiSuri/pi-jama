@@ -18,7 +18,7 @@ import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environme
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, openPage, owner } from "@earendil-works/pi-roam/v1/testing";
-import { setupCopy } from "../../../derived/board/test/script.ts";
+import { setupCopy } from "../../board/test/script.ts";
 import { ProjectLead } from "../contract.ts";
 
 const ROOT = await setupCopy();

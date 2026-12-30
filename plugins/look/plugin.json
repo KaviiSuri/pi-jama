@@ -3,5 +3,6 @@
 	"name": "kavii.look",
 	"version": "0.1.0",
 	"title": "Look",
+	"requires": ["pi.coding"],
 	"description": "Tokyo Night over all of Pi Roam, with Haze: a picture that is light at the top of the window and fades into the theme's colour before the text."
 }

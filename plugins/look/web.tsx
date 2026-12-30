@@ -1,7 +1,8 @@
 // Wears the chosen palette and the haze on every page, and the rows in a person's settings that choose them.
-import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { collect, defineFacet, type KindName, Translations } from "@earendil-works/pi-roam/v1";
 import { LayersIcon, pageHold, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { Theme as Appearance } from "@earendil-works/pi-roam/v1/web/chrome";
+import { CodingRailRows, type RailRow } from "@earendil-works/pi-roam/v1/web/coding";
 import { PreferenceChoice, preferenceSection, usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { HAZE_PATH, HazeChoice, PALETTES, PaletteChoice } from "./contract.ts";
@@ -13,6 +14,11 @@ import { tokensFor } from "./tokens.ts";
 
 export default defineFacet((_host, self) => {
 	pageHold(self, Wear);
+	collect(
+		self,
+		CodingRailRows,
+		retired.map((kind) => ({ kind: kind as KindName, line: RetiredRow })),
+	);
 	preferenceSection(self, {
 		name: "look",
 		title: messages.message("section"),
@@ -68,4 +74,11 @@ function Choices() {
 			/>
 		</>
 	);
+}
+
+// Pi keeps seeded rows fixed even after their plugin or kind is retired. Hide only
+// the old Global shortcuts in Coding, never their replacements or Settings rows.
+const retired = ["kavii.complaints.page", "kavii.complaints.tools", "kavii.skills.library", "oddship.ntfy.settings"];
+function RetiredRow({ row }: { row: RailRow }) {
+	return row.kind === "thing" && row.fixed ? <span hidden data-look-retired="" /> : null;
 }

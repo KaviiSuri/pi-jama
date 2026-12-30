@@ -11,16 +11,19 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { type Card, SHAPED } from "../../derived/board/contract.ts";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { admitPresent, type Root } from "../../lib/option-server.ts";
+import { type Card, SHAPED } from "../board/contract.ts";
+import { activeItems, checklistItem } from "../board/shared/cards.ts";
 import { SessionTasks, Task } from "./contract.ts";
-import { isStarted } from "./facts.ts";
+import { checklistOwner, isStarted } from "./facts.ts";
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
+import { mailbox, readable } from "./subscriptions.ts";
 import {
+	assignment,
 	begin,
-	CLAIMED,
 	cardLink,
 	infoOf,
 	isOpen,
@@ -196,11 +199,28 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 					}, ctx),
 				list: ({ label, closed = false }, ctx) =>
 					asServer(async (root) => ({ tasks: await listOf((await where(root)).place, label, closed, root) }), ctx),
+				subscribe: ({ task: ref, subtask = -1, enabled = true }, ctx) =>
+					asServer(async (root) => {
+						const task = await find(ref, root);
+						if (!(await readable(task, ctx))) throw no("Cannot read that task.");
+						if (subtask !== -1) cardOf((await open(task, root)).now.cards, subtask);
+						await store.follow({ session, task, subtask, enabled }, root);
+						if (!enabled) return { text: "Stopped following. Assignment and dependency updates still apply." };
+						const at = await where(root);
+						const { text, updates } = await mailbox(session, at.place, at.task, ctx, root, { task, subtask });
+						await store.seen({ session, updates }, root);
+						return { text };
+					}, ctx),
+				seen: ({ updates }, ctx) => asServer((root) => store.seen({ session, updates }, root), ctx),
 				brief: (_args, ctx) =>
 					asServer(async (root) => {
 						const { place, task } = await where(root);
-						if (task !== undefined || !(await isLead(place, root))) return { text: "" };
-						return { text: leadBrief(await listOf(place, undefined, true, root)) };
+						const lead =
+							task === undefined && (await isLead(place, root))
+								? leadBrief(await listOf(place, undefined, true, root))
+								: "";
+						const { text, updates } = await mailbox(session, place, task, ctx, root);
+						return { text: [lead, text].filter(Boolean).join("\n"), updates };
 					}, ctx),
 				read: ({ task: ref, subtask }, ctx) =>
 					asServer(async (root) => {
@@ -216,7 +236,8 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						return {
 							name: card.title,
 							body: description,
-							labels: card.labels.filter((each) => each !== CLAIMED),
+							labels: card.labels,
+							...assignment(card, checklistOwner(now), activeItems(now.cards, checklistOwner(now))),
 							closed: !isOpen(card),
 							comments: entries
 								.filter((each) => each.kind !== "event")
@@ -263,14 +284,13 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 							const to = statuses.find((each) => (shaped ? each.id === SHAPED : each.stage === "backlog"));
 							if (to !== undefined) await write.move({ card: card.id, status: to.id, before: "" }, root);
 						}
-						const claimed = card.labels.includes(CLAIMED) ? [CLAIMED] : [];
 						await write.change(
 							{
 								card: card.id,
 								change: {
 									...(name === undefined ? {} : { title: name }),
 									...(body === undefined ? {} : { description: body }),
-									...(labels === undefined ? {} : { labels: [...labels, ...claimed] }),
+									...(labels === undefined ? {} : { labels }),
 									...(blockedBy === undefined
 										? {}
 										: { blockedBy: blockedBy.map((each) => cardOf(now.cards, each).id) }),
@@ -291,19 +311,49 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						await write.comment({ card: cardOf(now.cards, subtask).id, text, toAgent: false }, root);
 						return null;
 					}, ctx),
-				claim: ({ task: ref, subtask }, ctx) =>
-					asServer(async (root) => {
-						const { write, now } = await open(await find(ref, root), root);
-						const card = cardOf(now.cards, subtask);
-						if (card.labels.includes(CLAIMED)) throw no("Somebody has claimed it already.");
-						if (!untouched(card)) throw no("An agent of its own works on it, or did.");
-						await write.change({ card: card.id, change: { labels: [...card.labels, CLAIMED] } }, root);
-						return null;
-					}, ctx),
-				close: ({ task: ref, subtask, comment }, ctx) =>
+				claim: ({ task: ref, subtask, assignee = session, version }, ctx) =>
 					asServer(async (root) => {
 						const task = await find(ref, root);
-						const { write, manage, now } = await open(task, root);
+						const { manage, now } = await open(task, root);
+						const card = cardOf(now.cards, subtask);
+						const solo = checklistOwner(now);
+						if (solo && (solo !== session || solo !== assignee)) throw no("This checklist already has a worker.");
+						if ((await store.tracked({ task }, root)).closed) throw no("This task is closed.");
+						if (card.assignee && version === undefined) throw no("Somebody has claimed it already.");
+						if ((version ?? 0) !== (card.assignmentVersion ?? 0)) throw no("Stale assignment version.");
+						if (card.assignee || assignee !== session) {
+							const { place } = await where(root);
+							if (
+								card.assignee &&
+								card.assignee !== session &&
+								session !== now.orchestrator.session &&
+								!(await isLead(place, root))
+							)
+								throw no("Only the assignee or lead can transfer a claim.");
+							if (assignee !== session) {
+								const target = await infoOf(assignee, root);
+								if (!target.present || target.kind !== SessionWorkspace.name || !target.parent)
+									throw no("No such session.");
+								if (target.parent !== place) {
+									const parent = await infoOf(target.parent, root);
+									if (parent.kind !== Task.name || parent.parent !== place)
+										throw no("Assign to a session of this project.");
+								}
+							}
+						}
+						await store.follow({ session, task, subtask: 0, enabled: true }, root);
+						if (assignee !== session)
+							await store.follow({ session: assignee, task, subtask: 0, enabled: true }, root);
+						await manage.checklist(
+							{ card: card.id, session, version: version ?? 0, action: { kind: "claim", assignee } },
+							root,
+						);
+						return { assignee, version: (version ?? 0) + 1 };
+					}, ctx),
+				close: ({ task: ref, subtask, comment, version }, ctx) =>
+					asServer(async (root) => {
+						const task = await find(ref, root);
+						const { manage, now } = await open(task, root);
 						if (subtask === undefined) {
 							if (now.cards.some((card) => isOpen(card) && !card.archived && !untouched(card)))
 								throw no("Agents still work on it. A person stops it, or approves what they did.");
@@ -314,11 +364,21 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						}
 						const card = cardOf(now.cards, subtask);
 						// Closing is for questions and notes. Work an agent did lands when a person approves it, never like this.
-						if (!untouched(card))
+						if (!checklistItem(card))
 							throw no("An agent of its own worked on it: a person approves that, nobody closes it.");
-						if (comment !== undefined)
-							await write.comment({ card: card.id, text: comment, toAgent: false }, root);
-						await manage.land({ card: card.id }, root);
+						// Legacy calls can only close the initial assignment. A transfer away and back needs a fresh version.
+						const current = card.assignmentVersion ?? 0;
+						if (current > 1 && version === undefined)
+							throw no("Reassigned: close with the current assignment version.");
+						await manage.checklist(
+							{
+								card: card.id,
+								session,
+								version: version ?? current,
+								action: { kind: "close", ...(comment === undefined ? {} : { comment }) },
+							},
+							root,
+						);
 						return null;
 					}, ctx),
 				start: ({ task: ref, split = false }, ctx) =>

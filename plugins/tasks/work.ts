@@ -17,18 +17,24 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { Card } from "../../derived/board/contract.ts";
-import { hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../../derived/board/shared/cards.ts";
 import type { Root } from "../../lib/option-server.ts";
+import type { Card } from "../board/contract.ts";
+import { activeItems, checklistItem, hasCycle, isAbandoned, isDone, LEAD, unblocked } from "../board/shared/cards.ts";
 import { type Comment, Task } from "./contract.ts";
-import { columnOf, isFinished, isStarted, startWords, subtaskColumnOf, subtasksOf, wholeText } from "./facts.ts";
+import {
+	checklistOwner,
+	columnOf,
+	isFinished,
+	isStarted,
+	startWords,
+	subtaskColumnOf,
+	subtasksOf,
+	wholeText,
+} from "./facts.ts";
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
 import { boardOf } from "./server.ts";
 import { TaskStore, type Told } from "./store.ts";
-
-/** The label a subtask carries while somebody works on it by hand. */
-export const CLAIMED = "claimed";
 
 export const taskLink = (task: string) => `/at/w/${task}?app=pi.coding.app`;
 export const cardLink = (task: string, card: string) => `/at/w/${task}/-/~card/${card}?app=pi.coding.app`;
@@ -62,8 +68,12 @@ export async function open(task: WorkspaceId, ctx: Root) {
 
 export const isOpen = (card: Card) => !isDone(card) && !isAbandoned(card);
 /** Not begun by anyone: nothing of it could be lost or landed. */
-export const untouched = (card: Card) =>
-	card.stage === "backlog" && card.session === null && card.branch === "" && !card.autoStart;
+export const untouched = (card: Card) => checklistItem(card) && !card.assignee;
+
+export function assignment(card: Card, solo: Card["session"] | undefined, active: ReadonlySet<string>) {
+	const assignee = card.session ?? card.assignee ?? (checklistItem(card) ? solo : undefined);
+	return { ...(assignee ? { assignee } : {}), version: card.assignmentVersion ?? 0, active: active.has(card.id) };
+}
 
 export type Saved = { readonly spec?: string; readonly labels?: string[]; readonly shaped?: boolean };
 
@@ -112,8 +122,40 @@ export async function setAfter(task: WorkspaceId, after: readonly WorkspaceId[],
 	await store.track({ task, after: [...new Set(after)] }, root);
 }
 
+/** Keep short checklists self-contained. Large items stay in Tasks, never silently truncated. */
+async function workBrief(
+	spec: string,
+	items: readonly Card[],
+	detail: (card: Card) => Promise<string>,
+): Promise<string> {
+	const goal = spec.length <= 40_000 ? spec : "Read the full spec and comments with kavii__tasks__tools__read({}).";
+	if (!items.length) return goal;
+	const lines = [
+		goal,
+		"Checklist: work in dependency order. Close each item with evidence. Read any omitted details with kavii__tasks__tools__read({subtask: N}).",
+	];
+	const numbers = new Map(items.map((c) => [c.id, c.number]));
+	let remaining = 8000;
+	for (const [index, item] of items.entries()) {
+		const after = item.blockedBy.map((id) => `#${numbers.get(id) ?? "?"}`).join(", ");
+		const title = `#${item.number} ${item.title}${after ? ` after ${after}` : ""}`;
+		const body = index < 12 && remaining > 0 ? await detail(item) : undefined;
+		const line =
+			body !== undefined && body.length <= Math.min(1200, remaining)
+				? `${title}\n${body}`
+				: `${title} (read details)`;
+		if (line.length > remaining) {
+			lines.push("More items: read the remaining checklist with kavii__tasks__tools__list({}).");
+			break;
+		}
+		lines.push(line);
+		remaining -= line.length + 2;
+	}
+	return lines.join("\n\n");
+}
+
 /**
- * Starts a task, or has it wait for the tasks before it. `lead`: in subtasks, which any it has already mean too.
+ * Starts a task, or has it wait for the tasks before it. `lead`: explicitly delegated.
  * `one`: its chat does all of it, one made for it where it grew from none.
  */
 export async function begin(
@@ -138,7 +180,7 @@ export async function begin(
 	const { name } = await infoOf(task, root);
 	const id = `begin-${epochNow()}`;
 	let chat = desk?.seat ?? null;
-	const alone = told.how === "one" && !now.cards.some((card) => !card.archived);
+	const alone = told.how === "one";
 	if (!alone) {
 		await write.begin({ id, text: startWords(comments) }, root);
 		chat = (await until(read.orchestrator, () => true, root)).session;
@@ -159,7 +201,14 @@ export async function begin(
 			await settings.setChat({ session: chat }, root);
 		}
 		// It gets its worktree before it hears of its work: told first, an agent may begin in the project's own folder.
-		await write.adopt({ title: name.slice(0, 200), description: wholeText(info.goal, comments) || name }, root);
+		const items = now.cards.filter((card) => !card.archived).sort((a, b) => a.number - b.number);
+		const description = await workBrief(wholeText(info.goal, comments) || name, items, async (card) => {
+			const { description, entries } = await read.card({ card: card.id }, root);
+			return [description, ...entries.filter((e) => e.kind === "comment").map((e) => `Comment: ${e.text}`)].join(
+				"\n",
+			);
+		});
+		await write.adopt({ title: name.slice(0, 200), description }, root);
 	}
 	await store.track({ task, closed: false, told: null }, root);
 	return { session: chat, waitsFor: [], alone };
@@ -205,19 +254,22 @@ export async function listOf(place: WorkspaceId, label: string | undefined, clos
 		const [{ now, info }, tracked] = await Promise.all([open(task, root), store.tracked({ task }, root)]);
 		const byId = new Map(now.cards.map((card) => [card.id, card]));
 		const wrote = (comments: readonly Comment[]) => Math.max(0, ...comments.map((each) => each.at));
+		const owned = checklistOwner(now);
+		const active = activeItems(now.cards, owned);
 		const subtasks = subtasksOf(now)
 			.filter(({ card }) => (closed || isOpen(card)) && (label === undefined || card.labels.includes(label)))
 			.map(({ card, state }) => ({
 				number: card.number,
 				title: card.title,
-				labels: card.labels.filter((each) => each !== CLAIMED),
-				state: state === "idle" ? subtaskColumnOf(now, card, info.statuses) : state,
+				labels: card.labels,
+				state: state === "idle" ? subtaskColumnOf(card, info.statuses) : state,
 				blockedBy: card.blockedBy.flatMap((id) => {
 					const other = byId.get(id);
 					return other === undefined || isDone(other) ? [] : [other.number];
 				}),
-				claimed: card.labels.includes(CLAIMED),
-				ready: untouched(card) && !card.labels.includes(CLAIMED) && unblocked(card, byId),
+				claimed: !!card.session || !!card.assignee || (!!owned && checklistItem(card)),
+				...assignment(card, owned, active),
+				ready: !owned && untouched(card) && unblocked(card, byId),
 				comments: card.comments,
 				link: cardLink(task, card.id),
 			}));
