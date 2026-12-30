@@ -72,6 +72,7 @@ import {
 	land,
 	makeWorktree,
 	mergePullRequest,
+	occupied,
 	offerPullRequest,
 	type Place,
 	preciousIgnored,
@@ -81,6 +82,7 @@ import {
 	type Run,
 	removeWorktree,
 	repoOf,
+	reuseWorktree,
 	runCommands,
 	saveWork,
 	slug,
@@ -634,9 +636,14 @@ class Engine {
 		// The chat the task grew from takes it on: what it did so far comes along.
 		const chat = card.body.session;
 		if (chat !== null) await this.#idle(chat, store, at, root);
-		// A continuation is reserved with both a session and its repository before
-		// the branch is allocated. On restart, its branch path is already recorded.
-		const followUp = chat !== null && card.body.createdFrom !== null && card.inner.repo !== "";
+		// A session can be assigned to several successive cards, never to its own delegation.
+		const parent =
+			chat && card.body.createdFrom
+				? await store.card({ board: at.board, card: card.body.createdFrom }, root)
+				: null;
+		const followUp = parent !== null && parent.body.session === chat;
+		const retained =
+			followUp && parent.inner.retained ? { ...parent.inner.retained, tip: parent.inner.landedTip } : undefined;
 		if (followUp && (!ground || card.inner.repo !== ground.repo.common))
 			throw new GitProblem("The previous assignment's repository changed.");
 		if (ground !== undefined && board.location !== null) {
@@ -671,23 +678,50 @@ class Engine {
 				return;
 			}
 			if (card.body.branch === "") {
-				// Card numbers repeat across boards sharing a repository. Never recycle a closed PR branch.
-				const name = `${card.body.number}-${slug(card.body.title)}${followUp ? `-${card.card}` : ""}`;
+				const saved = card.inner.saved;
+				const name = `${card.body.number}-${slug(card.body.title)}`;
+				const location = (name: string) => ({
+					path: worktreePath(repo, board.config.worktrees, name),
+					branch: `subtask/${name}`,
+					base,
+				});
+				// Card numbers repeat across boards. Only resume work this card deliberately saved.
+				const place =
+					followUp || (await occupied(run, repo, location(name)))
+						? location(`${name}-${card.card}`)
+						: location(name);
+				if (saved) {
+					const state = await workState(run, repo, { ...place, branch: saved.branch });
+					if (
+						card.inner.repo !== repo.common ||
+						saved.branch === base ||
+						state.exists ||
+						!saved.tip ||
+						state.tip !== saved.tip
+					)
+						throw new GitProblem(`Saved branch ${saved.branch} changed or is in use.`);
+				}
 				// Written before it is made: a restart finds what this one left.
 				card = await changeCard(
 					store,
 					at,
 					() => ({
-						body: { branch: `subtask/${name}`, worktree: worktreePath(repo, board.config.worktrees, name) },
+						body: { branch: saved?.branch ?? place.branch, worktree: place.path },
 						inner: { base, repo: repo.common },
 					}),
 					root,
 				);
 			}
 			await this.#step(store, at, "worktree", root);
-			const place = { path: card.body.worktree, branch: card.body.branch, base };
+			let place = { path: card.body.worktree, branch: card.body.branch, base };
 			const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
-			await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
+			// The unique fallback path is durable before switching. Only record the retained
+			// path once Git confirms the new branch there. Never run setup twice on reuse.
+			const reused = retained && (await reuseWorktree(run, repo, retained, place, remote));
+			if (reused) {
+				place = { ...place, path: retained.path };
+				card = await changeCard(store, at, () => ({ body: { worktree: retained.path } }), root);
+			} else await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
 			if (work !== undefined && work.top !== place.path && desk.carry === "take") {
 				await carryOver(run, work.top, place.path, `task ${at.card}`);
 				await store.setDesk({ ...at, change: { carry: "leave" } }, root);
@@ -695,7 +729,7 @@ class Engine {
 			// The same folder below the worktree as the board's below the repository.
 			const inside = `${place.path}/${repo.prefix}`.replace(/\/$/, "");
 			folder = { machine: board.location.machine, folder: inside as FolderPath };
-			if (work?.top !== place.path && row.body.worktree === "" && board.config.setup.length > 0) {
+			if (!reused && work?.top !== place.path && row.body.worktree === "" && board.config.setup.length > 0) {
 				await this.#step(store, at, "setup", root);
 				const failed = await runCommands(run, inside, board.config.setup);
 				if (failed !== undefined) throw new GitProblem(`Setting up the worktree failed. ${failed}`);
@@ -1363,7 +1397,22 @@ class Engine {
 			// Nobody needs to answer it any more.
 			await (await root.get(CardAgent, { session })).dropQuestions({}, root).catch(() => null);
 		}
+		// A completed review is immutable, but its live chat still owns the checkout.
+		// Don't switch, clean or delete anything here, even if someone edited it after approval.
+		if (!abandoned && row.body.session && !board.config.archiveSessions && row.body.worktree && row.body.branch) {
+			await changeCard(
+				store,
+				at,
+				() => ({
+					body: { job: null, problem: null, branch: "", worktree: "" },
+					inner: { retained: { path: row.body.worktree, branch: row.body.branch } },
+				}),
+				root,
+			);
+			return;
+		}
 		let left = "";
+		let saved: StoredCard["inner"]["saved"] = null;
 		await this.#idle(row.body.session, store, at, root);
 		const ground = await this.#ground(row, board, root);
 		if (ground !== undefined) {
@@ -1386,7 +1435,10 @@ class Engine {
 				const work = state.dirty.length > 0 || state.ahead > 0;
 				if (state.dirty.length > 0) await saveWork(run, place);
 				await removeWorktree(run, repo, place, { tip: state.tip, keepBranch: work });
-				if (work) left = `Its work is on the branch ${place.branch}.`;
+				if (work) {
+					saved = { branch: place.branch, tip: (await workState(run, repo, place)).tip };
+					left = `Its work is on the branch ${place.branch}.`;
+				}
 			} else await removeWorktree(run, repo, place, { tip: row.inner.landedTip });
 		}
 		if (board.config.archiveSessions && row.body.session !== null)
@@ -1396,6 +1448,7 @@ class Engine {
 			at,
 			() => ({
 				body: { job: null, problem: null, branch: "", worktree: "" },
+				inner: { saved },
 				entries: left === "" ? [] : [event(left)],
 			}),
 			root,

@@ -78,9 +78,9 @@ export function cardSection(card: Card, blockers: readonly Card[]): string {
 		return `${head} Wait for the board's assignment message before editing or reporting. End this turn so the board can move this session safely. Never edit the main checkout.`;
 	switch (card.stage) {
 		case "done":
-			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Answer questions here without starting work. Never edit the main checkout or reuse the old branch. For a requested change (including “fix it”), call \`${TOOLS}__follow_up\` with card ${card.id}, title and description, then end this turn. The board will resume this same chat in a fresh worktree for separate review. Don't delegate unless explicitly asked.`;
+			return `${head} The subtask is done${card.landed === null ? "" : ` and landed in ${card.landed.base} as ${card.landed.commit.slice(0, 10)}`}. Answer questions here without starting work. Never edit the main checkout or reuse the old branch. For a requested change (including “fix it”), call \`${TOOLS}__follow_up\` with card ${card.id}, title and description, then end this turn. The board starts a new branch for separate review in this same chat. It keeps your isolated worktree when safe. Don't delegate unless explicitly asked.`;
 		case "review":
-			return `${head} You offered it for review. Unless you are asked for changes, leave the branch as it is. After changes, commit and use \`${TOOLS}__ready\` again.`;
+			return `${head} You offered it for review. For revisions to this open change, keep this branch, worktree and PR. Never add unrelated work to it or reuse a merged branch. Answer questions without changes. After requested revisions, commit and use \`${TOOLS}__ready\` again.`;
 		case "working": {
 			const waits =
 				blockers.length === 0 ? "" : ` It waits for ${blockers.map((each) => `#${each.number}`).join(", ")}.`;

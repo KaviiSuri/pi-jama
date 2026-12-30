@@ -61,7 +61,7 @@ import { withAbandoned } from "../shared/cards.ts";
 import { cardResult } from "../shared/orchestrator.ts";
 
 /** What a card keeps that the board's list doesn't show. */
-const Inner = obj({
+const innerFields = {
 	description: str(),
 	/** The commit its branch was at when it landed. */
 	landedTip: str(),
@@ -79,6 +79,14 @@ const Inner = obj({
 	reminded: bool(),
 	/** Its agent stopped to wait for `blockedBy`. */
 	waiting: bool(),
+};
+const InnerV1 = obj(innerFields);
+const Inner = obj({
+	...innerFields,
+	/** After landing, the session keeps its checkout. This is a candidate, not a live branch for this review. */
+	retained: opt(obj({ path: str(), branch: str() })),
+	/** Only the exact branch saved on abandonment may be resumed instead of allocating a new one. */
+	saved: opt(nullable(obj({ branch: str(), tip: str() }))),
 });
 type Inner = Static<typeof Inner>;
 const FIRST_INNER: Inner = {
@@ -304,7 +312,7 @@ const CardsV1 = boardPlugin.table("cards", {
 		session: str(),
 		rev: int(),
 		body: json(CardV1, { version: 1 }),
-		inner: json(Inner, { version: 1 }),
+		inner: json(InnerV1, { version: 1 }),
 	},
 	key: ["board", "card"],
 	indexes: { by_session: ["session", "board", "card"] },
@@ -313,7 +321,9 @@ const CardsV1 = boardPlugin.table("cards", {
 const CardsV2 = evolveTable(CardsV1, (t) =>
 	t.json("body", json(CardV2, { version: 2, migrate: (old) => old as Card })),
 );
-const Cards = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
+const CardsV3 = evolveTable(CardsV2, (t) => t.json("body", json(Card, { version: 3, migrate: (old) => old as Card })));
+
+const Cards = evolveTable(CardsV3, (t) => t.json("inner", json(Inner, { version: 2, migrate: (old) => old as Inner })));
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,

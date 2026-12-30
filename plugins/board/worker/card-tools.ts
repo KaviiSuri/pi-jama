@@ -316,7 +316,7 @@ export function followUp() {
 	return defineTool({
 		name: "follow-up",
 		description:
-			"Only for a requested change after completion. Give the finished card id. End the turn immediately: the board waits for idle, moves this chat to a new worktree, then sends its assignment. Never edit main.",
+			"Only for a requested change after completion. Give the finished card id. End the turn immediately: the board waits for idle, starts a new branch in the same isolated checkout when safe, then resumes this chat. For revisions to an open change keep its branch and PR instead. Never edit main.",
 		parameters: obj({
 			board: opt(BoardId),
 			card: CardId,
