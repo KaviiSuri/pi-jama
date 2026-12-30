@@ -112,7 +112,7 @@ export const messages = tasksPlugin.messages({
 		tool_start: "Start a task",
 		errorInTask: "This chat belongs to a task already.",
 		errorCircle: "Those tasks would wait for each other.",
-		errorStarted: "It has started already.",
+		errorStarted: "Existing work prevents starting the whole task.",
 		errorGone: "That isn't here any more.",
 	},
 });

@@ -16,7 +16,7 @@ import { admitPresent, type Root } from "../../lib/option-server.ts";
 import { type Card, SHAPED } from "../board/contract.ts";
 import { activeItems, checklistItem } from "../board/shared/cards.ts";
 import { SessionTasks, Task } from "./contract.ts";
-import { type BoardNow, checklistOwner, isStarted } from "./facts.ts";
+import { type BoardNow, checklistOwner, taskStart, untouched } from "./facts.ts";
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
@@ -34,7 +34,6 @@ import {
 	taskLink,
 	taskOf,
 	tasksIn,
-	untouched,
 } from "./work.ts";
 
 const no = (why: string) => new Error(why);
@@ -66,7 +65,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 			const isLead = async (place: WorkspaceId, root: Root) =>
 				(await store.lead({ project: place }, root)) === session;
 			const next = async (task: WorkspaceId, now: BoardNow, apart: boolean, root: Root) => {
-				if (isStarted(now) || now.cards.some((card) => !card.archived && !untouched(card))) return "";
+				if (taskStart(now) !== "available") return "";
 				if ((await store.tracked({ task }, root)).told) return QUEUED;
 				return apart ? NEXT_APART : NEXT;
 			};
