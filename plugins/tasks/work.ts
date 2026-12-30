@@ -158,10 +158,9 @@ const starting = new Map<WorkspaceId, Promise<void>>();
 
 /**
  * Starts a task, or has it wait for the tasks before it. `lead`: explicitly delegated.
- * `one`: its chat does all of it, one made for it where it grew from none.
+ * Include creating the chat in the critical section. The adoption lock alone
+ * protects the assignment but leaves a competing caller's empty chat behind.
  */
-// Include creating the chat in the critical section. The board's adoption lock alone
-// protects the assignment but would leave a competing caller's empty chat behind.
 export async function begin(task: WorkspaceId, told: Told, root: Root) {
 	const previous = starting.get(task);
 	const turn = Promise.withResolvers<void>();
@@ -191,10 +190,7 @@ async function beginOnce(
 			null;
 		return { session, waitsFor: [], alone: false, existing: true };
 	}
-	if (
-		now.cards.some((card) => !card.archived && !untouched(card)) ||
-		(now.orchestrator.session !== null && desk?.begun)
-	)
+	if (now.cards.some((card) => !card.archived && !untouched(card)))
 		throw invalid("args", "tasks: It has started already.", { message: messages.message("errorStarted") });
 	const blockers = await blockersOf(task, root);
 	if (blockers.length > 0) {
@@ -202,6 +198,8 @@ async function beginOnce(
 		return { session: null, waitsFor: blockers.map((each) => each.name), alone: false };
 	}
 	const { comments } = await store.tracked({ task }, root);
+	// A manual retry may race the waiter as its last dependency clears.
+	told = (await store.queued({ task }, root)) ?? told;
 	const { name } = await infoOf(task, root);
 	const id = `begin-${epochNow()}`;
 	let chat = desk?.seat ?? null;

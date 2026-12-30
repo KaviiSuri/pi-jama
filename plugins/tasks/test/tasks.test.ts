@@ -260,6 +260,8 @@ it("makes a chat its own task, once, and starts nothing until it is told to", as
 			false,
 		);
 		assert.equal((await tasks.list({}, ctx)).tasks[0]!.started, true);
+		assert.deepEqual(await tasks.start({}, ctx), { session: chat, existing: true, alone: false, waitsFor: [] });
+		await assert.rejects(tasks.close({}, ctx), /approves/);
 	});
 });
 

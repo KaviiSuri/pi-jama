@@ -75,6 +75,7 @@ export const TaskStore = tasksPlugin.local("store", {
 		one: queries(Row, { of: obj({ task: Id }) }),
 		put: method(obj({ task: Id, input: TaskInput })),
 		tracked: method(obj({ task: Id }), Tracked),
+		queued: method(obj({ task: Id }), nullable(Told)),
 		track: method(
 			obj({
 				task: Id,
@@ -134,6 +135,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						person: "" as PersonId,
 					});
 					return null;
+				}, ctx),
+			queued: ({ task }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(rows, { task });
+					return row?.told ? { how: row.how, person: row.person } : null;
 				}, ctx),
 			tracked: ({ task }, ctx) => self.tx(async (tx) => (await tx.get(rows, { task }))?.tracked ?? NOTHING, ctx),
 			track: ({ task, labels, closed, comment, shaped, after, told }, ctx) =>

@@ -203,7 +203,7 @@ export const CardV3 = obj(cardV3);
 export const Card = obj({
 	...cardV3,
 	assignmentOrder: opt(int({ min: 1 })),
-	review: opt(nullable(obj({ id: str(), tip: str(), finishOnly: bool() }))),
+	review: opt(nullable(obj({ id: str(), tip: str(), finishOnly: bool(), policy: str() }))),
 });
 export type Card = Static<typeof Card>;
 
@@ -786,6 +786,7 @@ export const BoardKind = BoardKindV7.evolve((e) =>
 	e
 		.state("cards", arr(Card))
 		.args("land", obj(approval))
+		.args("landFor", obj(approval))
 		.args("move", obj({ ...approval, status: str(), before: str() })),
 );
 export type BoardId = IdOf<typeof BoardKind>;

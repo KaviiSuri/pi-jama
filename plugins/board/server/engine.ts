@@ -134,6 +134,22 @@ const UNBLOCKED =
 type Root = Ctx<PiRoamPrincipal>;
 type At = { readonly board: BoardId; readonly card: CardId };
 
+// A restart must not convert an approved local landing to a push, skip checks,
+// or revive an agent's permission to merge after it was revoked.
+export function reviewPolicy({ publish, shape, checks, agentsLand }: StoredBoard["config"]) {
+	return JSON.stringify({ publish, shape, checks, agentsLand });
+}
+
+function sameJob(row: StoredCard, now: StoredCard) {
+	return (
+		now.body.review?.id === row.body.review?.id &&
+		now.body.job?.kind === row.body.job?.kind &&
+		now.body.job?.since === row.body.job?.since &&
+		now.body.stage === row.body.stage &&
+		!now.body.archived
+	);
+}
+
 export function serveEngine(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, boardPlugin.id("engine"), (self) => {
 		const store = self.get(BoardStore, {});
@@ -927,7 +943,11 @@ class Engine {
 				}
 				const session = row.body.session ?? desk.seat ?? lead;
 				if (asked === undefined || session === null) continue;
-				if (asked.type === Review.name && row.body.branch && !row.body.review?.tip) {
+				if (
+					asked.type === Review.name &&
+					row.body.branch &&
+					(!row.body.review?.tip || row.body.review.policy !== reviewPolicy(board.config))
+				) {
 					await this.#stale(row, board, store, root);
 					continue;
 				}
@@ -1258,19 +1278,14 @@ class Engine {
 		if (
 			!now ||
 			!current ||
-			now.body.archived ||
-			now.body.stage !== row.body.stage ||
-			now.body.review?.id !== row.body.review?.id ||
-			now.body.job?.kind !== row.body.job?.kind ||
-			now.body.job?.since !== row.body.job?.since ||
+			!sameJob(row, now) ||
 			now.body.branch !== row.body.branch ||
 			now.body.worktree !== row.body.worktree ||
 			now.inner.base !== row.inner.base ||
 			current.config.paused ||
 			JSON.stringify(current.location) !== JSON.stringify(board.location) ||
-			current.config.publish !== board.config.publish ||
-			current.config.shape !== board.config.shape ||
-			JSON.stringify(current.config.checks) !== JSON.stringify(board.config.checks)
+			reviewPolicy(current.config) !== reviewPolicy(board.config) ||
+			(row.body.review && row.body.review.policy !== reviewPolicy(current.config))
 		)
 			throw new GitProblem("The assignment or publication settings changed. Request fresh review.");
 	}
@@ -1280,9 +1295,7 @@ class Engine {
 			store,
 			keyOf(row),
 			(now) =>
-				now.body.review?.id !== row.body.review?.id ||
-				now.body.job?.since !== row.body.job?.since ||
-				now.body.stage !== row.body.stage
+				!sameJob(row, now)
 					? undefined
 					: {
 							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null, review: null },
@@ -1302,6 +1315,8 @@ class Engine {
 
 	async #land(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
 		const at = keyOf(row);
+		if (row.body.branch && row.body.review?.policy !== reviewPolicy(board.config))
+			return this.#stale(row, board, store, root);
 		await this.#idle(row.body.session, store, at, root);
 		const ground = await this.#ground(row, board, root);
 		await this.#guard(row, board, store, root);
@@ -1350,11 +1365,14 @@ class Engine {
 					await changeCard(
 						store,
 						at,
-						(now) => ({
-							body: { pr: answer.url, job: { ...newJob("pr"), step: "waiting" } },
-							inner: { landedTip: answer.tip },
-							entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
-						}),
+						(now) =>
+							!sameJob(row, now)
+								? undefined
+								: {
+										body: { pr: answer.url, job: { ...newJob("pr"), step: "waiting" } },
+										inner: { landedTip: answer.tip },
+										entries: now.body.pr === answer.url ? [] : [event(`Opened ${answer.url}`)],
+									},
 						root,
 					);
 					return;
@@ -1363,13 +1381,21 @@ class Engine {
 					await changeCard(
 						store,
 						at,
-						(now) => ({
-							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
-							inner: { reminded: false },
-							entries: [
-								entry(BOARD, "comment", handedBack(answer.why, ground.place.base, answer.text), "pending"),
-							],
-						}),
+						(now) =>
+							!sameJob(row, now)
+								? undefined
+								: {
+										body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
+										inner: { reminded: false },
+										entries: [
+											entry(
+												BOARD,
+												"comment",
+												handedBack(answer.why, ground.place.base, answer.text),
+												"pending",
+											),
+										],
+									},
 						root,
 					);
 					return;
@@ -1388,29 +1414,33 @@ class Engine {
 		await changeCard(
 			store,
 			keyOf(row),
-			(now) => ({
-				body: {
-					...moved(now.body, board.statuses, "done"),
-					landed: commit === "" ? null : { commit, base: now.inner.base, at: epochNow(), note },
-					job: newJob("cleanup"),
-					problem: null,
-					progress: "",
-					asking: false,
-				},
-				inner: { landedTip: tip, waiting: false },
-				entries: [
-					event(
-						commit === ""
-							? "Done."
-							: `Landed in ${now.inner.base} as ${commit.slice(0, 10)}.${now.inner.landedBy === "" ? "" : ` Approved by ${now.inner.landedBy}.`}`,
-					),
-				],
-			}),
+			(now) =>
+				!sameJob(row, now)
+					? undefined
+					: {
+							body: {
+								...moved(now.body, board.statuses, "done"),
+								landed: commit === "" ? null : { commit, base: now.inner.base, at: epochNow(), note },
+								job: newJob("cleanup"),
+								problem: null,
+								progress: "",
+								asking: false,
+							},
+							inner: { landedTip: tip, waiting: false },
+							entries: [
+								event(
+									commit === ""
+										? "Done."
+										: `Landed in ${now.inner.base} as ${commit.slice(0, 10)}.${now.inner.landedBy === "" ? "" : ` Approved by ${now.inner.landedBy}.`}`,
+								),
+							],
+						},
 			root,
 		);
 	}
 
 	async #watchPullRequest(row: StoredCard, board: StoredBoard, store: Store, root: Root): Promise<void> {
+		if (row.body.review?.policy !== reviewPolicy(board.config)) return this.#stale(row, board, store, root);
 		const ground = await this.#ground(row, board, root);
 		if (ground === undefined) return;
 		const { run, repo, place } = ground;
@@ -1440,11 +1470,14 @@ class Engine {
 					await changeCard(
 						store,
 						keyOf(row),
-						(now) => ({
-							body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
-							inner: { reminded: false },
-							entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
-						}),
+						(now) =>
+							!sameJob(row, now)
+								? undefined
+								: {
+										body: { ...moved(now.body, board.statuses, "working"), job: null, problem: null },
+										inner: { reminded: false },
+										entries: [entry(BOARD, "comment", handedBack("checks", place.base, failed), "pending")],
+									},
 						root,
 					);
 					return;
@@ -1919,7 +1952,11 @@ class Engine {
 						if ("again" in answer)
 							return withRequest(answer.again ? goOn(now.body, by) : told(now.body, by, answer.text));
 						if (now.body.stage !== "review") return { inner: { request: "" } };
-						if (answer.land && now.body.branch && !now.body.review?.tip)
+						if (
+							answer.land &&
+							now.body.branch &&
+							(!now.body.review?.tip || now.body.review.policy !== reviewPolicy(board.config))
+						)
 							return {
 								body: { ...moved(now.body, board.statuses, "working") },
 								inner: { request: "" },

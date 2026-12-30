@@ -74,7 +74,7 @@ import { withNotes } from "../shared/notes.ts";
 import { DEFAULT_GUIDE } from "../shared/orchestrator.ts";
 import { readChanges, readTexts } from "./changes.ts";
 import { linesOf } from "./diff.ts";
-import { goOn, newJob } from "./engine.ts";
+import { goOn, newJob, reviewPolicy } from "./engine.ts";
 import { BoardFiles, FileBox } from "./files.ts";
 import { type Place, repoOf, workState } from "./git.ts";
 import { runOn } from "./machine.ts";
@@ -987,12 +987,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					}, ctx);
 					return null;
 				},
-				landFor: async ({ card }, ctx) => {
+				landFor: async ({ card, review }, ctx) => {
 					await leads(ctx);
 					if (!(await boardNow(ctx)).config.agentsLand) no("errorAgentsLand");
 					const { body } = await cardNow(card, ctx);
 					if (body.stage !== "review") no("errorStage");
-					const review = body.review?.id;
+
 					await landCard(card, await author(ctx), ctx, review);
 					return null;
 				},
@@ -1003,7 +1003,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await change(
 						card,
 						({ body }) => {
-							if (["land", "cleanup", "archive"].includes(body.problem?.kind ?? "") && !manages)
+							if (["land", "pr", "cleanup", "archive"].includes(body.problem?.kind ?? "") && !manages)
 								no("errorPeopleOnly");
 							return goOn(body, by);
 						},
@@ -1020,7 +1020,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						await change(
 							card,
 							(now) =>
-								now.body.job === null
+								now.body.job === null ||
+								now.body.job.since !== body.job?.since ||
+								now.body.job.step === "publishing" ||
+								now.body.job.step === "removing"
 									? undefined
 									: {
 											body: {
@@ -1268,7 +1271,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await cardNow(card, ctx);
 					own(row);
 					const state = await committed(row, ctx);
-					const { statuses } = await boardNow(ctx);
+					const { statuses, config } = await boardNow(ctx);
 					await store.setDesk(
 						{
 							board,
@@ -1289,7 +1292,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							return {
 								body: {
 									...toReview(now.body, statuses),
-									review: { id: said.id, tip: state?.tip ?? "", finishOnly: false },
+									review: {
+										id: said.id,
+										tip: state?.tip ?? "",
+										policy: reviewPolicy(config),
+										finishOnly: false,
+									},
 									pr: "",
 									summary: [changed, summary].filter((part) => part.trim() !== "").join("\n\n"),
 									rest: null,
@@ -1324,6 +1332,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await cardNow(card, ctx);
 					own(row);
 					const state = await committed(row, ctx);
+					const { config } = await boardNow(ctx);
 					if (state !== undefined && state.ahead > 0) no("errorUnlanded");
 					const said = entry(await author(ctx), "comment", summary);
 					await change(
@@ -1336,7 +1345,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 									summary,
 									job: newJob("land"),
 									problem: null,
-									review: { id: said.id, tip: state?.tip ?? "", finishOnly: true },
+									review: {
+										id: said.id,
+										tip: state?.tip ?? "",
+										policy: reviewPolicy(config),
+										finishOnly: true,
+									},
 								},
 								inner: { landedBy: "" },
 								entries: [said],
@@ -1358,7 +1372,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 						({ body }) => ({
 							body: {
 								...toReview(body, statuses),
-								review: { id: said.id, tip: state?.tip ?? "", finishOnly: false },
+								review: { id: said.id, tip: state?.tip ?? "", policy: reviewPolicy(config), finishOnly: false },
 								pr: "",
 								summary,
 								rest: null,
