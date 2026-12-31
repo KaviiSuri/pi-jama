@@ -251,6 +251,23 @@ describe("landing", () => {
 	});
 });
 
+it("finishes an unchanged assignment without contacting origin but still fences edits and unknown starts", async () => {
+	const place = await started("research");
+	await sh(place.path, "git commit --allow-empty -qm inherited");
+	const startTip = await sh(place.path, "git rev-parse HEAD");
+	const finish = { ...OPTIONS, finishOnly: true, startTip, reviewed: startTip };
+	// There is no remote: even a fetch would fail.
+	assert.deepEqual(await land(run, repo, place, { ...finish, publish: "pr" }), { kind: "nothing", tip: startTip });
+	assert.equal((await land(run, repo, place, { ...finish, startTip: undefined })).kind, "agent");
+	await sh(place.path, "echo draft > draft");
+	assert.equal((await land(run, repo, place, finish)).kind, "agent");
+	await sh(place.path, "git add draft && git commit -qm work");
+	assert.equal((await land(run, repo, place, finish)).kind, "agent");
+	const reviewed = await sh(place.path, "git rev-parse HEAD");
+	assert.equal((await land(run, repo, place, { ...finish, reviewed })).kind, "agent");
+	assert.equal(await sh(top, "git log -1 --format=%s"), "first");
+});
+
 it("rejects a changed tip or untracked file at publication, even without checks", async () => {
 	const place = await started("race");
 	const initial = await sh(top, "git rev-parse HEAD");

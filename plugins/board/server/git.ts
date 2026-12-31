@@ -71,6 +71,10 @@ async function commitOf(run: Run, cwd: string, ref: string): Promise<string | un
 	return answer.code === 0 ? answer.out.trim() : undefined;
 }
 
+export async function checkoutTip(run: Run, path: string): Promise<string> {
+	return must(run, path, ["rev-parse", "--verify", "HEAD^{commit}"]);
+}
+
 /** The branch work lands in: `asked`, else the remote's default, `main`, `master`, or the one checked out. */
 export async function baseBranch(run: Run, repo: Repo, asked: string): Promise<string> {
 	if (asked !== "") {
@@ -332,6 +336,7 @@ export type LandOptions = {
 	readonly guard?: () => Promise<void>;
 	readonly pr?: string;
 	readonly finishOnly?: boolean;
+	readonly startTip?: string | undefined;
 	readonly shape: Shape;
 	readonly publish: Publish;
 	readonly checks: readonly string[];
@@ -351,7 +356,7 @@ export type LandAnswer =
 			readonly tip: string;
 			readonly note?: string;
 	  }
-	/** Nothing in the branch the base doesn't have. */
+	/** No work from this assignment to publish. */
 	| { readonly kind: "nothing"; readonly tip: string }
 	/** A pull request is open at `url`. */
 	| { readonly kind: "pr"; readonly url: string; readonly tip: string }
@@ -388,6 +393,8 @@ export async function land(run: Run, repo: Repo, place: Place, options: LandOpti
 			return matchesReview(run, place, tip);
 		};
 		if (!(await valid())) return stale();
+		// An unchanged assignment needs neither the remote nor a PR, even if its starting commit is unpublished.
+		if (options.finishOnly && tip === options.startTip) return { kind: "nothing", tip };
 		if (remote) await must(run, repo.top, ["fetch", "--quiet", "origin", place.base]);
 		const from = await commitOf(run, repo.top, baseRef);
 		if (from === undefined) return { kind: "person", text: `The branch “${place.base}” is gone.` };
