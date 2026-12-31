@@ -2,6 +2,7 @@ import type { SelectionRow, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { createPortal, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { markOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { AgentName, RequestPath } from "./agent-name.tsx";
 import { answer, canUndo, group, reminder, type SnoozeUndo, status, wakeOrder } from "./attention.ts";
 import styles from "./inbox.module.css";
 import { type Action, snoozeEvent, useClock, useMarks } from "./marks.ts";
@@ -91,7 +92,7 @@ export function FeedHold() {
 		}
 		return marks;
 	}, [feed]);
-	const target = useInboxTarget(rail);
+	const { target, sources } = useInboxTarget(rail);
 	const [undo, setUndo] = useState<SnoozeUndo>();
 	useEffect(() => {
 		const receive = (event: Event) => setUndo((event as CustomEvent<SnoozeUndo>).detail);
@@ -140,6 +141,14 @@ export function FeedHold() {
 	}, []);
 	return (
 		<>
+			{Array.from(sources, ([request, titles]) => (
+				<RequestPath
+					key={request}
+					request={request}
+					titles={titles}
+					waiting={requests?.find((row) => row.request === request)}
+				/>
+			))}
 			{undo &&
 				last &&
 				!feed.asked.has(last.row) &&
@@ -209,7 +218,7 @@ function Section({ title, rows, action }: { title: string; rows: Row[]; action?:
 			{rows.map((row) => (
 				<div className={styles.chat} key={row.row} data-inbox-chat={row.row}>
 					<a href={links.href({ kind: "workspace", workspace: row.row })}>
-						<span>{row.name}</span>
+						<AgentName session={row.row} name={row.name} />
 						<small>{action === "unread" ? wakeLabel(reminder(row) ?? 0) : <TimeAgo at={row.touchedAt} />}</small>
 					</a>
 					{action && (

@@ -165,3 +165,28 @@
 	margin: 0;
 	padding-inline-start: 1.35rem;
 }
+
+[data-inbox-prefix] {
+	color: var(--semantic-color-text-secondary);
+	font-weight: normal;
+}
+/* Keep Coding's actual session text (including its aria-describedby), and its
+   separate target when the request concerns another workspace. */
+[data-coding-inbox-item] :has(> [data-coding-inbox-session]),
+[data-coding-inbox-detail] [data-coding-inbox-byline]:has([data-coding-inbox-session]) {
+	display: block;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	-webkit-line-clamp: unset;
+}
+[data-coding-inbox-item] [data-coding-inbox-session],
+[data-coding-inbox-detail] [data-coding-inbox-session] {
+	white-space: normal;
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+[data-coding-inbox-item]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace],
+[data-coding-inbox-detail]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace],
+[data-coding-inbox-detail]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace] + [aria-hidden] {
+	display: none;
+}
