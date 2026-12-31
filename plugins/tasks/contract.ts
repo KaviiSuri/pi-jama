@@ -147,7 +147,12 @@ export const SAVE = {
 	labels: opt(Labels),
 	shaped: opt(described(bool(), "Ready to start. A task with a `spec` is, unless you say `false`: only an idea.")),
 	waitsFor: opt(WaitsFor),
-	separate: opt(described(bool(), "A task beside this chat, which stays what it is.")),
+	separate: opt(
+		described(
+			bool(),
+			"File independent work on the parent board without attaching this chat. Starting it creates another session.",
+		),
+	),
 };
 export const ADD = { task: TaskRef, name: opt(Name), subtasks: arr(NewSubtask, { min: 1, max: 50 }) };
 export const ADDED = obj({ task: WorkspaceId, link: str(), numbers: arr(int()), next: str() });
@@ -238,7 +243,7 @@ export const START = {
 	split: opt(
 		described(
 			bool(),
-			"True starts delegated execution, not ticket splitting. Leave false for one agent working through any number of tickets.",
+			"Delegate execution under the task’s original chat. Leave false for one agent working through any number of tickets.",
 		),
 	),
 };

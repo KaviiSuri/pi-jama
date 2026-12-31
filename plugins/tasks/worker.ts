@@ -102,10 +102,9 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("save"),
 			description:
-				"Writes down a spec. The chat it comes from becomes the task, in place, with everything said in it; saved again, " +
-				"the same task is updated. Only when a person asked for it, by words or by a skill that publishes a spec. " +
-				"`separate: true` makes a task beside this chat instead: when a person wants that, or for work that isn't this " +
-				"chat's. Starts nobody.",
+				"Save a spec only on request or through a publishing skill. Save here to make this chat the task or update it. " +
+				"This chat leads delegated work. Use `add` for contributing subtasks, not `separate: true`. " +
+				"The dedicated project Lead always files on the parent board. Starts nobody.",
 			parameters: obj(SAVE),
 			structuredOutputSchema: SAVED,
 			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.save(args, ctx))),
@@ -190,7 +189,7 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("start"),
 			description:
-				"Start an authorized, unstarted task once. For this chat use `start({})` alone and end the turn. " +
+				"Start an authorized, unstarted task once. Use `start({})` for solo work or `start({split:true})` to lead delegated work here. End the turn. " +
 				"Wait for the isolated assignment before editing. `waitsFor` means queued, not a retry. Never restart active work.",
 			parameters: obj(START),
 			structuredOutputSchema: STARTED,
