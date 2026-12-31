@@ -315,6 +315,39 @@ it("keeps long checklist details accessible without copying them into the assign
 	});
 });
 
+it("finishes a chat's research without offering its unpublished starting commit as a PR", async () => {
+	// PR mode, but redirect all Git traffic to a disposable bare repository.
+	const remote = join(folder, ".git", "origin.git");
+	git("init", "--bare", "-q", "-b", "main", remote);
+	git("config", `url.${remote}.insteadOf`, "https://github.com/acme/demo.git");
+	git("remote", "add", "origin", "https://github.com/acme/demo.git");
+	git("push", "-q", "origin", "main");
+	const refs = git("ls-remote", "origin");
+	await writeFile(join(folder, "a"), "unpublished work\n");
+	git("commit", "-qam", "unpublished");
+	const inherited = git("rev-parse", "HEAD");
+	await script([
+		callAnswer("codemode", { code: `return await tools.kavii__board__board__finish({summary:"Findings"})` }),
+		"Done.",
+	]);
+	await asOwner(async (ctx) => {
+		const tasks = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		const { task } = await tasks.save({ name: "Research" }, ctx);
+		await tasks.start({}, ctx);
+		const { read } = await boardOf(task, ctx);
+		const [done] = await until(
+			read.cards,
+			(rows) => rows[0]?.stage === "done" && !rows[0].job,
+			within("finish", ctx),
+		);
+		assert.equal(done!.review?.tip, inherited.trim());
+		assert.equal(done!.pr, "");
+		assert.equal(done!.landed, null);
+		assert.equal(git("ls-remote", "origin"), refs);
+		assert.equal(git("rev-parse", "main"), inherited);
+	});
+});
+
 it("lets a chat do its task alone, in a worktree with what it had not committed", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {

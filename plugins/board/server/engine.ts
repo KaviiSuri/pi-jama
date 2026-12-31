@@ -1358,7 +1358,9 @@ class Engine {
 								entry(
 									BOARD,
 									"comment",
-									"The reviewed revision or checkout changed. Preserve edits, verify the current work, and offer it for fresh review with ready.",
+									row.body.review?.finishOnly
+										? "Could not verify a no-change finish. Preserve edits and check the assignment against its starting commit. Do not publish inherited work."
+										: "The reviewed revision or checkout changed. Preserve edits, verify the current work, and offer it for fresh review with ready.",
 									"pending",
 								),
 							],
