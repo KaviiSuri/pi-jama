@@ -384,6 +384,9 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						const { person } = await maker(root);
 						const task = await find(ref, root);
 						const begun = await begin(task, { how: split ? "lead" : "one", person }, root);
+						// A start by id can have a different initiating chat, even for queued work.
+						if (!begun.existing && begun.session !== session)
+							await store.follow({ session, task, subtask: -1, enabled: true }, root);
 						return {
 							session: begun.session,
 							existing: begun.existing ?? false,

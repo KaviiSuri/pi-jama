@@ -1083,3 +1083,29 @@ it("rechecks read access before sending a queued update", async () => {
 		assert.equal((await control(chat)).answers.length, 1);
 	});
 });
+
+it("follows existing tasks as project and initiating leads across restart without double delivery", async () => {
+	await script(Array(20).fill("Noted."));
+	const { task, chat, projectChat } = await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const mine = await ctx.get(SessionTasks, { session: chat });
+		const { task } = await mine.add({ name: "Old task", subtasks: [one] }, ctx);
+		const { session: projectChat } = await (await ctx.get(ProjectLead, { project })).open({}, ctx);
+		await mine.subscribe({ task }, ctx);
+		await mine.comment({ task, subtask: 1, text: "Before restart" }, ctx);
+		return { task, chat, projectChat };
+	});
+	t = await t.restart(context);
+	await asOwner(async (ctx) => {
+		const mine = await ctx.get(SessionTasks, { session: chat });
+		await mine.close({ task }, ctx);
+		await mine.comment({ task, text: "After completion" }, ctx);
+	});
+	for (const session of [chat, projectChat]) {
+		for (let n = 0; n < 100 && !(await transcript(session)).includes("After completion"); n++) await pause(100);
+		const said = await transcript(session);
+		assert.equal(said.match(/Before restart/g)?.length, 1);
+		assert.equal(said.match(/After completion/g)?.length, 1);
+		assert.ok(said.includes(JSON.stringify('{"closed":true}').slice(1, -1)));
+	}
+});

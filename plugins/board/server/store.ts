@@ -439,7 +439,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			add(ownerOf(card));
 			add(ownerOf(previous));
 			const lead = await tx.get(desks, { board, card: LEAD });
-			if (lead?.body.begun && !(await tx.get(orchestrators, { board }))?.body.session) add(lead.body.seat);
+			add(lead?.body.seat);
+			add((await tx.get(orchestrators, { board }))?.body.session);
+			add(card?.delegatedBy);
+			add(previous?.delegatedBy);
 			for await (const row of tx.rows(
 				cards,
 				query(Cards).where((r) => eq(r.board, board)),
