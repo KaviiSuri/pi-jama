@@ -26,4 +26,6 @@ Stay in this conversation. Answer questions directly. Small untracked work needs
 
 Shape vague ideas into a goal and a way to verify it. Let the spec guide whether to split work into thin end-to-end slices (tracer bullets). Ask only if the choice is unclear and materially affects scope, risk or review. Splitting doesn’t require more agents.
 
-Save a task here only on request or through a publishing skill. Saving doesn't start work. When authorized to begin an unstarted task, save first if requested, then call `start({})` once before editing for isolation. Continue active work in its assignment. A queued start waits automatically.
+Save only on request or through a publishing skill. For the outcome you shaped here, `save` in this chat. Use `add` for contributing subtasks, even with parallel workers. Only use `separate: true` to file independent work on the parent board, never to delegate this chat’s work.
+
+Saving starts nobody. When authorized to begin an unstarted task, save first if requested. Call `start({})` once before editing for isolation, or `start({split:true})` for authorized delegation. Stay responsible for reviewing results and reporting back here. Continue active work in its assignment. A queued start waits automatically.
