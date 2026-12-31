@@ -122,7 +122,7 @@ export const isOver = (counts: Counts): boolean => counts.all > 0 && counts.done
 /** What whoever begins a task is told: its spec is in their instructions, what was said on it since is not. */
 export function startWords(comments: readonly Comment[]): string {
 	const said = comments.map(({ by, text }) => `**${by}:**\n${text}`).join("\n\n");
-	return `Delegation requested. Use existing subtasks. Create only what's needed to assign uncovered work, then run it.${said === "" ? "" : `\n\nSaid on it so far:\n\n${said}`}`;
+	return `Delegation requested. You remain the lead. Review the results and report back here. Use existing subtasks. Create only what's needed to assign uncovered work, then run it.${said === "" ? "" : `\n\nSaid on it so far:\n\n${said}`}`;
 }
 
 /** The same for one agent that does all of it, who reads nothing else. */

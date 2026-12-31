@@ -16,7 +16,7 @@ import { admitPresent, type Root } from "../../lib/option-server.ts";
 import { type Card, SHAPED } from "../board/contract.ts";
 import { activeItems, checklistItem } from "../board/shared/cards.ts";
 import { SessionTasks, Task } from "./contract.ts";
-import { type BoardNow, checklistOwner, taskStart, untouched } from "./facts.ts";
+import { type BoardNow, chatOf, checklistOwner, taskStart, untouched } from "./facts.ts";
 import { leadBrief } from "./lead.ts";
 import { messages } from "./messages.ts";
 import { TaskStore } from "./store.ts";
@@ -38,8 +38,10 @@ import {
 
 const no = (why: string) => new Error(why);
 
-const NEXT = "Saved, not started. If authorized to begin now, call `start` alone before editing.";
-const NEXT_APART = "Saved separately. To start when authorized, pass its id as `task`.";
+const NEXT =
+	"Saved here. If authorized, use `start({})` for solo work or `start({split:true})` for delegation. This chat leads delegated work.";
+const NEXT_APART =
+	"Saved on the parent board without a chat. Starting by task id creates a new session, not led by this chat.";
 const QUEUED = "Start already queued. Wait for the assignment before editing.";
 
 export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
@@ -74,7 +76,8 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 			const next = async (task: WorkspaceId, now: BoardNow, apart: boolean, root: Root) => {
 				if (taskStart(now) !== "available") return "";
 				if ((await store.tracked({ task }, root)).told) return QUEUED;
-				return apart ? NEXT_APART : NEXT;
+				if (!apart) return NEXT;
+				return chatOf(now) ? "Starting by task id keeps that task’s original chat in charge." : NEXT_APART;
 			};
 			/** Other tasks by name or id. */
 			const findAll = async (refs: readonly string[], root: Root) => {

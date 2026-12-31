@@ -251,13 +251,15 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				if (hasCycle(graph)) no("errorCycle");
 			};
 
-			/** The chat the task grew from, while it is there. */
-			const chatNow = async (ctx: Root): Promise<SessionId | null> => {
-				const { seat = null } = await store.desk({ board, card: LEAD }, ctx);
-				if (seat === null) return null;
-				const [state] = await things.archivedOf({ workspaces: [seat] }, ctx);
-				return state === undefined || state.archived ? null : seat;
+			/** Only an unassigned task can acquire a new lead. An archived chat still owns its task. */
+			const available = async (session: SessionId | null, ctx: Root) => {
+				if (session === null) return null;
+				const [state] = await things.archivedOf({ workspaces: [session] }, ctx);
+				if (state === undefined || state.archived) no("errorLeadUnavailable");
+				return session;
 			};
+			const chatNow = async (ctx: Root) =>
+				available((await store.desk({ board, card: LEAD }, ctx)).seat ?? null, ctx);
 			const makeLead = (session: SessionId, row: StoredBoard, ctx: Root) =>
 				store.setOrchestrator({ board, session, by: { person: row.owner, name: "Owner" } }, ctx);
 			/** Whether the chat works on the task by itself. */
@@ -502,9 +504,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 			): Promise<void> => {
 				if (text.trim() === "" && (files ?? []).length === 0) return;
 				const { session: leading, by: before } = await store.orchestrator({ board }, ctx);
-				const known = leading ?? (await chatNow(ctx));
-				const [state] = known === null ? [] : await things.archivedOf({ workspaces: [known] }, ctx);
-				let session = state === undefined || state.archived ? null : known;
+				let session = leading === null ? await chatNow(ctx) : await available(leading, ctx);
 				const row = await boardNow(ctx);
 				// An agent, or the server making a task, speaks for the board's owner.
 				const who =

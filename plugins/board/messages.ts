@@ -313,6 +313,7 @@ export const messages = boardPlugin.messages({
 		errorOldChanges: "The changes were read too long ago. Reload them.",
 		errorNote: "That comment can't be changed: it was sent already, or it is someone else's.",
 		errorNoLines: "The file doesn't have those lines.",
+		errorLeadUnavailable: "The original chat is missing or archived. Restore it before continuing.",
 		errorLeads: "Only the lead can do that.",
 		errorNothingBlocks:
 			"A subtask that begins when unblocked needs `blockedBy`. Name the subtasks it waits for, or begin it now.",

@@ -336,6 +336,81 @@ it("lets a chat do its task alone, in a worktree with what it had not committed"
 	});
 });
 
+it("keeps the shaping chat as lead for three parallel research workers", async () => {
+	await script(Array(12).fill("Research complete."));
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const { task, next } = await tasks.save({ name: "GenUI", spec: "Compare three options." }, ctx);
+		assert.match(next, /this chat leads/i);
+		const subtasks = ["A2UI", "Vercel", "Oddship"].map((title) => ({ title, body: "Evaluate it." }));
+		assert.match((await tasks.add({ subtasks }, ctx)).next, /this chat leads/i);
+		assert.equal((await tasks.start({ split: true }, ctx)).session, chat);
+		const { read } = await boardOf(task, ctx);
+		assert.equal((await until(read.orchestrator, () => true, ctx)).session, chat);
+		const cards = await until(read.cards, (rows) => rows.length === 3, ctx);
+		const list = await ctx.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
+		const thing = (await until(list.list, (l) => !!l.rows.length, ctx)).rows[0]!.thing as BoardId;
+		await (await t.client({ kind: "worker", session: chat }, context)).root(async (root) => {
+			const ref = await root.get(BoardKind.contract, { workspace: chat, thing });
+			await withTicks(ref, "work")!.startRun(
+				{ title: "Research", goal: "Compare", cards: cards.map((c) => c.id) },
+				root,
+			);
+		}, context);
+		const workers = await until(
+			read.cards,
+			(rows) => rows.length === 3 && rows.every((c) => c.session && c.job === null),
+			within("three workers", ctx),
+		);
+		assert.equal(new Set([chat, ...workers.map((c) => c.session)]).size, 4);
+		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 4);
+		for (const card of workers) {
+			const session = card.session!;
+			await (await t.client({ kind: "worker", session }, context)).root(async (root) => {
+				const ref = await root.get(BoardKind.contract, { workspace: session, thing });
+				await withTicks(ref, "work")!.finish({ card: card.id, summary: `Finding for ${card.title}` }, root);
+			}, context);
+		}
+		await until(read.runs, (runs) => runs[0]?.state === "done", within("all results", ctx));
+		const received = (text: string) => workers.every((card) => text.includes(`Finding for ${card.title}`));
+		for (let i = 0; i < 100 && !received(await transcript(chat)); i++) await pause(100);
+		assert.ok(received(await transcript(chat)), "all three findings returned to the original chat");
+	});
+});
+
+it("starts a separately filed task with its own lead and never replaces it on a message", async () => {
+	await script(["Fine."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const { task } = await tasks.save({ name: "Independent", separate: true }, ctx);
+		assert.equal((await childrenOf(task, ctx)).length, 0);
+		const { session } = await tasks.start({ task, split: true }, ctx);
+		assert.ok(session && session !== chat);
+		const { read, write } = await boardOf(task, ctx);
+		const place = withTicks(await ctx.get(Workspace, { workspace: task }), "move")!;
+		await place.archiveWorkspace({ workspace: session, archived: true }, ctx);
+		await assert.rejects(write.tell({ id: "follow", text: "Follow up" }, ctx), /archived/i);
+		assert.equal((await until(read.orchestrator, () => true, ctx)).session, session);
+	});
+});
+
+it("does not replace an archived shaping chat when delegating", async () => {
+	await script(["Fine."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const { task } = await (await ctx.get(SessionTasks, { session: chat })).save({ name: "Paused" }, ctx);
+		const manager = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		const place = withTicks(await ctx.get(Workspace, { workspace: task }), "move")!;
+		await place.archiveWorkspace({ workspace: chat, archived: true }, ctx);
+		await assert.rejects(manager.start({ task, split: true }, ctx), /archived/i);
+		assert.equal((await manager.list({}, ctx)).tasks[0]!.started, false);
+		await place.archiveWorkspace({ workspace: chat, archived: false }, ctx);
+		assert.equal((await manager.start({ task, split: true }, ctx)).session, chat);
+	});
+});
+
 it("asks before subtasks start without the chat's unsaved work, and goes on by itself once it is saved", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
@@ -476,7 +551,8 @@ it("goes from an idea to shaped and back by hand, and starts nothing by that", a
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
 		const tasks = await ctx.get(SessionTasks, { session: await newChat(ctx) });
-		const { task } = await tasks.save({ name: "Idea", separate: true }, ctx);
+		const { task, next } = await tasks.save({ name: "Idea", separate: true }, ctx);
+		assert.match(next, /without a chat/);
 		const at = async () => (await tasks.list({}, ctx)).tasks[0]!.column;
 		assert.equal(await at(), "backlog");
 		const notes = await ctx.get(TaskNotes, { task });
@@ -501,7 +577,8 @@ it("goes from an idea to shaped and back by hand, and starts nothing by that", a
 it("has a task wait for another: it starts by itself only if it was told to", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
-		const tasks = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
 		const first = (await tasks.save({ name: "First", spec: "1", separate: true }, ctx)).task;
 		const told = (await tasks.save({ name: "Told", spec: "2", waitsFor: ["First"] }, ctx)).task;
 		const quiet = (await tasks.save({ name: "Quiet", spec: "3", waitsFor: ["first"], separate: true }, ctx)).task;
@@ -518,6 +595,7 @@ it("has a task wait for another: it starts by itself only if it was told to", as
 		await tasks.close({ task: first }, ctx);
 		for (let i = 0; i < 100 && !(await seen(told)).started; i++) await pause(100);
 		assert.equal((await seen(told)).started, true);
+		assert.equal((await tasks.start({ task: told }, ctx)).session, chat);
 		assert.deepEqual([(await seen(quiet)).started, (await seen(quiet)).waitsFor], [false, []]);
 	});
 });
@@ -549,7 +627,8 @@ it("gives a project one lead, told of the board as it is, which writes tasks dow
 		const { text } = await tasks.brief({}, ctx);
 		assert.match(text, /"name":"Sync"/);
 		assert.match(text, /"column":"shaped","started":false/);
-		const { task } = await tasks.save({ name: "History", spec: "Keep evidence" }, ctx);
+		const { task, next } = await tasks.save({ name: "History", spec: "Keep evidence" }, ctx);
+		assert.match(next, /parent board without a chat/);
 		await tasks.close({ task, comment: "Verified" }, ctx);
 		assert.doesNotMatch((await tasks.brief({}, ctx)).text, /History/);
 		assert.ok((await tasks.list({ closed: true }, ctx)).tasks.some((row) => row.task === task));

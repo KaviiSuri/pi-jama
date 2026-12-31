@@ -2,10 +2,12 @@
 
 A **task** is a spec with its own labels and comments. Its **subtasks** are the tickets: numbered inside the task, each with a text, labels, comments and what it waits for. The tools are `kavii__tasks__tools__<name>`. Leave `task` out to mean the task this chat is in; otherwise give its name or its id.
 
+Keep discussion and small untracked changes in chat. When publishing, track one independent outcome per project task. If this chat shaped the outcome, make this chat the task. Work that contributes to it belongs underneath as subtasks, regardless of worker count.
+
 | A skill says | Do |
 | --- | --- |
 | publish a spec | `save` with `name`, `spec`, `labels`. This chat becomes the task. Again from the same chat, it updates that task: leave `name` out |
-| publish a separate issue, or one that isn't this chat's work | `save` with `separate: true` |
+| file independent work on the parent board | `save` with `separate: true`. This leaves the chat in place and the new task unassigned. The dedicated project Lead always files this way |
 | publish tickets | one `add` with all of them in `subtasks`, blockers first. `after: [1]` waits for the first of this same call, `blockedBy: [3]` for subtask 3 that is there already. Leave "Blocked by" out of the body |
 | fetch a ticket, read comments | `read`, with `subtask` for one |
 | comment | `comment` |
@@ -17,6 +19,8 @@ A **task** is a spec with its own labels and comments. Its **subtasks** are the 
 | claim or delegate a ticket | `claim` for yourself, or give an existing `assignee` session. Save the version for `close` and transfers. Work through `active` tickets first. |
 | follow without claiming | `subscribe` with `task` and optionally `subtask`. Set `enabled: false` to stop. Ownership and dependencies include updates automatically. |
 | close, resolve | `close` with a last `comment` |
+
+For authorized parallel work on this chat’s task, `start({split:true})` keeps this chat as lead. Use the board run to delegate and synthesize the results here. Never file a separate task just to get more workers. For solo work use `start({})` even with many tickets.
 
 Labels never start work. Close checklist items with evidence. Use board review for committed changes, not `close`.
 

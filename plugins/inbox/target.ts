@@ -1,3 +1,4 @@
+import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { useLayoutEffect, useRef, useState } from "react";
 import "./rail-snooze.module.css";
 
@@ -17,13 +18,30 @@ function waitingList(): HTMLElement | null {
 	return panel && !panel.hidden && page.contains(panel) ? panel.querySelector<HTMLElement>(anchor) : null;
 }
 
+// Coding has no requester slot. The same request can be visible in both
+// a list and a detail pane (or drawer). Group the markers for one live read.
+type Sources = Map<RequestId, HTMLElement[]>;
+function requestSources() {
+	const sources: Sources = new Map();
+	for (const title of document.querySelectorAll<HTMLElement>("[data-coding-inbox-session]")) {
+		const data = title.closest<HTMLElement>("[data-coding-inbox-item],[data-coding-inbox-detail]")?.dataset;
+		const request = (data?.codingInboxItem ?? data?.codingInboxDetail) as RequestId | undefined;
+		if (!request) continue;
+		const group = sources.get(request);
+		if (group) group.push(title);
+		else sources.set(request, [title]);
+	}
+	return sources;
+}
+
 /** Keep a single portal just after the native list as Coding replaces its page, tabs or empty state. */
-export function useInboxTarget(marks: ReadonlyMap<string, string>): HTMLElement | null {
+export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 	const rail = useRef(marks);
 	useLayoutEffect(() => {
 		rail.current = marks;
 		syncRail(marks);
 	}, [marks]);
+	const [sources, setSources] = useState<Sources>(new Map());
 	const [target, setTarget] = useState<HTMLElement | null>(null);
 	useLayoutEffect(() => {
 		const host = document.createElement("div");
@@ -40,8 +58,18 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>): HTMLElement 
 				next.style.display = "none";
 			}
 		};
+		let previous: Sources = new Map();
 		let attached = false;
 		const sync = () => {
+			const next = requestSources();
+			for (const [request, titles] of next) {
+				const old = previous.get(request);
+				if (old?.length === titles.length && titles.every((title, i) => title === old[i])) next.set(request, old);
+			}
+			if (previous.size !== next.size || Array.from(next).some(([id, titles]) => previous.get(id) !== titles)) {
+				previous = next;
+				setSources(next);
+			}
 			// Two rail mounts can overlap during navigation. Only one owns the slot.
 			const owner = document.querySelector("[data-kavii-inbox-target]");
 			const list = owner && owner !== host ? null : waitingList();
@@ -76,7 +104,17 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>): HTMLElement 
 		observer.observe(document.body, {
 			childList: true,
 			subtree: true,
-			attributeFilter: ["aria-selected", "aria-controls", "hidden", "inert", "data-coding-split", "data-coding-row"],
+			attributeFilter: [
+				"aria-selected",
+				"aria-controls",
+				"hidden",
+				"inert",
+				"data-coding-split",
+				"data-coding-row",
+				"data-coding-inbox-session",
+				"data-coding-inbox-detail",
+				"data-coding-inbox-item",
+			],
 		});
 		sync();
 		return () => {
@@ -86,7 +124,7 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>): HTMLElement 
 			host.remove();
 		};
 	}, []);
-	return target;
+	return { target, sources };
 }
 
 // Session rail rows have no additive mark slot. Only annotate overrides, leaving native states alone.
