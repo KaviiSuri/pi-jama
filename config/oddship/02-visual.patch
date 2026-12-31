@@ -1,0 +1,347 @@
+diff --git a/plugins/oddship.genui/Views.tsx b/plugins/oddship.genui/Views.tsx
+index 1dc380e..6841e5d 100644
+--- a/plugins/oddship.genui/Views.tsx
++++ b/plugins/oddship.genui/Views.tsx
+@@ -17,7 +17,7 @@ import { renderers } from "./renderers.ts";
+ import { Glyph } from "./Content.tsx";
+ import { CopyButton } from "./ui.tsx";
+ import { validateValue } from "./engine.ts";
+-import { Fragment, type ReactNode } from "react";
++import { Fragment, useState, type ReactNode } from "react";
+ import { Include } from "./Replies.tsx";
+ import { formMessage } from "./core/form.ts";
+ import type { Action, Binding, Scalar, UiNode, UiState, Value } from "./core/types.ts";
+@@ -68,26 +68,39 @@ function cell(value: Value, controls: Controls): ReactNode {
+ 	throw Error("Expected a value or component in this cell");
+ }
+ function Table({ columns, rows, controls }: { columns: readonly Value[]; rows: readonly Value[]; controls: Controls }) {
++	const [sort, setSort] = useState<{ index: number; direction: 1 | -1 }>();
+ 	check(columns.length <= 24 && columns.every(scalar), "Table needs up to 24 scalar columns");
+ 	check(
+ 		rows.length <= 200 && rows.every((row) => Array.isArray(row) && row.length === columns.length),
+ 		"Table needs up to 200 rows of cells matching the columns",
+ 	);
++	const data = rows.map((row, key) => ({ row: list(row), key }));
++	const sortable = columns.map((col, i) => !!text(col) && rows.length > 1 && data.every(({ row }) => scalar(row[i])));
++	if (sort && sortable[sort.index]) {
++		const { index, direction } = sort;
++		const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
++		const numeric = data.every(({ row }) => /^-?\d+(?:\.\d+)?$/.test(text(row[index])));
++		data.sort((a, b) => direction * (numeric ? Number(a.row[index]) - Number(b.row[index])
++			: collator.compare(text(a.row[index]), text(b.row[index]))));
++	}
+ 	return (
+ 		<div className={css.scroll}>
+ 			<table className={css.table}>
+ 				<thead>
+ 					<tr>
+ 						{columns.map((column, i) => (
+-							<th scope="col" key={i}>
+-								{text(column)}
++							<th scope="col" key={i} aria-sort={sortable[i] && sort?.index === i ? (sort.direction === 1 ? "ascending" : "descending") : undefined}>
++								{sortable[i] ? <button type="button" onClick={() => setSort(sort?.index !== i ? { index: i, direction: 1 }
++									: sort.direction === 1 ? { index: i, direction: -1 } : undefined)}>
++									{text(column)} <span aria-hidden="true">{sort?.index !== i ? "↕" : sort.direction === 1 ? "↑" : "↓"}</span>
++								</button> : text(column)}
+ 							</th>
+ 						))}
+ 					</tr>
+ 				</thead>
+ 				<tbody>
+-					{rows.map((row, i) => (
+-						<tr key={i}>
++					{data.map(({row, key}) => (
++						<tr key={key}>
+ 							{list(row).map((entry, j) => (
+ 								<td
+ 									key={j}
+diff --git a/plugins/oddship.genui/author.ts b/plugins/oddship.genui/author.ts
+index a6c8ee6..6476d7b 100644
+--- a/plugins/oddship.genui/author.ts
++++ b/plugins/oddship.genui/author.ts
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ import { ACTIONS, callSignature, FUNCTIONS } from "./core/catalog.ts";
+-import { prepare, renderTree } from "./engine.ts";
++import type { Binding, UiNode, UiState, Value } from "./core/types.ts";
++import { prepare, renderTree, validateState } from "./engine.ts";
+ import { prompt } from "./registry.ts";
+ 
+ export function reference() {
+@@ -17,10 +18,51 @@ export function validateBlock(input: string): Validation {
+ 		return { ok: false, error: "Provide only DSL source without Markdown fences or NUL characters." };
+ 	try {
+ 		const { program, defaults } = prepare(source);
+-		renderTree(program, defaults);
++		probe(program, defaults, renderTree(program, defaults));
+ 		return { ok: true, fence: `\`\`\`ui\n${source}\n\`\`\`` };
+ 	} catch (error) {
+ 		const message = error instanceof Error ? error.message : "Cannot evaluate this block.";
+ 		return { ok: false, error: message.slice(0, 1500) };
+ 	}
+ }
++
++// Exercise one reachable change at a time. Do not dispatch actions or explore combinations.
++function probe(program: ReturnType<typeof prepare>["program"], defaults: UiState, roots: readonly UiNode[]) {
++	let remaining = 12;
++	function attempt(name: string, value: Value) {
++		if (!remaining || defaults[name] === value) return;
++		remaining--;
++		try {
++			renderTree(program, validateState({ ...defaults, [name]: value }, defaults));
++		} catch (error) {
++			throw Error(`After $${name} = ${JSON.stringify(value).slice(0, 80)}: ${error instanceof Error ? error.message : "invalid state"}`);
++		}
++	}
++	function visit(item: Value) {
++		if (!remaining || !item || typeof item !== "object") return;
++		if (!("kind" in item)) {
++			for (const child of Object.values(item)) visit(child);
++			return;
++		}
++		if (item.kind !== "node") return;
++		const { type, props } = item as UiNode;
++		const binding = props.value;
++		if (binding && typeof binding === "object" && "kind" in binding && binding.kind === "binding") {
++			const { name, value } = binding as Binding;
++			const { min, max, options } = props;
++			if (type === "Toggle") attempt(name, !value);
++			if ((type === "Choice" || type === "Select") && Array.isArray(options)) {
++				for (const option of options.slice(0, 6)) attempt(name, option);
++			}
++			if (type === "Slider" && typeof min === "number" && typeof max === "number") {
++				const step = props.step ?? (Number.isInteger(min) && Number.isInteger(max) ? 1 : (max - min) / 100);
++				if (typeof step !== "number" || step <= 0 || max <= min) throw Error("Invalid slider range or step.");
++				attempt(name, min);
++				attempt(name, Math.min(max, min + Math.floor((max - min) / step + 1e-10) * step));
++				if (min < 0 && max > 0 && Math.abs(min / step - Math.round(min / step)) < 1e-9) attempt(name, 0);
++			}
++		}
++		for (const child of Object.values(props)) visit(child);
++	}
++	for (const root of roots) visit(root);
++}
+diff --git a/plugins/oddship.genui/compact.ts b/plugins/oddship.genui/compact.ts
+index 9046b56..704b16e 100644
+--- a/plugins/oddship.genui/compact.ts
++++ b/plugins/oddship.genui/compact.ts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ import { arr, bool, checkValue, obj, oneOf, opt, str, type Schema, type Static } from "@earendil-works/pi-roam/v1";
+-import { decision, plan, research } from "./reviews.ts";
++import { compare, decision, plan, research } from "./reviews.ts";
+ import { analysis } from "./analysis.ts";
+ import { media } from "./media.ts";
+ 
+@@ -16,6 +16,9 @@ const question = obj({
+ });
+ const step = obj({ id, text: description, previous: opt(description), dependsOn: opt(arr(id, { max: 5 })) });
+ 
++export const compareSchema = obj({ title, columns: arr(option, { min: 2, max: 6 }),
++	rows: arr(arr(option, { min: 2, max: 6 }), { min: 2, max: 12 }),
++	details: arr(description, { min: 2, max: 12 }) });
+ export const decisionSchema = obj({ title, questions: arr(question, { min: 1, max: 5 }) });
+ export const planSchema = obj({ title, steps: arr(step, { min: 1, max: 6 }) });
+ export const researchSchema = obj({
+@@ -43,7 +46,8 @@ export function readCard(source: string) {
+ 	const { kind, ...input } = parsed;
+ 	if (kind === "analysis") return { kind: "analysis", data: analysis(input) } as const;
+ 	if (kind === "media") return { kind: "media", data: media(input) } as const;
+-	const result = kind === "decision" ? decision(checked(decisionSchema, input))
++	const result = kind === "compare" ? compare(checked(compareSchema, input))
++		: kind === "decision" ? decision(checked(decisionSchema, input))
+ 		: kind === "plan" ? plan(checked(planSchema, input))
+ 		: kind === "research" ? research(checked(researchSchema, input)) : undefined;
+ 	if (!result) throw Error("Unknown GenUI card kind.");
+diff --git a/plugins/oddship.genui/lookup.ts b/plugins/oddship.genui/lookup.ts
+new file mode 100644
+index 0000000..3af6e0a
+--- /dev/null
++++ b/plugins/oddship.genui/lookup.ts
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: MIT
++import { registry, examples } from "./registry.ts";
++import { specimens } from "./specimens.ts";
++import { type ComponentName } from "./core/catalog.ts";
++
++const recipes = {
++	"Compare prices": `$pick = "A"
++Card("Plans", [Table(["Plan", "USD"], [["A", 5], ["B", 8]]),
++ Choice($pick, ["A", "B"], label: "Inspect"),
++ Text($pick == "A" ? "Self-managed" : "Includes management")])`,
++	...examples,
++};
++const names = Object.keys(registry) as ComponentName[];
++export function lookup(query: string) {
++	const terms = query.trim().toLowerCase().split(/[,\s]+/).filter(Boolean);
++	if (!terms.length) return [...new Set(names.map(n => specimens[n][0]))].map(group =>
++		`${group}: ${names.filter(n => specimens[n][0] === group).join(", ")}`).join("\n") + `\nRecipes: ${Object.keys(recipes).join(", ")}`;
++	const entries = names.map(name => ({ name, description: `${specimens[name][0]}`,
++		signature: `${name}(${registry[name]})`, source: specimens[name][1] }));
++	const exact = terms.map(term => entries.find(e => e.name.toLowerCase() === term));
++	const matches = exact.every(e => e !== undefined) ? exact : [
++		...Object.entries(recipes).map(([name, source]) => ({ name, source, signature: name, description: "Recipe" })), ...entries,
++	].filter(e => terms.every(t => `${e.name} ${e.description} ${e.source}`.toLowerCase().includes(t)));
++	if (!matches.length) return "No matches. Use an empty query to list components and recipes.";
++	return matches.slice(0, 6).map(e => `${e.signature} — ${e.description}\n${e.source}`).join("\n\n");
++}
+diff --git a/plugins/oddship.genui/reviews.ts b/plugins/oddship.genui/reviews.ts
+index 181e132..e5f1b81 100644
+--- a/plugins/oddship.genui/reviews.ts
++++ b/plugins/oddship.genui/reviews.ts
+@@ -117,3 +117,18 @@ export function research({ title, findings }: { title: string; findings: readonl
+ 	review.items.push('blocked ? Text("Select a follow-up or comment to include a finding.") : null');
+ 	return review.finish(title, "Research feedback");
+ }
++
++export function compare({ title, columns, rows, details }: {
++	title: string; columns: readonly string[]; rows: readonly (readonly string[])[]; details: readonly string[];
++}) {
++	const labels = rows.map(row => row[0]!);
++	const distinct = (values: readonly string[]) => new Set(values.map(v => v.toLowerCase())).size === values.length;
++	if (rows.length !== details.length || rows.some(row => row.length !== columns.length))
++		return invalid("Match each row to the columns and provide one detail per row.");
++	if (![title, ...columns, ...rows.flat(), ...details].every(clean) || !distinct(labels) || !distinct(columns))
++		return invalid("Use single-line values, distinct headings and unique names in column one.");
++	const detail = labels.slice(0, -1).map((label, i) => `$pick == ${quote(label)} ? ${quote(details[i]!)} : `).join("") + quote(details.at(-1)!);
++	return validateBlock(`$pick = ${quote(labels[0]!)}
++Card(${quote(title)}, [Table(${JSON.stringify(columns)}, ${JSON.stringify(rows)}),
++ Choice($pick, ${JSON.stringify(labels)}, label: "Inspect"), Text(${detail})])`);
++}
+diff --git a/plugins/oddship.genui/test/cards.mjs b/plugins/oddship.genui/test/cards.mjs
+index af07aaf..e4d3096 100644
+--- a/plugins/oddship.genui/test/cards.mjs
++++ b/plugins/oddship.genui/test/cards.mjs
+@@ -59,3 +59,12 @@ test("media names cannot select a remote URL, hidden path, another upload or arb
+ 		assert.throws(() => readCard(JSON.stringify({ kind: "media", source: "working", path })));
+ 	assert.throws(() => readCard('{"kind":"media","source":"uploads","path":"other/a.png"}'));
+ });
++
++test("comparison round trips compactly, rejects mismatches and treats labels as data", async () => {
++	const input = {title:"Plans", columns:["Plan","USD"], rows:[["A", "10"],["B", "2"]], details:["Self-service", 'Managed \"plan\"']};
++	const card = await author("compare", input);
++	assert.equal(card.kind, "review");
++	assert.ok(card.source.length > JSON.stringify({kind:"compare", ...input}).length);
++	for (const change of [{details:["A", "B", "C"]}, {rows:[["A","1"],["a","2"]]}, {columns:["Plan","USD","Extra"]}])
++		assert.throws(() => readCard(JSON.stringify({kind:"compare", ...input, ...change})));
++});
+diff --git a/plugins/oddship.genui/test/engine.mjs b/plugins/oddship.genui/test/engine.mjs
+index dc2970e..827223b 100644
+--- a/plugins/oddship.genui/test/engine.mjs
++++ b/plugins/oddship.genui/test/engine.mjs
+@@ -9,6 +9,7 @@ const result = await build({
+ 		contents: `
+ export * from './engine.ts';
+ export * from "./author.ts";
++export * from "./lookup.ts";
+ export * from "./reviews.ts";
+ export * from './registry.ts';
+ export * from './specimens.ts';
+@@ -20,7 +21,7 @@ export {formMessage} from './core/form.ts';`,
+ 	format: "esm",
+ 	write: false,
+ });
+-const { decision, plan, validateBlock, reference, prepare, renderTree, validateState, examples, registry, specimens, formMessage } = await import(
++const { lookup, decision, plan, validateBlock, reference, prepare, renderTree, validateState, examples, registry, specimens, formMessage } = await import(
+ 	"data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
+ );
+ function run(source, patch = {}) {
+@@ -184,3 +185,24 @@ test("review labels are data, and ambiguous or impossible structures fail closed
+ 	for (const steps of [[{ id: "a", text: "A", dependsOn: ["a"] }], [{ id: "a", text: "A" }, { id: "a", text: "B" }]])
+ 		assert.equal(plan({ title, steps }).ok, false);
+ });
++
++test("gallery lookup and examples cover every registered component", () => {
++	for (const name of Object.keys(registry)) {
++		assert.ok(lookup("").includes(name));
++		assert.ok(lookup(name).startsWith(name + "("));
++		const check = validateBlock(specimens[name][1]);
++		assert.ok(check.ok, `${name}: ${check.error}`);
++	}
++	assert.match(lookup("Choice, Table"), /Choice\([\s\S]*Table\(/);
++	assert.match(lookup("compare prices"), /Self-managed/);
++	assert.match(lookup("xxnotfound"), /No matches/);
++});
++test("probes reachable slider, choice and toggle changes without running actions", () => {
++	for (const source of [
++		'$x = 1\nSlider($x, 0, 2)\nText(fmt(100 / $x))',
++		'$x = 1\nSlider($x, -1, 2)\nText(fmt(100 / $x))',
++		'$x = "A"\nChoice($x, ["A","B"])\nText(fmt(100 / ($x == "A" ? 1 : 0)))',
++		'$x = true\nToggle($x, "Yes")\nText(fmt(100 / ($x ? 1 : 0)))',
++	]) assert.match(validateBlock(source).error, /After \$x/);
++	assert.equal(validateBlock('$x = 1\nSlider($x, 1, 4, step: 2)\nText(fmt(1 / ($x - 4)))').ok, true);
++});
+diff --git a/plugins/oddship.genui/views.module.css b/plugins/oddship.genui/views.module.css
+index 0b34ec6..9371287 100644
+--- a/plugins/oddship.genui/views.module.css
++++ b/plugins/oddship.genui/views.module.css
+@@ -424,3 +424,12 @@
+ 		font: var(--semantic-typography-ui-tertiary);
+ 	}
+ }
++.table th button {
++	font: inherit;
++	color: inherit;
++	background: transparent;
++	border: none;
++	padding: 4px 0;
++	cursor: pointer;
++}
++.table th button:hover { text-decoration: underline; }
+diff --git a/plugins/oddship.genui/worker.ts b/plugins/oddship.genui/worker.ts
+index 46406a7..565e293 100644
+--- a/plugins/oddship.genui/worker.ts
++++ b/plugins/oddship.genui/worker.ts
+@@ -3,7 +3,8 @@ import { agentKind, agentTool, defineFacet, lit, obj, str, union } from "@earend
+ import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
+ import { answered, defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
+ import { reference, validateBlock } from "./author.ts";
+-import { compact, decisionSchema, planSchema, researchSchema } from "./compact.ts";
++import { lookup } from "./lookup.ts";
++import { compact, compareSchema, decisionSchema, planSchema, researchSchema } from "./compact.ts";
+ import { analysisSchema } from "./analysis-schema.ts";
+ import { mediaSchema } from "./media-schema.ts";
+ import { LIMITS } from "./core/catalog.ts";
+@@ -11,7 +12,9 @@ import { genuiPlugin } from "./plugin.ts";
+ 
+ const result = union([obj({ ok: lit(true), fence: str() }), obj({ ok: lit(false), error: str() })]);
+ const guidance = `Default to GenUI whenever a visual or interaction makes an answer easier to understand or act on. Don’t wait for a UI request. Before sending a list of options, a table or a formula, check what the reader could choose, explore or adjust. Keep simple facts and status updates in prose. Avoid decorative UI and unnecessary questions. Respect plain-text requests. Skip background and agent messages.
+-Inspect api("oddship__genui") for the matching tool. Use decision for choices, plan for implementation feedback, research for reviewing cited findings, analysis for exploring monetary data and media for requested image or video previews. For custom UI (e.g. comparing features, charting trends or adjusting a cost estimate), read reference then validate unfenced DSL. After a short summary, copy each returned fence verbatim at top level. Fix errors or use prose.
++Lead with the conclusion, then show one useful view. “How much cheaper?” → “$3.” “Compare plans” → compare with prices and inspectable trade-offs. “Show the trend” → Chart with real labels and units. “How does this work?” → diagram when relationships matter. Do not repeat the card as a list.
++Inspect api("oddship__genui"). Use decision for choices, plan for edits now, research for cited findings, analysis for monetary pivots and media for previews. For work to reopen or maintain, update one named document or requested file and link it; reuse existing reviews. Inline drafts are not saved approvals.
++For custom UI use lookup({query:"Chart, Slider"}) for signatures and examples, or reference for full syntax. Declare $state first, use arrays for children. Validate unfenced DSL. Copy each successful fence verbatim at top level; fix errors or use prose.
+ Use only shareable inline data, never secrets, HTML or JavaScript. Keep compact JSON cards intact. Feedback only drafts a reply; it never grants permission.`;
+ 
+ export default defineFacet((_host, self) => {
+@@ -21,6 +24,22 @@ export default defineFacet((_host, self) => {
+ 			namespace: { name: agentKind("oddship.genui"), description: "Author interactive ui blocks for chat." },
+ 			sections: [section("genui", () => guidance)],
+ 			tools: [
++				defineTool({
++					name: agentTool("oddship.genui", "lookup"),
++					description: "Find working DSL examples by keyword, recipe or up to six comma-separated component names. Empty query lists the catalog.",
++					replay: "safe",
++					parameters: obj({ query: str({ max: 120 }) }),
++					structuredOutputSchema: str(),
++					execute: async ({ query }) => answered(lookup(query)),
++				}),
++				defineTool({
++					name: agentTool("oddship.genui", "compare"),
++					description: "Sortable comparison with detail selector. Each row has one string per column, starting with a unique option name. One detail per row in order. Include units in headings.",
++					replay: "safe",
++					parameters: compareSchema,
++					structuredOutputSchema: result,
++					execute: async input => answered(compact("compare", input)),
++				}),
+ 				defineTool({
+ 					name: agentTool("oddship.genui", "media"),
+ 					description: "Preview a requested image or video. Use a working-folder relative path or the basename in this session’s uploads, never a URL. Previews load automatically with the viewer’s Pi Files access.",
+@@ -71,7 +90,7 @@ export default defineFacet((_host, self) => {
+ 				}),
+ 				defineTool({
+ 					name: agentTool("oddship.genui", "validate"),
+-					description: "Check one self-contained GenUI DSL source without fences, including initial evaluation. Returns a ready-to-copy ui fence or diagnostics. Does not check facts or later interactions.",
++					description: "Check one self-contained GenUI DSL source without fences, including initial evaluation and up to 12 individual slider, toggle and choice changes. Returns a ready-to-copy ui fence or diagnostics. Does not check facts or all interactions.",
+ 					replay: "safe",
+ 					parameters: obj({ source: str({ max: LIMITS.sourceChars }) }),
+ 					structuredOutputSchema: result,

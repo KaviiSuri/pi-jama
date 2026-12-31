@@ -86,7 +86,7 @@ Edit `plugins/board` directly. It is part of this repository, based on [Kanbanes
 | Plugin | Source read | Notes |
 | --- | --- | --- |
 | [claude-sub](https://github.com/svensvx/pi-roam-claude-sub) | all | Anthropic's Agent SDK and the existing sign-in; a local relay takes the account email out |
-| [Oddship GenUI](https://github.com/oddship/pi-roam-plugins) | `bin/oddship` pins the installed revision | Used for visuals. The older `edgardo.genui` is switched off. |
+| [Oddship GenUI](https://github.com/oddship/pi-roam-plugins) | `bin/oddship` pins the revision and applies `config/oddship/` patches for automatic previews and visual authoring | Used for visuals. The older `edgardo.genui` is switched off. |
 | [Worktrees](https://github.com/minhtri2710/worktree-roam) (MIT) | nearly all | Only git, only on request, never `--force` beyond what it showed. Used without `web.tsx`, which adds a menu entry of its own |
 | [Desktop alerts](https://github.com/jal-co/pi-roam-stuff) (MIT) | nearly all | Builds a small Mac app with `swiftc`. Used without `worker.ts`, so it tells of requests, not of every run that ends. Its ssh part does nothing without `~/.config/roam/hosts` |
 | [Annotations](https://github.com/Yoliani/pi-roam-stack) (MIT) | what is sent and stored, the selection, the worker | Unsent comments stay in this browser. Quotes are escaped and marked as old text. Finds messages by Pi's `data-` marks, so a Pi update may break it |

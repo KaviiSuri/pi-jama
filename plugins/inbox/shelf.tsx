@@ -12,6 +12,7 @@ import {
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef } from "react";
+import { useAgentPrefix } from "./agent-name.tsx";
 import { reminder } from "./attention.ts";
 import { change } from "./feed.tsx";
 import { messages } from "./messages.ts";
@@ -92,6 +93,7 @@ function Chat({ row }: { row: Row }) {
 	const menu = usePopup();
 	const context = usePopup();
 	const anchor = useRef<HTMLSpanElement>(null);
+	const prefix = useAgentPrefix(row.row);
 	const wake = reminder(row);
 	if (!wake) return null;
 	const until = new Date(wake);
@@ -119,9 +121,10 @@ function Chat({ row }: { row: Row }) {
 					<a
 						className={styles.name}
 						href={links.href({ kind: "workspace", workspace: row.row })}
-						title={`${row.name} · ${full.format(until)}`}
+						title={`${prefix}${row.name} · ${full.format(until)}`}
 					>
-						{row.name}
+						<span data-inbox-prefix="">{prefix}</span>
+						<strong>{row.name}</strong>
 					</a>
 					<span className={styles.end} ref={anchor}>
 						<time className={styles.meta} dateTime={until.toISOString()} title={full.format(until)}>
@@ -131,7 +134,7 @@ function Chat({ row }: { row: Row }) {
 							<Menu.Trigger
 								render={
 									<IconButton
-										aria-label={`${t("more")}: ${row.name}`}
+										aria-label={`${t("more")}: ${prefix}${row.name}`}
 										className={styles.more}
 										density="compact"
 										hierarchy="tertiary"
