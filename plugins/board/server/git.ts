@@ -235,14 +235,15 @@ export async function unsavedIn(
 	const from = await commitOf(run, at.top, remote ? `refs/remotes/origin/${base}` : `refs/heads/${base}`);
 	const own = await must(run, at.top, ["rev-parse", "--path-format=absolute", "--git-dir"]);
 	const status = await must(run, at.top, ["status", "--porcelain", "--untracked-files=all"]);
-	// Squash leaves the source outside the base history. Only discount this exact
-	// recorded tip, with a tree identical to the landed commit still on the base.
+	// Squash leaves the source outside the base history. Only discount the recorded tip
+	// or its ancestors, with a tree identical to the landed commit still on the base.
 	let included = false;
 	for (const saved of landed) {
-		if (!from || saved.tip !== head || !saved.commit) continue;
+		if (!from || !saved.tip || !saved.commit) continue;
 		if (
+			(await git(run, at.top, ["merge-base", "--is-ancestor", head, saved.tip])).code === 0 &&
 			(await git(run, at.top, ["merge-base", "--is-ancestor", saved.commit, from])).code === 0 &&
-			(await must(run, at.top, ["rev-parse", `${head}^{tree}`])) ===
+			(await must(run, at.top, ["rev-parse", `${saved.tip}^{tree}`])) ===
 				(await must(run, at.top, ["rev-parse", `${saved.commit}^{tree}`]))
 		) {
 			included = true;
