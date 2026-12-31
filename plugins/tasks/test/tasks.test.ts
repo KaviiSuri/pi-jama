@@ -1109,3 +1109,46 @@ it("follows existing tasks as project and initiating leads across restart withou
 		assert.ok(said.includes(JSON.stringify('{"closed":true}').slice(1, -1)));
 	}
 });
+
+it("Pi 1.12 rejects setMain but an archived helper still accepts a composer send and edits its worktree", async () => {
+	const helper = join(folder, "helper");
+	git("worktree", "add", "-q", "-b", "helper", helper);
+	await script([
+		callAnswer("codemode", {
+			code: `return await tools.pi__subagents__tools__spawn({name:"worker",location:{folder:${JSON.stringify(helper)}},task:"Say ready."})`,
+		}),
+		"Ready.",
+		callAnswer("bash", { command: "echo marker >> archived-write" }),
+		"Done.",
+	]);
+	await asOwner(async (ctx) => {
+		const session = await newChat(ctx);
+		await say(session, "Delegate");
+		const agent = await agentOf(session, ctx);
+		const { rows } = await until(agent.subagents, (a) => a.rows.length > 0, within("spawn", ctx));
+		const conversation = rows[0]!.conversation;
+		const answer = () =>
+			t.host.root(
+				async (root) => (await root.get(SessionControl, { session })).answer({ conversation, entries: 20 }, root),
+				context,
+			);
+		for (let i = 0; i < 100 && !(await answer()).answers.length; i++) await pause(50);
+		assert.equal((await answer()).answers.at(-1)?.text, "Ready.");
+		await assert.rejects(withTicks(agent, "configure")!.setMain({ conversation }, ctx), /subagent/);
+		await withTicks(agent, "archive")!.archiveAgent({ conversation, archived: true }, ctx);
+		await until(agent.archivedSubagents, (a) => a.rows.length === 1, within("archive", ctx));
+		// Let the archive follower process the change. This is a fresh send, not the tail of the original run.
+		await pause(500);
+		assert.equal((await answer()).state, "idle");
+		const marker = () => readFile(join(helper, "archived-write"), "utf8").catch(() => "");
+		assert.equal(await marker(), "");
+		const talk = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send")!;
+		await talk.submit({ parts: ["Still writable?"], requestId: "after-archive", whenBusy: "followUp" }, ctx);
+		for (let i = 0; i < 100 && !(await marker()); i++) await pause(50);
+		const entries = await talk.entries!({ limit: 50, order: "ascending" }, ctx);
+		assert.match(JSON.stringify(entries), /Still writable/);
+		assert.equal(await marker(), "marker\n");
+		assert.match(JSON.stringify(entries), /echo marker/);
+		assert.equal((await until(agent.archivedSubagents, () => true, ctx)).rows.length, 1);
+	});
+});
