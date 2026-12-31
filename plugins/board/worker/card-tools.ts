@@ -370,7 +370,7 @@ export function waitFor() {
 	return defineTool({
 		name: "wait-for",
 		description: `Park your subtask without a review, question or reminder. Use evidence for an external result already requested or paused to stop until resumed. State what is missing. Resume with progress after new input. ${OWN}`,
-		parameters: obj({ ...reportTarget, reason: oneOf("evidence", "paused"), text: str({ min: 1, max: 180 }) }),
+		parameters: obj({ ...reportTarget, reason: oneOf("evidence", "paused"), text: shortLine(180) }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, ...input }, _api, context) => {
 			await chord(async (ctx) => {
@@ -386,7 +386,7 @@ export function progress() {
 	return defineTool({
 		name: "progress",
 		description: `Says in one short line what you are doing now; people see it on the subtask. ${OWN}`,
-		parameters: obj({ ...reportTarget, text: str({ min: 1, max: 200 }) }),
+		parameters: obj({ ...reportTarget, text: shortLine(200) }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, text }, _api, context) => {
 			await chord(async (ctx) => {
