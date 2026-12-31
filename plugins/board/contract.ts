@@ -440,7 +440,8 @@ export const DeskV1 = obj(deskV1);
 const deskV2 = { ...deskV1, ask: opt(nullable(AskInput)), offeredReview: opt(str()) };
 export const DeskV2 = obj(deskV2);
 // about is a serialized request identity. It must retain the whole value, not a display excerpt.
-export const Desk = obj({ ...deskV2, about: opt(str()) });
+export const DeskV3 = obj({ ...deskV2, about: opt(str()) });
+export const Desk = obj({ ...deskV2, about: opt(str()), offeredBase: opt(str()) });
 export type Desk = Static<typeof Desk>;
 export const NO_DESK = {
 	handed: false,
@@ -837,24 +838,28 @@ const Line = str({ min: 1, max: 200 });
 const plain = (text: string) => text.replaceAll("`", "");
 
 /** Offered work: a person lands it or says what to change. `more` is folded. */
+const reviewInput = obj({
+	board: BoardId,
+	card: CardId,
+	place: WorkspaceId,
+	title: Title,
+	changed: Line,
+	tests: str({ max: 200 }),
+	/** Its pull request, and what the checks there say; `""`, `none`: it has none. */
+	pr: str({ max: 400 }),
+	revision: opt(obj({ head: str(), base: str(), branch: str() })),
+	checks: oneOf("none", "pending", "passing", "failing"),
+	/** What the lead says of it, in a line; or why it comes unchecked. */
+	lead: str({ max: 200 }),
+	more: str({ max: 30_000 }),
+});
+const reviewAnswer = union([obj({ land: lit(true) }), obj({ land: lit(false), text: Text })]);
 export const Review = boardPlugin.request("review", {
 	...asked,
-	version: 1,
-	input: obj({
-		board: BoardId,
-		card: CardId,
-		place: WorkspaceId,
-		title: Title,
-		changed: Line,
-		tests: str({ max: 200 }),
-		/** Its pull request, and what the checks there say; `""`, `none`: it has none. */
-		pr: str({ max: 400 }),
-		checks: oneOf("none", "pending", "passing", "failing"),
-		/** What the lead says of it, in a line; or why it comes unchecked. */
-		lead: str({ max: 200 }),
-		more: str({ max: 30_000 }),
-	}),
-	answer: union([obj({ land: lit(true) }), obj({ land: lit(false), text: Text })]),
+	version: 2,
+	input: reviewInput,
+	answer: reviewAnswer,
+	migrate: { input: (old) => old as Static<typeof reviewInput>, answer: (old) => old as Static<typeof reviewAnswer> },
 	title: messages.message("reviewTitle"),
 	// Its session, named like the card, shows with it everywhere.
 	describe: ({ changed }) => plain(changed),
