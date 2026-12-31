@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import { Ask } from "../../inbox/contract.ts";
-import { Desk, DeskV1, NO_DESK, Trouble } from "../contract.ts";
+import { Desk, DeskV1, DeskV3, NO_DESK, Review, Trouble } from "../contract.ts";
 
 it("preserves legacy desks and versions both changed request forms", () => {
 	const ask = { question: "Which light?" };
@@ -26,4 +26,24 @@ it("keeps long v1 request identities intact when reading old desks", () => {
 	const legacy = { card: "one", ...NO_DESK, about: "ask:" + JSON.stringify({ more: "a".repeat(1000) }) };
 	assert.notEqual(checkValue(DeskV1, legacy), undefined);
 	assert.equal(checkValue(Desk, legacy), undefined);
+});
+
+it("keeps existing review answers and unpinned requests usable", () => {
+	const desk = { card: "one", ...NO_DESK, offeredReview: "offer" };
+	assert.equal(checkValue(Desk, desk), undefined);
+	assert.notEqual(checkValue(DeskV3, { ...desk, offeredBase: "base" }), undefined);
+	const old = {
+		board: "board",
+		card: "one",
+		title: "Card",
+		place: "project",
+		pr: "https://github.com/o/r/pull/1",
+		changed: "Did it",
+		tests: "",
+		checks: "none",
+		lead: "",
+		more: "",
+	};
+	assert.deepEqual(Review.inputAt(old, 1), old);
+	assert.deepEqual(Review.answerAt({ land: true }, 1), { land: true });
 });

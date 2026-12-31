@@ -7,6 +7,7 @@ import {
 	Components,
 	componentOf,
 	pageHold,
+	requestForm,
 	useAction,
 	useHeld,
 	useMessages,
@@ -30,9 +31,12 @@ import { PullGlyph } from "../../vendor/pulls/marks.tsx";
 import { messages as outside } from "../../vendor/pulls/messages.ts";
 import { Pane } from "../../vendor/pulls/pane.tsx";
 import { pullRoute } from "../../vendor/pulls/route.ts";
+import { PullChanges } from "../board/contract.web.ts";
 import { Task } from "../tasks/contract.ts";
+import { Inspect } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { chatPullsPlugin } from "./plugin.ts";
+import { Changes, InspectForm } from "./review.tsx";
 
 /** Whether a session is in a task; `undefined` until it is known. */
 function useInTask(session: SessionId | undefined): boolean | undefined {
@@ -75,7 +79,8 @@ function ChatPane(props: SidePartProps<PullRef | undefined>) {
 
 export default defineFacet((_host, self) => {
 	pageHold(self, PullsFeed);
-	self.contribute(Components, [componentOf(PullBadge, Badge)]);
+	requestForm(self, Inspect, InspectForm);
+	self.contribute(Components, [componentOf(PullBadge, Badge), componentOf(PullChanges, Changes)]);
 	self.contribute(SessionParts, [
 		sidePart({
 			token: PullPane,

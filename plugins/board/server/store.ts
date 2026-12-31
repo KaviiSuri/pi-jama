@@ -207,7 +207,7 @@ const Events = boardPlugin.table("task-events", {
 	key: ["id"],
 });
 export const BoardStore = boardPlugin.local("store", {
-	version: 8,
+	version: 9,
 	params: {},
 	members: {
 		owners: method(obj({ task: WorkspaceId }), arr(SessionId)),

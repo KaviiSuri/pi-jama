@@ -822,7 +822,8 @@ const BoardKindV9 = BoardKindV8.evolve((e) =>
 		.args("landFor", obj(approval))
 		.args("move", obj({ ...approval, status: str(), before: str() })),
 );
-export const BoardKind = BoardKindV9.evolve((e) => e.state("desks", arr(Desk)));
+const BoardKindV10 = BoardKindV9.evolve((e) => e.state("desks", arr(DeskV3)));
+export const BoardKind = BoardKindV10.evolve((e) => e.state("desks", arr(Desk)));
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();
 

@@ -1531,7 +1531,12 @@ class Engine {
 			}
 			if (state === "OPEN") {
 				const offer = await store.desk(keyOf(row), root);
-				if (offer.offeredReview === row.body.review?.id && offer.offeredBase && offer.offeredBase !== baseOid)
+				// Legacy offers have no base. An empty base on a new PR means GitHub never confirmed the offer.
+				if (
+					offer.offeredReview === row.body.review?.id &&
+					offer.offeredBase !== undefined &&
+					(!offer.offeredBase || offer.offeredBase !== baseOid)
+				)
 					return this.#stale(row, board, store, root);
 				if (checks === "failing") {
 					const failed = await failingChecks(run, repo, row.body.pr);
