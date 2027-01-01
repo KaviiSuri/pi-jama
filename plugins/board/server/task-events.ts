@@ -49,6 +49,7 @@ function fields({ body: c, inner }: Pick<StoredCard, "body" | "inner">) {
 		worker: c.worker,
 		summary: c.summary,
 		progress: c.progress,
+		asking: c.asking,
 		waiting: c.rest ?? null,
 		pr: c.pr,
 		landed: c.landed,

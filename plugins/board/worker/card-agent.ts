@@ -21,7 +21,9 @@ import { Ask } from "../../inbox/contract.ts";
 import { BoardKind } from "../contract.ts";
 import { CardAgent } from "../own.ts";
 import { boardPlugin } from "../plugin.ts";
+import { endpoint } from "../shared/address.ts";
 import { downloaded, PICTURE_MAX, PICTURES } from "./access.ts";
+import { nativeMethods } from "./native.ts";
 
 /** How long a new session may take to get its model, and how often to look. */
 const MODEL_MS = 15_000;
@@ -32,9 +34,14 @@ const MODEL_LOOK_MS = 100;
  * Waits until the session's agent has its model: a session made a moment ago may be ready before its providers' models
  * arrived, and a message placed then fails with `no_model`. One that gets none goes on, so the failure is said.
  */
-async function modelled(open: OpenHarness, settings: SettingsNow, ctx: Context): Promise<void> {
+async function modelled(
+	open: OpenHarness,
+	settings: SettingsNow,
+	ctx: Context,
+	target?: ConversationKey,
+): Promise<void> {
 	if (settings?.known !== true || settings.model === null) return;
-	const conversation = await open.durable.conversation(conversationId(settings.main), ctx);
+	const conversation = await open.durable.conversation(conversationId(target ?? settings.main), ctx);
 	const end = Date.now() + MODEL_MS;
 	while (conversation !== undefined && (await conversation.agent(ctx)).model === undefined && Date.now() < end)
 		await new Promise((resolve) => setTimeout(resolve, MODEL_LOOK_MS));
@@ -55,17 +62,19 @@ const LastTitle = defineDoc<{ name: string }>({
 export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		CardAgent,
-		({ session }, _principal, _admitted, self) => {
+		({ session: key }, _principal, _admitted, self) => {
+			const { session, conversation } = endpoint(key);
 			const harness = self.registry(SessionHarness);
 			const runtime = self.registry(WorkerRuntime);
 			const settings = self.registry(SessionSettings);
 			return {
+				...nativeMethods(key, harness, settings, runtime.value.host),
 				say: async ({ board: id, author, text, pictures, requestId }, ctx) => {
 					const open = (await until(harness, (value) => value !== undefined, ctx))!;
 					await open.ready(ctx);
-					await modelled(open, settings.value, ctx);
+					await modelled(open, settings.value, ctx, conversation);
 					await open.submit(
-						undefined,
+						conversation,
 						{
 							text,
 							requestId,
@@ -117,7 +126,7 @@ export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 					runtime.value.host.root(async (root) => {
 						const requests = await root.get(SessionRequests, { session });
 						const { rows } = await requests.page({ closed: false, limit: 100 }, root);
-						return rows.some((row) => !row.type.startsWith(`${boardPlugin.name}.`));
+						return rows.some((row) => !conversation && !row.type.startsWith(`${boardPlugin.name}.`));
 					}, ctx),
 				raise: async ({ type, input, key }, ctx) => {
 					const now = await until(settings, (value) => value?.known === true, ctx);
@@ -129,7 +138,7 @@ export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 								type,
 								input: input as JsonValue,
 								why: "",
-								origin: { conversation: String(conversationId(now.main)), toolCall: key },
+								origin: { conversation: String(conversationId(conversation ?? now.main)), toolCall: key },
 								// No tool waits for it: the board follows it.
 								invocation: "1",
 							},
@@ -146,7 +155,7 @@ export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 						);
 						const writes = await root.get(SessionRequestWrites, { session });
 						for (const row of rows)
-							if (row.type === Question.name || row.type === Ask.name)
+							if (!conversation && (row.type === Question.name || row.type === Ask.name))
 								await writes.withdraw({ request: row.request }, root);
 						return null;
 					}, ctx),

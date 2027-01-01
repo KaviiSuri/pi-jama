@@ -3,8 +3,9 @@
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Button } from "@earendil-works/elanor-react";
-import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	CloseIcon,
 	CloseSmallIcon,
@@ -15,12 +16,15 @@ import {
 	homePath,
 	OpenInFullIcon,
 	useAction,
+	useHeld,
 	useNarrowViewport,
 	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
+import { SessionComposer, Transcript, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Card, CardDetail, CardId, Entry } from "../../contract.ts";
+import { endpoint } from "../../shared/address.ts";
 import { asksNow, isAbandoned, isDone } from "../../shared/cards.ts";
 import styles from "../board.module.css";
 import { type BoardHeld, deskOf } from "../board-hold.ts";
@@ -79,9 +83,13 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const { detail, error } = useDetail(held, card);
 	const mark = card === undefined ? undefined : shownOf(card, byId, t);
 	const asks = mark?.mark === "asking";
+	const [history, setHistory] = useState(false);
 	const [tab, setTab] = useState<"card" | "agent">("card");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another card starts on its own tab, and so does a new question.
-	useEffect(() => setTab("card"), [id, asks]);
+	useEffect(() => {
+		setTab("card");
+		setHistory(false);
+	}, [id, asks]);
 	if (card === undefined || mark === undefined)
 		return (
 			<aside className={styles.panel}>
@@ -93,6 +101,7 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const both = wide && !narrow;
 	const manage = held.can.manage;
 	const session = card.session;
+	const helper = session && endpoint(session).conversation;
 	return (
 		<aside aria-label={card.title} className={styles.panel} data-wide={both ? "" : undefined} data-panel={card.id}>
 			<PanelHead onClose={onClose}>
@@ -118,6 +127,36 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 					</div>
 				)}
 				<span className={styles.grow} />
+				{card.predecessor && (
+					<Button
+						hierarchy="secondary"
+						onClick={() => {
+							setHistory(!history);
+							setTab("agent");
+						}}
+					>
+						{history ? "Current session" : "Original transcript"}
+					</Button>
+				)}
+				{helper && session && manage && card.stage === "working" && !card.archived && !card.promotion && (
+					<ConfirmPopover
+						title="Promote helper?"
+						text="Move this assignment, checkout and subscriptions into a private sidebar session. Recent messages go with it. The original transcript stays here. The old helper loses its tools, but Pi can still accept messages there."
+						act="Promote"
+						onConfirm={async (ctx) => void (await manage.promote({ card: card.id, source: session }, ctx))}
+						trigger={
+							<Button
+								hierarchy="secondary"
+								disabled={card.run !== "idle" || card.asking || !!card.job || !!card.review}
+							>
+								Promote
+							</Button>
+						}
+					/>
+				)}
+				{card.promotion && (
+					<output>{card.promotion.error ? `Retrying promotion: ${card.promotion.error}` : "Promoting…"}</output>
+				)}
 				<CardMenu
 					board={board}
 					card={card}
@@ -163,6 +202,10 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 					<div className={styles.session}>
 						{session === null ? (
 							<p className={styles.empty}>{t("noSession")}</p>
+						) : history && card.predecessor ? (
+							<HelperPane key={card.predecessor} target={card.predecessor} readOnly />
+						) : helper ? (
+							<HelperPane key={session} target={session} readOnly={!!card.promotion} />
 						) : (
 							<SessionFrame key={session} session={session} />
 						)}
@@ -170,6 +213,21 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 				) : null}
 			</div>
 		</aside>
+	);
+}
+
+function HelperPane({ target, readOnly }: { target: SessionId; readOnly: boolean }) {
+	const { session, conversation } = endpoint(target);
+	const feed = useHeld(AgentConversation, { session, conversation: conversation! }, []);
+	return (
+		<div className={styles.session} data-helper={conversation}>
+			<Transcript session={session} conversation={conversation!} />
+			{!readOnly && feed.kind === "ready" && feed.held.can.send && (
+				<TranscriptDock>
+					<SessionComposer session={session} conversation={conversation!} />
+				</TranscriptDock>
+			)}
+		</div>
 	);
 }
 
@@ -364,6 +422,15 @@ function Needs({ held, card, detail, run }: { held: BoardHeld; card: Card; detai
 				>
 					{t(isFull(held) ? "queue" : "start")}
 				</Button>
+				{held.data.orchestrator.session && (
+					<Button
+						hierarchy="secondary"
+						disabled={shownOf(card, byIdOf(held), t).mark === "blocked"}
+						onClick={() => run((ctx) => write.start({ card: card.id, independent: true }, ctx))}
+					>
+						Start in separate session
+					</Button>
+				)}
 			</div>
 		);
 	return null;

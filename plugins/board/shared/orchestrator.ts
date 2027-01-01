@@ -20,7 +20,7 @@ function stateOf(card: Card | undefined): string {
 	return "";
 }
 
-/** Reviews and questions go to Inbox. Only terminal outcomes belong in the lead's feed. */
+/** Terminal run receipts carry the evidence. Task updates cover intermediate changes. */
 export function cardResult(board: BoardId, card: Card, desk?: Desk): string | undefined {
 	const outcome = isDone(card) ? "done" : isAbandoned(card) ? "abandoned" : card.archived ? "archived" : undefined;
 	if (!outcome) return undefined;
@@ -80,7 +80,7 @@ export function orchestratorSection(given: {
 		});
 	return `You coordinate board ${board}. Leave the main checkout unchanged.${specSection(goal)}
 
-For authorized delegation use ${TOOLS}__run, then end the turn. Results arrive here. Questions, failures and reviews go directly to Inbox. Don't poll, duplicate requests or contact workers outside the board. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
+For authorized delegation use ${TOOLS}__run, then end the turn. Task updates and results arrive here. Leave questions, failures and reviews in Inbox for the person. A notification does not authorize work. Don't poll, duplicate requests or contact workers outside the board. ${mayLand ? "Follow the board's merge permissions." : "People land changes."}
 
 Now: ${counts}.${active.length === 0 ? " No run is active." : `\nActive runs:\n${active.join("\n")}`}
 

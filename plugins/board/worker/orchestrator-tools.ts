@@ -67,21 +67,6 @@ export function note() {
 	});
 }
 
-export function answer() {
-	return defineTool({
-		name: "answer",
-		description:
-			`Answers what a subtask's agent asked, in a person's stead (${FROM}; ${CARD_FROM}): the open question is taken back ` +
-			`from them. Leave it to them when your instructions say so or you aren't sure. ${LEADS}`,
-		parameters: obj({ ...oneCard, text: str({ min: 1, max: 50_000 }) }),
-		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which, text }, _api, context) => {
-			await chord(async (ctx) => (await work(id, ctx)).answer({ card: which, text }, ctx), context);
-			return answered({});
-		},
-	});
-}
-
 export function handOver() {
 	return defineTool({
 		name: "hand-over",

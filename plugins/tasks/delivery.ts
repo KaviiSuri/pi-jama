@@ -10,6 +10,7 @@ import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import type { Root } from "../../lib/option-server.ts";
 import { BoardStore } from "../board/server/store.ts";
 import type { TaskEvent } from "../board/server/task-events.ts";
+import { endpoint } from "../board/shared/address.ts";
 import { Task, Updates } from "./contract.ts";
 
 import { tasksPlugin } from "./plugin.ts";
@@ -45,11 +46,32 @@ export function serveDelivery(host: FacetHost<PiRoamPrincipal>) {
 						.sort()[0];
 					const events: TaskEvent[] = pages
 						.flat()
+						.map((e) => ({ ...e, owners: [...e.owners] }))
 						.filter((e) => !limit || e.id <= limit)
 						.sort((a, b) => a.id.localeCompare(b.id));
 					if (events.length)
 						await run(async (root) => {
 							const ids = events.map((e) => e.id);
+							// Resolve existing tasks too, without copying project membership into subscriptions.
+							const workspaces = [...new Set(events.map((event) => event.task))];
+							const states = await (await root.get(Things, {})).archivedOf({ workspaces }, root);
+							for (const { workspace: task, archived } of states) {
+								if (archived) continue;
+								const { parent, kind } = await infoOf(task, root);
+								if (!parent || kind !== Task.name) continue;
+								const lead = await store.lead({ project: parent }, root);
+								if (lead) for (const event of events) if (event.task === task) event.owners.push(lead);
+							}
+							// Keep subscriptions and pending batches at their stable mailbox across promotion.
+							const addresses = new Set(events.flatMap((e) => [...e.owners, ...e.direct]));
+							for (const key of addresses) {
+								const route = await boards.route({ key }, root);
+								if (!route || route.mailbox === key) continue;
+								for (const event of events) {
+									event.owners = event.owners.map((s) => (s === key ? route.mailbox : s));
+									event.direct = event.direct.map((s) => (s === key ? route.mailbox : s));
+								}
+							}
 							await store.stage({ events }, root);
 							await boards.ackEvents({ ids }, root);
 							await store.imported({ ids }, root);
@@ -63,19 +85,29 @@ export function serveDelivery(host: FacetHost<PiRoamPrincipal>) {
 					retryAt.delete(session);
 					busy.add(session);
 					void run(async (root) => {
-						const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+						const route = await boards.route({ key: session }, root);
+						if (route?.pending) return;
+						if (route?.last === id) {
+							await store.delivered({ id }, root);
+							return;
+						}
+						const { session: host, conversation } = endpoint(route?.destination ?? session);
+						const states = await (await root.get(Things, {})).archivedOf({ workspaces: [host, task] }, root);
+						const state = states.find((r) => r.workspace === host);
 						if (state?.archived) {
 							retryAt.set(session, Date.now() + 30000);
 							return;
 						}
-						const target = await infoOf(task, root);
-						if (state && target.present && target.kind === Task.name) {
-							const own = await infoOf(session, root);
+						const target = states.some((r) => r.workspace === task && !r.archived)
+							? await infoOf(task, root)
+							: null;
+						if (state && target?.present && target.kind === Task.name) {
+							const own = await infoOf(host, root);
 							const parent = own.parent && (await infoOf(own.parent, root));
 							const project = parent?.kind === Task.name ? parent.parent : own.parent;
 							if (own.present && target.parent && project === target.parent) {
-								await (await root.get(Updates, { session })).deliver(
-									{ id, task, name: target.name, text },
+								await (await root.get(Updates, { session: host })).deliver(
+									{ conversation, id, task, name: target.name, text },
 									root,
 								);
 							}

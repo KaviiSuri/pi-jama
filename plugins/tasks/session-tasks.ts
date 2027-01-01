@@ -14,6 +14,8 @@ import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { admitPresent, type Root } from "../../lib/option-server.ts";
 import { type Card, SHAPED } from "../board/contract.ts";
+import { BoardStore } from "../board/server/store.ts";
+import { address } from "../board/shared/address.ts";
 import { activeItems, checklistItem } from "../board/shared/cards.ts";
 import { SessionTasks, Task } from "./contract.ts";
 import { type BoardNow, chatOf, checklistOwner, taskStart, untouched } from "./facts.ts";
@@ -206,14 +208,17 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 					}, ctx),
 				list: ({ label, closed = false }, ctx) =>
 					asServer(async (root) => ({ tasks: await listOf((await where(root)).place, label, closed, root) }), ctx),
-				subscribe: ({ task: ref, subtask = -1, enabled = true }, ctx) =>
+				subscribe: ({ conversation, task: ref, subtask = -1, enabled = true }, ctx) =>
 					asServer(async (root) => {
 						const task = await find(ref, root);
 						if (!(await readable(task, ctx))) throw no("Cannot read that task.");
 						if (subtask !== -1) cardOf((await open(task, root)).now.cards, subtask);
-						await store.follow({ session, task, subtask, enabled }, root);
+						const target = address(session, conversation);
+						const route = await (await root.get(BoardStore, {})).route({ key: target }, root);
+						if (route && route.destination !== target) throw no("Helper retired");
+						await store.follow({ session: route?.mailbox ?? target, task, subtask, enabled }, root);
 						if (!enabled) return { text: "Stopped following. Assignment and dependency updates still apply." };
-						return snapshot(session, task, subtask, root);
+						return snapshot(target, task, subtask, root);
 					}, ctx),
 				seen: ({ updates }, ctx) => asServer((root) => store.seen({ session, updates }, root), ctx),
 				brief: (_args, ctx) =>
@@ -384,6 +389,9 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						const { person } = await maker(root);
 						const task = await find(ref, root);
 						const begun = await begin(task, { how: split ? "lead" : "one", person }, root);
+						// A start by id can have a different initiating chat, even for queued work.
+						if (!begun.existing && begun.session !== session)
+							await store.follow({ session, task, subtask: -1, enabled: true }, root);
 						return {
 							session: begun.session,
 							existing: begun.existing ?? false,

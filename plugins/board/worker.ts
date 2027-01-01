@@ -1,3 +1,7 @@
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { address } from "./shared/address.ts";
+import { nativeExtension } from "./worker/native.ts";
 // The plugin in a session: the board's tools, what the session's agent is told of its card or its board, and the way
 // words reach it.
 
@@ -30,20 +34,27 @@ import {
 	waitFor,
 } from "./worker/card-tools.ts";
 import { workMessages } from "./worker/context.ts";
-import { answer, handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
+import { handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
 
 export default defineFacet((host, self) => {
 	serveCardAgent(host);
+	self.contribute(HarnessPlugins, [nativeExtension]);
 	contribute(host, boardPlugin.id("section"), (part) => {
 		const session = part.registry(WorkerRuntime).value.session;
+		const settings = part.registry(SessionSettings);
+		const owner = (id: Parameters<typeof conversationKey>[0]) => {
+			const now = settings.value;
+			const key = conversationKey(id);
+			return now?.known && now.main === key ? session : address(session, key);
+		};
 		thingHarness(part, BoardKind, (things) => {
 			const boards = things.flatMap((held) => {
 				const cards = held.ref.cards;
 				return cards === undefined ? [] : [cards];
 			});
-			const mine = (): string | undefined => {
+			const mine = (who = session): string | undefined => {
 				for (const { value } of boards) {
-					const card = currentCard(value, session);
+					const card = currentCard(value, who);
 					if (card !== undefined)
 						return cardSection(
 							card,
@@ -85,7 +96,32 @@ export default defineFacet((host, self) => {
 			return {
 				hooks: [
 					hook(ToolTask, {
-						beforeTool: async (call) => {
+						beforeTool: async (call, api) => {
+							if (owner(api.conversationId) !== session) {
+								if (
+									call.name.startsWith("kavii__board__board__") &&
+									![
+										"cards",
+										"card",
+										"attachment",
+										"progress",
+										"wait_for",
+										"ready",
+										"finish",
+										"ask",
+										"block",
+										"follow_up",
+										"land",
+									].includes(call.name.split("__").at(-1)!)
+								)
+									return { block: "Helpers report only on their own assignment." };
+								if (
+									call.name.startsWith("kavii__tasks__tools__") &&
+									!["list", "read", "subscribe"].includes(call.name.split("__").at(-1)!)
+								)
+									return { block: "Use board tools to report on your own assignment." };
+							}
+
 							if (call.name !== "pi__agent_to_agent__messages__send") return;
 							const target = call.arguments.session;
 							// Board delivery is the only path between participants, including nested Code Mode calls.
@@ -107,15 +143,22 @@ export default defineFacet((host, self) => {
 						},
 					}),
 					hook(GenerationTask, {
-						beforeRequest: async ({ messages }) => {
-							if (!mine() && !leading()) return;
+						beforeRequest: async ({ messages }, api) => {
+							if (!mine(owner(api.conversationId)) && !leading()) return;
 							return { messages: workMessages(messages) };
 						},
 					}),
 				],
 				prompt: [
-					{ key: "subtask", render: () => mine() ?? waiting() },
-					{ key: "lead", render: () => leading() },
+					{
+						key: "subtask",
+						render: ({ conversationId }) =>
+							mine(owner(conversationId)) ?? (owner(conversationId) === session ? waiting() : undefined),
+					},
+					{
+						key: "lead",
+						render: ({ conversationId }) => (owner(conversationId) === session ? leading() : undefined),
+					},
 				],
 			};
 		});
@@ -145,7 +188,6 @@ export default defineFacet((host, self) => {
 			land(),
 			run(),
 			sendBack(),
-			answer(),
 			landFor(),
 			handOver(),
 			retry(),
@@ -154,4 +196,4 @@ export default defineFacet((host, self) => {
 	});
 });
 
-const INSTRUCTIONS = `One worker can own the whole checklist. Delegate only independent work when authorized. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;
+const INSTRUCTIONS = `One worker can own the whole checklist. When authorized, delegate independent work on the board, not by spawning helpers yourself. The task lead hosts native helpers unless a separate session was requested. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;
