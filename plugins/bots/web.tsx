@@ -23,11 +23,13 @@ import {
 import { useSyncExternalStore } from "react";
 import styles from "./bots.module.css";
 import { Bot, BotView, messages } from "./contract.ts";
+import { DetailSections } from "./external.ts";
 import { BotChat, details, labels, useBot } from "./home.tsx";
 import { botsPlugin } from "./plugin.ts";
 import { Avatar, Studio } from "./studio.tsx";
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	host.serve(DetailSections, { compose: (table) => table.map(({ value }) => value) });
 	workspacePage(self, Bot, {
 		title: messages.message("bot"),
 		icon: SmartToyIcon,

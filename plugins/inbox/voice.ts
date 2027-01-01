@@ -8,10 +8,10 @@ export function serveVoice(host: FacetHost<PiRoamPrincipal>): void {
 		(_params, _principal, _admitted, self) => {
 			const harness = self.registry(SessionHarness);
 			return {
-				say: async ({ author, text, id }, ctx) => {
+				say: async ({ conversation, author, text, id }, ctx) => {
 					const open = (await until(harness, (value) => value !== undefined, ctx))!;
 					await open.ready(ctx);
-					await open.submit(undefined, { text, author, requestId: id, whenBusy: "steer" }, ctx);
+					await open.submit(conversation, { text, author, requestId: id, whenBusy: "steer" }, ctx);
 					return null;
 				},
 			};

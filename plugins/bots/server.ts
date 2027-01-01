@@ -3,11 +3,13 @@ import {
 	allow,
 	bool,
 	type Ctx,
+	contribute,
 	defineFacet,
 	deny,
 	eq,
 	forbidden,
 	idOf,
+	int,
 	json,
 	mayMake,
 	method,
@@ -24,16 +26,20 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import {
 	callerOf,
 	callerOfPrincipal,
 	givesTo,
+	makeWorkspace,
+	Things,
 	WorkspaceKindOf,
 	workspaceServer,
 } from "@earendil-works/pi-roam/v1/server";
-import { modelOfferedCheck, nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { modelOfferedCheck, nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Appearance, Bot, BotProfile, BotView, messages } from "./contract.ts";
+import { ExternalChats } from "./external.ts";
 import { changeFolder, localFolder } from "./folders.ts";
 import { botsPlugin } from "./plugin.ts";
 
@@ -84,10 +90,70 @@ function checkJob(job: string) {
 	if (!job.trim()) throw forbidden("bots: empty job");
 }
 
+const Excluded = botsPlugin.table("external", { version: 1, columns: { session: Id }, key: ["session"] });
+const Creating = botsPlugin.table("creating", {
+	version: 1,
+	columns: { workspace: Id, count: int() },
+	key: ["workspace"],
+});
 export default defineFacet((host) => {
+	host.serve(ExternalChats, (_, self) => {
+		const excluded = self.table(Excluded),
+			creating = self.table(Creating);
+		return {
+			create: async ({ workspace, person, name }, ctx) => {
+				// Match the Bots composer when a bot has no configured default: nearest offer, first model.
+				let model = (await nearestDefaults(workspace, ctx)).model;
+				if (!model) {
+					const models = await ctx.get(SessionModels, { workspace, agents: "new" });
+					await until(models.complete, Boolean, ctx);
+					const offered = (await models.list!({}, ctx)).findLast((row) => row.models.length);
+					if (!offered) throw forbidden("bots: no model offered");
+					model = { provider: offered.provider, model: offered.models[0]!.model, thinking: "medium" };
+				}
+				// Workspace and plugin writes commit separately. Fence adoption before publishing the child.
+				// An interrupted creation fails closed: saved primaries still open, unknown children aren't adopted.
+				await self.tx(async (tx) => {
+					const row = await tx.get(creating, { workspace });
+					tx.put(creating, { workspace, count: (row?.count ?? 0) + 1 });
+				}, ctx);
+				const { workspace: session } = await makeWorkspace(
+					await ctx.get(Things, {}),
+					SessionWorkspace,
+					{ workspace, name, input: { shared: false, model }, by: { kind: "person", person } },
+					ctx,
+				);
+				await self.tx(async (tx) => {
+					const row = await tx.get(creating, { workspace });
+					tx.put(excluded, { session });
+					if (row) tx.update(creating, { workspace }, { count: row.count - 1 });
+				}, ctx);
+				return session;
+			},
+			eligible: ({ workspace, sessions }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(creating, { workspace }))?.count) return [];
+					const result: WorkspaceId[] = [];
+					for (const session of sessions) if (!(await tx.get(excluded, { session }))) result.push(session);
+					return result;
+				}, ctx),
+			forget: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(excluded, { session });
+					return null;
+				}, ctx),
+		};
+	});
+	contribute(host, botsPlugin.id("external-cleanup"), (self) => {
+		const chats = self.get(ExternalChats, {});
+		self.contribute(SessionRemoved, async (session, ctx) => {
+			await chats.forget({ session }, ctx);
+		});
+	});
 	host.serve(Store, (_params, self) => {
 		const rows = self.table(Settings);
 		const primary = self.table(Primary);
+		const creating = self.table(Creating);
 		return {
 			read: (key, ctx) =>
 				self.tx(async (tx) => {
@@ -123,6 +189,7 @@ export default defineFacet((host) => {
 			remove: (key, ctx) =>
 				self.tx(async (tx) => {
 					tx.delete(rows, key);
+					tx.delete(creating, key);
 					tx.deleteWhere(primary, (r) => eq(r.workspace, key.workspace));
 					return null;
 				}, ctx),
@@ -173,9 +240,12 @@ export default defineFacet((host) => {
 				const chats = (await until(place.children, () => true, ctx)).rows.filter(
 					(r) => r.kind === SessionWorkspace.name && r.presence.kind === "present",
 				);
-				return chats.some((r) => r.workspace === saved.session)
-					? saved.session
-					: chats.map((r) => r.workspace).sort()[0];
+				if (chats.some((r) => r.workspace === saved.session)) return saved.session;
+				const eligible = await (await ctx.get(ExternalChats, {})).eligible(
+					{ workspace, sessions: chats.map((r) => r.workspace) },
+					ctx,
+				);
+				return eligible.sort()[0];
 			};
 			return {
 				primary: async (_, ctx) => {

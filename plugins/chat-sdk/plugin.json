@@ -1,0 +1,17 @@
+{
+	"name": "kavii.chat-sdk",
+	"version": "0.1.0",
+	"title": "Chat SDK",
+	"description": "Pair a private Telegram chat with a bot in Bot details.",
+	"icon": "chat",
+	"requires": [
+		"kavii.bots",
+		"kavii.inbox",
+		"pi.secrets",
+		"pi.sessions",
+		"pi.files",
+		"pi.mentions",
+		"pi.environments",
+		"pi.harness"
+	]
+}

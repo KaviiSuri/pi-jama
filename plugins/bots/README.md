@@ -18,7 +18,7 @@ In **Bot details → Working folder**, choose a folder and review the paths befo
 - Bots stores the character, pause setting and one primary session ID per person per bot. It checks the ID against your visible, active child sessions on each open. If there is no valid ID (including older bots, moved or archived chats), it adopts the first session by stable ID, not by recent activity. Restoring a previous chat doesn't displace its replacement.
 - With no visible chat, Pi creates one private session if your role allows it. **Pause automatic chat creation** stops this shortcut from making sessions. It doesn't interrupt existing sessions or disable Pi's other ways to start one. If the shortcut can't create a session, it opens details instead.
 
-The artwork is bundled locally; see [Bloub credits](bloub/README.md). Bots uses Pi's model providers and works without Tasks or messaging accounts. It does not connect to external channels.
+The artwork is bundled locally; see [Bloub credits](bloub/README.md). Bots uses Pi's model providers and works without Tasks or messaging accounts. If the optional Chat SDK plugin is installed, owners can pair a Telegram DM in Bot details. These chats appear in history but are never eligible for the primary chat.
 
 ## Review in an isolated Pi
 

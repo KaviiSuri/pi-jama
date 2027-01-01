@@ -1,5 +1,6 @@
 // The question tool every session gets, and the gate that sends Pi's own long questions to it.
 import { agentTool, defineFacet, obj, SessionRequestReceipt, Workspace } from "@earendil-works/pi-roam/v1";
+import { conversationId, conversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { chord, defineExtension, hook, raiseAsAgents, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
@@ -45,16 +46,42 @@ function ask() {
 			"once: end your turn if you can't go on without the answer, which comes to this conversation as a message.",
 		parameters: obj(AskFields),
 		structuredOutputSchema: SessionRequestReceipt,
-		execute: async (input, _api, context) => {
+		execute: async (input, api, context) => {
 			const fault = faultOf(input);
 			if (fault !== undefined) throw new Error(fault);
 			if (input.artifact) await chord((ctx) => checkArtifact(input.artifact, ctx), context);
+			// Trace a delegated input back to the main conversation as it was when it sent
+			// the task. A later turn (or a person writing directly to a child) cannot claim it.
+			const source = await api.commit(async (tx) => {
+				let id = api.conversationId;
+				let before: Parameters<typeof tx.scanEntries>[0]["maxEntryId"];
+				for (let depth = 0; depth < 8; depth++) {
+					const { items } = await tx.scanEntries(
+						{ conversationId: id, order: "descending", ...(before ? { maxEntryId: before } : {}) },
+						100,
+					);
+					const input = items.find((e) => inputAuthor(e) || e.model?.[0]?.role === "user");
+					const author = inputAuthor(input);
+					if (!input || author?.kind !== "conversation" || !author.main) return author;
+					before = input.id;
+					id = conversationId(author.conversation);
+				}
+				return undefined;
+			}, context);
 			const receipt = await raiseAsAgents(Ask, { input, why: "" }, context);
 			await chord(async (ctx) => {
 				const who = ctx.principal;
 				if (who?.kind !== "worker") throw new Error("only a session's agent asks here");
 				const desk = await ctx.get(AskDesk, { session: who.session });
-				await desk.follow({ request: receipt.request, question: input.question }, ctx);
+				await desk.follow(
+					{
+						request: receipt.request,
+						question: input.question,
+						conversation: conversationKey(api.conversationId),
+						...(source?.kind === "plugin" ? { source } : {}),
+					},
+					ctx,
+				);
 			}, context);
 			return answered(receipt);
 		},
