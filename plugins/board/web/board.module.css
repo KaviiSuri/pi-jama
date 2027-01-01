@@ -297,6 +297,7 @@
 /* ---------- board ---------- */
 
 .split {
+	container: task-board / inline-size;
 	display: flex;
 	flex: 1;
 	min-block-size: 0;
@@ -1850,4 +1851,18 @@ textarea.title:focus {
 .asksMore > summary {
 	cursor: pointer;
 	color: var(--semantic-color-text-secondary);
+}
+
+/* A session pane can be phone-sized even on a wide desktop. Let a card use that pane. */
+@container task-board (width < 48rem) {
+	.board:has(~ .panel),
+	.resizer:has(+ .panel) {
+		display: none;
+	}
+
+	.panel:not([data-wide]) {
+		inline-size: 100%;
+		max-inline-size: none;
+		border: none;
+	}
 }

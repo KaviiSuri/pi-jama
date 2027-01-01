@@ -17,10 +17,11 @@ import {
 	OpenInFullIcon,
 	useAction,
 	useHeld,
+	useLinks,
 	useNarrowViewport,
 	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
-import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
+import { SessionFrame, useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
 import { SessionComposer, Transcript, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Card, CardDetail, CardId, Entry } from "../../contract.ts";
@@ -77,6 +78,8 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const t = useT();
 	const byId = byIdOf(held);
 	const card = byId.get(id);
+	const inSession = useSessionTabs() !== undefined;
+	const links = useLinks();
 	const [wide, setWide] = usePageSlot(Wide);
 	const narrow = useNarrowViewport();
 	const action = useAction(held);
@@ -206,6 +209,11 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 							<HelperPane key={card.predecessor} target={card.predecessor} readOnly />
 						) : helper ? (
 							<HelperPane key={session} target={session} readOnly={!!card.promotion} />
+						) : inSession ? (
+							// A session's saved layout may itself contain this board. Never mount that layout recursively.
+							<a className={styles.link} href={links.href({ kind: "workspace", workspace: session })}>
+								{t("openSession")}
+							</a>
 						) : (
 							<SessionFrame key={session} session={session} />
 						)}
