@@ -6,11 +6,11 @@ import { nativeExtension } from "./worker/native.ts";
 // words reach it.
 
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
-import { GenerationTask, hook, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { hook, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { thingHarness, thingTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { BoardKind } from "./contract.ts";
 import { boardPlugin } from "./plugin.ts";
-import { currentCard, isDone, LEAD } from "./shared/cards.ts";
+import { currentCard, isDone, LEAD, stopped } from "./shared/cards.ts";
 import { chatSection, orchestratorSection } from "./shared/orchestrator.ts";
 import { cardSection } from "./shared/prompt.ts";
 import { serveCardAgent } from "./worker/card-agent.ts";
@@ -33,7 +33,6 @@ import {
 	start,
 	waitFor,
 } from "./worker/card-tools.ts";
-import { workMessages } from "./worker/context.ts";
 import { handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
 
 export default defineFacet((host, self) => {
@@ -70,8 +69,7 @@ export default defineFacet((host, self) => {
 					if (seat?.card === LEAD && ref.orchestrator?.value.session !== session)
 						return chatSection(ref.info?.value.goal ?? "");
 					const card = seat === undefined ? undefined : ref.cards?.value.find((each) => each.id === seat.card);
-					if (card !== undefined)
-						return `This session belongs to the subtask “${card.title}”, which hasn't started: it begins by itself once what it waits for is done, with its own git worktree and its assignment as a message. Until then answer questions, but change no files: you are in the project's main checkout.`;
+					if (card !== undefined) return `Subtask #${card.number} is queued. The board sends its assignment here.`;
 				}
 				return undefined;
 			};
@@ -86,7 +84,6 @@ export default defineFacet((host, self) => {
 						goal: info?.value.goal ?? "",
 						runs: runs?.value ?? [],
 						cards: cards.value,
-						mayLand: info?.value.config.agentsLand === true,
 						waits:
 							ref.desks?.value.some((desk) => desk.card === LEAD && desk.seat && desk.begun !== true) === true,
 					});
@@ -97,55 +94,30 @@ export default defineFacet((host, self) => {
 				hooks: [
 					hook(ToolTask, {
 						beforeTool: async (call, api) => {
-							if (owner(api.conversationId) !== session) {
-								if (
-									call.name.startsWith("kavii__board__board__") &&
-									![
-										"cards",
-										"card",
-										"attachment",
-										"progress",
-										"wait_for",
-										"ready",
-										"finish",
-										"ask",
-										"block",
-										"follow_up",
-										"land",
-									].includes(call.name.split("__").at(-1)!)
-								)
-									return { block: "Helpers report only on their own assignment." };
-								if (
-									call.name.startsWith("kavii__tasks__tools__") &&
-									!["list", "read", "subscribe"].includes(call.name.split("__").at(-1)!)
-								)
-									return { block: "Use board tools to report on your own assignment." };
+							if (call.name === "pi__agent_to_agent__messages__send") {
+								const target = call.arguments.session;
+								for (const { value } of boards) {
+									const card = currentCard(value, target as typeof session);
+									if (card && (stopped(card) || card.rest === "paused"))
+										return { block: "This subtask is paused or stopped." };
+								}
 							}
-
-							if (call.name !== "pi__agent_to_agent__messages__send") return;
-							const target = call.arguments.session;
-							// Board delivery is the only path between participants, including nested Code Mode calls.
-							for (const { ref } of things) {
-								const participants = new Set([
-									ref.orchestrator?.value.session,
-									...(ref.cards?.value.map((c) => c.session) ?? []),
-									...(ref.desks?.value.map((d) => d.seat) ?? []),
-								]);
-								if (
-									participants.has(session) &&
-									typeof target === "string" &&
-									[...participants].some((id) => id === target)
+							// Native conversations share the lead's session principal. These operations
+							// would claim its seat, transfer its assignments or act as the lead.
+							const who = owner(api.conversationId);
+							if (who === session) return;
+							if (
+								call.name === "kavii__board__board__comment" &&
+								call.arguments.toAgent &&
+								boards.some((b) => b.value.some((c) => c.id === call.arguments.card && c.session === who))
+							)
+								return { block: "Omit toAgent on your own card." };
+							if (
+								/^kavii__tasks__tools__(claim|close|start|save)$|^kavii__board__board__(run|send_back|land_card|hand_over)$/.test(
+									call.name,
 								)
-									return {
-										block: "Use the board for this session. A refused wake is final; wait for a person.",
-									};
-							}
-						},
-					}),
-					hook(GenerationTask, {
-						beforeRequest: async ({ messages }, api) => {
-							if (!mine(owner(api.conversationId)) && !leading()) return;
-							return { messages: workMessages(messages) };
+							)
+								return { block: "This operation acts as the host session, not the helper conversation." };
 						},
 					}),
 				],
@@ -196,4 +168,4 @@ export default defineFacet((host, self) => {
 	});
 });
 
-const INSTRUCTIONS = `One worker can own the whole checklist. When authorized, delegate independent work on the board, not by spawning helpers yourself. The task lead hosts native helpers unless a separate session was requested. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;
+const INSTRUCTIONS = `One worker can own several items. Board runs use native helpers by default. Questions and reviews go to Inbox.`;

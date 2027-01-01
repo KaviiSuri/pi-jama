@@ -41,10 +41,10 @@ import {
 const no = (why: string) => new Error(why);
 
 const NEXT =
-	"Saved here. If authorized, use `start({})` for solo work or `start({split:true})` for delegation. This chat leads delegated work.";
+	"Saved here. Optional board starts: `start({})` for isolation or `start({split:true})` for authorized delegation. This chat leads delegated work.";
 const NEXT_APART =
 	"Saved on the parent board without a chat. Starting by task id creates a new session, not led by this chat.";
-const QUEUED = "Start already queued. Wait for the assignment before editing.";
+const QUEUED = "Start already queued. Assignment arrives automatically.";
 
 export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(

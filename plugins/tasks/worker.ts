@@ -49,7 +49,6 @@ import {
 	TaskTools,
 	Updates,
 } from "./contract.ts";
-import { endsItsTurn, handOver } from "./handover.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 const nameOf = (tool: (typeof SWITCHES)[number]) => agentTool(TaskTools.name, tool);
@@ -112,7 +111,6 @@ export default defineFacet((host, self) => {
 		},
 		{ admit: (_params, principal) => constant(principal.kind === "server" ? allow({}) : deny("server only")) },
 	);
-	endsItsTurn(host);
 	switchedTools(self, TaskTools, [
 		defineTool({
 			name: nameOf("save"),
@@ -206,13 +204,11 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("start"),
 			description:
-				"Start an authorized, unstarted task once. Use `start({})` for solo work or `start({split:true})` to lead delegated work here. End the turn. " +
-				"Wait for the isolated assignment before editing. `waitsFor` means queued, not a retry. Never restart active work.",
+				"Optional board start. `start({})` prepares an isolated assignment asynchronously; the current turn still uses the original folder. `start({split:true})` leads authorized delegation. `waitsFor` means queued.",
 			parameters: obj(START),
 			structuredOutputSchema: STARTED,
 			execute: async (args, _api, context) => {
-				const { alone, ...started } = await on(context, (tasks, ctx) => tasks.start(args, ctx));
-				if (alone) handOver();
+				const { alone: _alone, ...started } = await on(context, (tasks, ctx) => tasks.start(args, ctx));
 				return answered(started);
 			},
 		}),

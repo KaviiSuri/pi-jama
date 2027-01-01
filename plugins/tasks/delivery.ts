@@ -11,6 +11,7 @@ import type { Root } from "../../lib/option-server.ts";
 import { BoardStore } from "../board/server/store.ts";
 import type { TaskEvent } from "../board/server/task-events.ts";
 import { endpoint } from "../board/shared/address.ts";
+import { stopped } from "../board/shared/cards.ts";
 import { Task, Updates } from "./contract.ts";
 
 import { tasksPlugin } from "./plugin.ts";
@@ -91,7 +92,11 @@ export function serveDelivery(host: FacetHost<PiRoamPrincipal>) {
 							await store.delivered({ id }, root);
 							return;
 						}
-						const { session: host, conversation } = endpoint(route?.destination ?? session);
+						const destination = route?.destination ?? session;
+						// Keep the batch queued: submitting input starts a turn, possibly in the old folder.
+						const card = (await boards.cardOfSession({ session: destination }, root))?.body;
+						if (card && (card.job?.kind === "start" || stopped(card))) return;
+						const { session: host, conversation } = endpoint(destination);
 						const states = await (await root.get(Things, {})).archivedOf({ workspaces: [host, task] }, root);
 						const state = states.find((r) => r.workspace === host);
 						if (state?.archived) {

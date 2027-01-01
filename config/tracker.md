@@ -20,7 +20,7 @@ Keep discussion and small untracked changes in chat. When publishing, track one 
 | follow without claiming | `subscribe` with `task` and optionally `subtask`. This follows from the current conversation only. Set `enabled: false` here to stop. Project and initiating leads, owners and dependencies still get automatic updates. |
 | close, resolve | `close` with a last `comment` |
 
-For authorized parallel work on this chat’s task, `start({split:true})` keeps this chat as lead. Use the board run to delegate and synthesize the results here. Never file a separate task just to get more workers. For solo work use `start({})` even with many tickets.
+For authorized parallel work on this chat’s task, `start({split:true})` keeps this chat as lead. Use the board run to delegate and synthesize the results here. Never file a separate task just to get more workers. For solo work `start({})` offers board-managed isolation. You can also work directly.
 
 Labels never start work. Close checklist items with evidence. Use board review for committed changes, not `close`.
 
