@@ -50,6 +50,7 @@ import {
 	Desk,
 	DeskV1,
 	DeskV2,
+	DeskV3,
 	Entry,
 	FIRST_STATUSES,
 	NO_DESK,
@@ -197,6 +198,7 @@ const DeskChange = obj({
 	about: opt(str()),
 	offered: opt(bool()),
 	offeredReview: opt(str()),
+	offeredBase: opt(str()),
 	redone: opt(int()),
 	carry: opt(oneOf("ask", "take", "leave")),
 	begun: opt(bool()),
@@ -409,7 +411,10 @@ const DesksV1 = boardPlugin.table("desks", {
 const DesksV2 = evolveTable(DesksV1, (t) =>
 	t.json("body", json(DeskV2, { version: 2, migrate: (old) => old as Desk })),
 );
-const Desks = evolveTable(DesksV2, (t) => t.json("body", json(Desk, { version: 3, migrate: (old) => old as Desk })));
+const DesksV3 = evolveTable(DesksV2, (t) =>
+	t.json("body", json(DeskV3, { version: 3, migrate: (old) => old as Desk })),
+);
+const Desks = evolveTable(DesksV3, (t) => t.json("body", json(Desk, { version: 4, migrate: (old) => old as Desk })));
 
 export const NO_ORCHESTRATOR: Orchestrator = { session: null, by: null, guide: "" };
 

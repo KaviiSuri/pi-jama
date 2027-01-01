@@ -598,6 +598,7 @@ export async function pullRequestState(
 	url: string,
 ): Promise<{
 	readonly head: string;
+	readonly baseOid: string;
 	readonly base: string;
 	readonly branch: string;
 	readonly state: "OPEN" | "MERGED" | "CLOSED";
@@ -612,7 +613,7 @@ export async function pullRequestState(
 			"view",
 			url,
 			"--json",
-			"state,mergeCommit,statusCheckRollup,reviewDecision,headRefOid,baseRefName,headRefName",
+			"state,mergeCommit,statusCheckRollup,reviewDecision,headRefOid,baseRefOid,baseRefName,headRefName",
 		],
 		{
 			cwd: repo.top,
@@ -623,6 +624,7 @@ export async function pullRequestState(
 	const read = JSON.parse(answer.out) as {
 		state: "OPEN" | "MERGED" | "CLOSED";
 		headRefOid: string;
+		baseRefOid: string;
 		baseRefName: string;
 		headRefName: string;
 		mergeCommit: { oid: string } | null;
@@ -631,6 +633,7 @@ export async function pullRequestState(
 	};
 	return {
 		head: read.headRefOid,
+		baseOid: read.baseRefOid,
 		base: read.baseRefName,
 		branch: read.headRefName,
 		state: read.state,

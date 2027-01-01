@@ -1053,7 +1053,10 @@ class Engine {
 			if (board === null || ground === undefined) return;
 			const { run, repo, place } = ground;
 			if ((await publishIn(run, repo, board.config.publish)) !== "pr") {
-				await store.setDesk({ ...at, change: { offered: true, offeredReview: row.body.review?.id } }, root);
+				await store.setDesk(
+					{ ...at, change: { offered: true, offeredReview: row.body.review?.id, offeredBase: "" } },
+					root,
+				);
 				return;
 			}
 			const reviewed = row.body.review?.tip ?? "";
@@ -1069,7 +1072,10 @@ class Engine {
 			await guard();
 			if ("error" in answer) {
 				await store.setDesk(
-					{ ...at, change: { offered: true, offeredReview: row.body.review?.id, checks: "none" } },
+					{
+						...at,
+						change: { offered: true, offeredReview: row.body.review?.id, offeredBase: "", checks: "none" },
+					},
 					root,
 				);
 				await this.#change(at, () => ({ entries: [event(answer.error)] }));
@@ -1098,6 +1104,7 @@ class Engine {
 			await guard();
 			const status = await pullRequestState(run, repo, answer.url);
 			if (
+				!status.baseOid ||
 				status.head !== reviewed ||
 				status.base !== place.base ||
 				status.branch !== place.branch ||
@@ -1122,7 +1129,16 @@ class Engine {
 				return;
 			}
 			await store.setDesk(
-				{ ...at, change: { offered: true, offeredReview: row.body.review?.id, checks, verdict } },
+				{
+					...at,
+					change: {
+						offered: true,
+						offeredReview: row.body.review?.id,
+						offeredBase: status.baseOid,
+						checks,
+						verdict,
+					},
+				},
 				root,
 			);
 		}, this.#life)
@@ -1132,7 +1148,7 @@ class Engine {
 				await this.#asServer(
 					async (root) =>
 						(await root.get(BoardStore, {})).setDesk(
-							{ ...at, change: { offered: true, offeredReview: row.body.review?.id } },
+							{ ...at, change: { offered: true, offeredReview: row.body.review?.id, offeredBase: "" } },
 							root,
 						),
 					this.#life,
@@ -1504,7 +1520,11 @@ class Engine {
 		// Whoever approved it here approved the merge: it happens as soon as its checks allow it.
 		const began = Date.now();
 		for (;;) {
-			const { state, commit, checks, verdict, head, base, branch } = await pullRequestState(run, repo, row.body.pr);
+			const { state, commit, checks, verdict, head, base, baseOid, branch } = await pullRequestState(
+				run,
+				repo,
+				row.body.pr,
+			);
 			await this.#guard(row, board, store, root);
 			if (
 				!head ||
@@ -1522,6 +1542,14 @@ class Engine {
 				return this.#landed(row, store, commit, row.inner.landedTip, note, root);
 			}
 			if (state === "OPEN") {
+				const offer = await store.desk(keyOf(row), root);
+				// Legacy offers have no base. An empty base on a new PR means GitHub never confirmed the offer.
+				if (
+					offer.offeredReview === row.body.review?.id &&
+					offer.offeredBase !== undefined &&
+					(!offer.offeredBase || offer.offeredBase !== baseOid)
+				)
+					return this.#stale(row, board, store, root);
 				if (checks === "failing") {
 					const failed = await failingChecks(run, repo, row.body.pr);
 					await changeCard(
@@ -2160,7 +2188,7 @@ const oneLine = (text: string, max: number) => {
 
 /** What people are asked about a card, short first; `about` says when it is another matter. `undefined`: nothing yet. */
 function askOf(
-	{ card, body }: StoredCard,
+	{ card, body, inner }: StoredCard,
 	desk: Desk,
 	{ board, workspace }: StoredBoard,
 ): { readonly type: string; readonly input: unknown; readonly about: string } | undefined {
@@ -2204,6 +2232,9 @@ function askOf(
 		changed,
 		tests: desk.tests ?? "",
 		pr: body.pr,
+		...(body.pr && body.review && desk.offeredReview === body.review.id && desk.offeredBase
+			? { revision: { head: body.review.tip, base: desk.offeredBase, branch: inner.base } }
+			: {}),
 		checks: body.pr === "" ? "none" : desk.checks,
 		lead,
 		more: [note === lead ? "" : note, body.summary].filter((part) => part !== "").join("\n\n---\n\n"),

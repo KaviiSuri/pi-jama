@@ -14,3 +14,11 @@ export const BoardFrame = plugin(boardPlugin.name).component<{
 	readonly name: string;
 	readonly route: ViewRoute<AppRoute>;
 }>("frame");
+
+/** Optional: a board without the GitHub reader still has its own changes page. */
+export type PullRevision = { head: string; base: string; branch: string };
+export const PullChanges = plugin("kavii.pulls").component<{
+	url: string;
+	expected?: PullRevision | undefined;
+	onStale: (stale: boolean) => void;
+}>("changes");

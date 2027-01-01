@@ -6,10 +6,11 @@ import { Button } from "@earendil-works/elanor-react";
 import type { Static, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
-import { useLinks } from "@earendil-works/pi-roam/v1/web";
+import { useComponent, useLinks } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import { ArtifactDetails } from "../../inbox/artifact.tsx";
 import type { Review, Trouble } from "../contract.ts";
+import { PullChanges } from "../contract.web.ts";
 import styles from "./board.module.css";
 import { useT } from "./card-state.ts";
 
@@ -18,6 +19,8 @@ type TroubleProps = RequestFormProps<Static<typeof Trouble.input>, Static<typeof
 
 export function ReviewForm({ input, status, canAnswer, pending, answer }: ReviewProps) {
 	const t = useT();
+	const Changes = useComponent(PullChanges);
+	const [stale, setStale] = useState(false);
 	const [text, setText] = useState<string>();
 	const off = !canAnswer || pending;
 	return (
@@ -26,15 +29,26 @@ export function ReviewForm({ input, status, canAnswer, pending, answer }: Review
 			{input.pr.startsWith("https://") ? (
 				<p>
 					<a className={styles.link} href={input.pr} rel="noreferrer" target="_blank">
-						{t("pullRequest")} #{input.pr.split("/").at(-1)}
+						Open on GitHub #{input.pr.split("/").at(-1)}
 					</a>
 					{input.checks === "none" ? null : `, ${t(`checks_${input.checks}`)}`}
 				</p>
 			) : null}
+			{input.pr.startsWith("https://") &&
+				(Changes ? (
+					<Changes url={input.pr} expected={input.revision} onStale={setStale} />
+				) : (
+					<p>Inline diff unavailable. Enable Pull requests or open GitHub.</p>
+				))}
 			{input.lead === "" ? null : <p>{t("leadSaid", input.lead.replaceAll("`", ""))}</p>}
 			{status !== "open" ? null : text === undefined ? (
 				<div className={styles.buttons}>
-					<Button data-approve="" disabled={off} hierarchy="primary" onClick={() => void answer({ land: true })}>
+					<Button
+						data-approve=""
+						disabled={off || stale}
+						hierarchy="primary"
+						onClick={() => void answer({ land: true })}
+					>
 						{t("landIt")}
 					</Button>
 					<Button data-send-back="" disabled={off} hierarchy="secondary" onClick={() => setText("")}>

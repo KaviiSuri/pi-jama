@@ -931,10 +931,10 @@ await ${NS}run({ board, title: "One", goal: "A file", cards: made });`,
 	});
 });
 
-for (const drift of [false, true])
+for (const drift of [false, "head", "base"])
 	it(
 		drift
-			? "preserves an unreviewed GitHub head without merging or republishing"
+			? `preserves an unreviewed GitHub ${drift} without merging or republishing`
 			: "offers a pull request with its checks, sends red ones back by itself, and merges what a person approved",
 		async () => {
 			process.env.KANBANESTRATOR_HASTE = "50";
@@ -942,6 +942,7 @@ for (const drift of [false, true])
 			const beside = await realpath(await mkdtemp(join(tmpdir(), "board-gh-")));
 			const path = process.env.PATH;
 			const check = (conclusion: string) => ({
+				baseRefOid: "a".repeat(40),
 				state: "OPEN",
 				mergeCommit: null,
 				reviewDecision: "",
@@ -995,16 +996,19 @@ esac
 					const [card] = await until(read.cards, () => true, ctx);
 					assert.ok((await transcript(card!.session!)).includes("test fail 3s"));
 					assert.doesNotMatch(sh(`cat "${beside}/calls"`), /pr merge/, "nothing lands before a person says so");
-					if (drift) sh(`git -C "${beside}/origin.git" update-ref refs/heads/subtask/1-card main`);
+					assert.match(JSON.stringify(row.input), /"base":"a{40}"/);
+					if (drift === "base") await says({ ...check("SUCCESS"), baseRefOid: "b".repeat(40) });
+					if (drift === "head") sh(`git -C "${beside}/origin.git" update-ref refs/heads/subtask/1-card main`);
 					await answer(row, { land: true }, ctx);
 				});
 				if (drift) {
 					await waitCard(id, (c) => c.stage === "working" && !c.job && !c.review, "fresh review required");
 					assert.doesNotMatch(sh(`cat "${beside}/calls"`), /pr merge/);
-					assert.equal(
-						sh(`git -C "${beside}/origin.git" rev-parse refs/heads/subtask/1-card`),
-						sh("git rev-parse main"),
-					);
+					if (drift === "head")
+						assert.equal(
+							sh(`git -C "${beside}/origin.git" rev-parse refs/heads/subtask/1-card`),
+							sh("git rev-parse main"),
+						);
 					return;
 				}
 				const done = await waitCard(id, (card) => card.stage === "done" && card.job === null, "the merge");
