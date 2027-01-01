@@ -258,6 +258,22 @@ it("answers a question in a shaped task without starting a worker or changing ch
 	});
 });
 
+it("works directly in a tracked chat without starting a board assignment", async () => {
+	await script([callAnswer("bash", { command: "echo requested > result" }), "Done."]);
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const { task } = await tasks.save({ name: "Direct", spec: "Write result." }, ctx);
+		const before = git("worktree", "list", "--porcelain");
+		await say(chat, "Write the result here yourself.");
+		for (let i = 0; i < 100 && !existsSync(join(folder, "result")); i++) await pause(50);
+		assert.equal(await readFile(join(folder, "result"), "utf8"), "requested\n");
+		assert.equal(git("worktree", "list", "--porcelain"), before);
+		const { read } = await boardOf(task, ctx);
+		assert.deepEqual(await until(read.cards, () => true, ctx), []);
+	});
+});
+
 it("makes a chat its own task, once, and starts nothing until it is told to", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
@@ -763,8 +779,8 @@ it("has a started task's agent work in a worktree from its first step, never in 
 it("starts from words in the chat as from the button: in worktrees, alone or leading, with main untouched", async () => {
 	const write = callAnswer("bash", { command: "pwd > where; git add .; git commit -qm mine" });
 	const start = callAnswer("codemode", { code: "return await tools.kavii__tasks__tools__start({});" });
-	// Were its turn to go on, its next step would write in the project's folder.
-	await script([start, write, "Done.", "Done."]);
+	// The start returns in the original environment; the assignment follows in its own checkout.
+	await script([start, callAnswer("bash", { command: "pwd" }), "Preparing.", write, "Done."]);
 	await asOwner(async (ctx) => {
 		const chat = await newChat(ctx);
 		const { task } = await (await ctx.get(SessionTasks, { session: chat })).save(
@@ -777,6 +793,7 @@ it("starts from words in the chat as from the button: in worktrees, alone or lea
 		assert.equal(card!.session, chat);
 		for (let i = 0; i < 200 && !existsSync(join(card!.worktree, "where")); i++) await pause(50);
 		assert.ok(existsSync(join(card!.worktree, "where")));
+		assert.match(await transcript(chat), /Preparing\./);
 		assert.ok(!existsSync(join(folder, "where")));
 		assert.equal(git("rev-list", "--count", "main").trim(), "1");
 	});
@@ -1203,7 +1220,7 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
  const board=scope[0].thing;
  const sibling=(await tools.kavii__board__board__cards({board})).cards.find(c=>c.number!==n);
  try{await tools.kavii__board__board__progress({board,card:sibling.id,text:'forged sibling progress'});return 'bad ownership';}catch{}
- try{await tools.kavii__board__board__start({board,card:sibling.id});return 'bad role';}catch{}
+ await tools.kavii__board__board__comment({board,card:sibling.id,text:'Shared evidence'});
  return await tools.kavii__board__board__wait_for({reason:"paused",text:"Ready for feedback"})`,
 		}),
 		...Array(40).fill("Noted."),
@@ -1237,6 +1254,10 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
 		await assert.rejects(manage.promote({ card, source: b }, ctx));
 		await until(read.cards, (cs) => cs.every((c) => c.rest === "paused" && c.run === "idle"), within("paused", ctx));
 
+		for (const card of cards) {
+			const { entries } = await read.card({ card: card.id }, ctx);
+			assert.ok(entries.some((e) => e.text === "Shared evidence"));
+		}
 		await tasks.comment({ task: other, subtask: 1, text: "For one only" }, ctx);
 		await tasks.comment({ task: other, subtask: 2, text: "For two only" }, ctx);
 		for (let i = 0; i < 120 && !(await helperTranscript(b, ctx)).includes("For two only"); i++) await pause(100);

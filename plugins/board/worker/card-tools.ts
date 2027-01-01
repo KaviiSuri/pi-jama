@@ -321,7 +321,7 @@ export function followUp() {
 	return defineTool({
 		name: "follow-up",
 		description:
-			"Record a requested follow-up in this chat. Choose and prepare your checkout first. Pass the finished card id, absolute worktree root and checked-out branch. This does not create or switch branches. End the turn after calling; the assignment arrives here.",
+			"Optionally track a requested follow-up in this chat. Choose and prepare your checkout first. Pass the finished card id, absolute worktree root and checked-out branch. This does not create or switch branches. The assignment arrives here.",
 		parameters: obj({
 			board: opt(BoardId),
 			card: CardId,
@@ -451,7 +451,7 @@ export function ask() {
 		name: "ask",
 		description:
 			`Asks what you can't settle yourself. This goes directly to Inbox. The answer ` +
-			`comes to this conversation. End your turn after it. ${OWN}`,
+			`comes to this conversation. ${OWN}`,
 		parameters: obj({ ...reportTarget, ...AskFields }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, ...asked }, _api, context) => {
@@ -470,7 +470,7 @@ export function ask() {
 export function block() {
 	return defineTool({
 		name: "block",
-		description: `Your subtask has to wait for other subtasks (\`on\`, their ids). Then end your turn: you are woken once they are done. ${OWN}`,
+		description: `Your subtask has to wait for other subtasks (\`on\`, their ids). You are notified once they are done. ${OWN}`,
 		parameters: obj({ ...reportTarget, on: arr(CardId, { min: 1, max: 50 }) }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, on }, _api, context) => {

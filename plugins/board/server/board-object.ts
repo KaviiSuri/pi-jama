@@ -71,6 +71,7 @@ import {
 	moved,
 	newCard,
 	orderFor,
+	stopped,
 	takesPlace,
 	unblocked,
 } from "../shared/cards.ts";
@@ -86,11 +87,6 @@ import { BoardStore, changeCard, firstInner, NO_ORCHESTRATOR, type StoredBoard, 
 
 type Root = Ctx<PiRoamPrincipal>;
 const RESUMED = "The board was paused and goes on now. Go on where you stopped.";
-/** How often the orchestrator sends one card back before a person has to look. */
-const SENDS_BACK = 3;
-/** How often an agent may set another card's agent going, all told, before a person has a say: every loop ends here. */
-const WAKES = 8;
-
 type ErrorKey = Extract<Parameters<typeof messages.message>[0], `error${string}`>;
 
 /** Agents read only the error's own text, so it says why in words too. */
@@ -210,23 +206,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 			const sentNotes = async (card: CardId, notes: readonly Note[], ctx: Root): Promise<void> => {
 				if (notes.length > 0) await store.sentNotes({ board, card, ids: notes.map((note) => note.id) }, ctx);
 			};
-			/** How often the calling agent set the card's agent going since a person last wrote on the card. */
-			const wakes = async (card: CardId, by: Author, ctx: Root): Promise<number> => {
-				const said = await store.entries({ board, card }, ctx);
-				const last = said.findLastIndex((each) => each.author.kind === "person");
-				return said
-					.slice(last + 1)
-					.filter(
-						(each) =>
-							each.author.kind === "agent" &&
-							by.kind === "agent" &&
-							each.author.session === by.session &&
-							each.delivery !== "none",
-					).length;
+			const checkResume = (body: Card) => {
+				if (caller.kind === "agent" && (body.rest === "paused" || stopped(body))) no("errorSentBack");
 			};
 			const maySend = async (session: SessionId, ctx: Root): Promise<void> => {
-				// An agent on this board may put work back in front of another card's agent only as a person's helper would:
-				// through the card, which says who wrote it.
 				if (caller.kind !== "person") return;
 				const access = await ctx.get(SessionAccess, {
 					session: endpoint(session).session,
@@ -402,7 +385,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 											entry(
 												by,
 												"event",
-												`This subtask now waits for ${open.map((each) => `#${each.number} “${each.title}”`).join(", ")}. Commit nothing more and end your turn: you are woken once that is done.`,
+												`This subtask now waits for ${open.map((each) => `#${each.number} “${each.title}”`).join(", ")}. The board will notify you when the dependencies are done.`,
 												"pending",
 											),
 										]
@@ -992,19 +975,23 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					const mine = caller.kind === "agent" && caller.session === body.session;
 					const send = toAgent && !mine && body.session !== null;
 					if (send && body.session !== null) await maySend(body.session, ctx);
-					if (send && caller.kind === "agent" && (body.rest || (await wakes(card, by, ctx)) >= WAKES))
-						no("errorSentBack");
 					const notes = send ? await unsent(card, by, ctx) : [];
 					if (text.trim() === "" && (files ?? []).length === 0 && notes.length === 0) return null;
 					const said = entry(by, "comment", withNotes(text, notes), send ? "pending" : "none");
 					await change(
 						card,
-						() => ({
-							...(send && body.rest ? { body: { rest: null, progress: "" } } : {}),
-							entries: [said],
-							files: files ?? [],
-							entryOf: said.id,
-						}),
+						({ body: current }) => {
+							if (send) {
+								if (body.session !== current.session) no("errorBusy");
+								checkResume(current);
+							}
+							return {
+								...(send && current.rest ? { body: { rest: null, progress: "" } } : {}),
+								entries: [said],
+								files: files ?? [],
+								entryOf: said.id,
+							};
+						},
 						ctx,
 					);
 					await sentNotes(card, notes, ctx);
@@ -1012,11 +999,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				requestChanges: async ({ card, text, files }, ctx) => {
 					const by = await author(ctx);
-					if (caller.kind !== "person") {
-						await leads(ctx);
-						// Two agents could go on like this for ever: a person's word starts the count anew.
-						if ((await wakes(card, by, ctx)) >= SENDS_BACK) no("errorSentBack");
-					}
+					if (caller.kind !== "person") await leads(ctx);
 					const row = await boardNow(ctx);
 					const { body } = await cardNow(card, ctx);
 					if (body.session !== null) await maySend(body.session, ctx);
@@ -1025,6 +1008,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await change(
 						card,
 						(now) => {
+							checkResume(now.body);
 							if (now.body.stage !== "review") no("errorStage");
 							if (now.body.job !== null && (now.body.job.kind !== "pr" || now.body.job.step === "publishing"))
 								no("errorBusy");
@@ -1112,13 +1096,14 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				again: async ({ card }, ctx) => {
 					const by = await author(ctx);
-					if (caller.kind === "agent" && (await wakes(card, by, ctx)) >= SENDS_BACK) no("errorSentBack");
+					checkResume((await cardNow(card, ctx)).body);
 					await store.setDesk({ board, card, change: { tries: 0, retryAt: 0 } }, ctx);
 					await change(
 						card,
 						({ body }) => {
 							if (["land", "pr", "cleanup", "archive"].includes(body.problem?.kind ?? "") && !manages)
 								no("errorPeopleOnly");
+							checkResume(body);
 							return goOn(body, by);
 						},
 						ctx,

@@ -48,6 +48,7 @@ import { type BoardId, BoardKind, type Card, type CardId, FIRST_CONFIG, type New
 import { BoardStore, changeCard } from "../server/store.ts";
 import { endpoint } from "../shared/address.ts";
 import { currentCard } from "../shared/cards.ts";
+import { DEFAULT_GUIDE, orchestratorSection } from "../shared/orchestrator.ts";
 import { cardSection } from "../shared/prompt.ts";
 import { NS, setupCopy, turnOn } from "./script.ts";
 
@@ -365,8 +366,8 @@ it("tells an agent on a board without a project folder that it has no worktree",
 		return (await until(withTicks(ref, "read")!.cards, started, within("its start", ctx)))[0]!.session!;
 	}, context);
 	const said = await transcript(session);
-	assert.match(said, /no project folder, so nobody made you a git worktree/);
-	assert.doesNotMatch(said, /You work in the project's own folder/);
+	assert.match(said, /No project folder configured/);
+	assert.doesNotMatch(said, /Shared project folder/);
 });
 
 it("starts a card once those it waits for have landed, on top of their work", async () => {
@@ -527,7 +528,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 	]);
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
-		assert.match((await until(read.orchestrator, () => true, ctx)).guide, /Delegate only independent work/);
+		assert.match((await until(read.orchestrator, () => true, ctx)).guide, /Keep overlapping edits sequential/);
 		await write.tell({ id: "one", text: "Make both files" }, ctx);
 	});
 	const session = await as(
@@ -725,7 +726,7 @@ it("keeps the orchestrator's powers to it, and stops a run where it is", async (
 	const run = await asAgent(session, async (ctx) => {
 		const ref = await ctx.get(BoardKind.contract, { workspace: session, thing: board });
 		const work = withTicks(ref, "work")!;
-		await assert.rejects(work.landFor({ card: cards[0]! }, ctx), /a person lands subtasks\. Use ready/);
+		await assert.rejects(work.landFor({ card: cards[0]! }, ctx), /Automatic board landing is off/);
 		return work.startRun({ title: "Run", goal: "", cards }, ctx);
 	});
 	const first = await waitCard(cards[0]!, (card) => card.stage === "working" && card.run === "busy", "the first");
@@ -1144,7 +1145,7 @@ it("routes a dead dependency to the person without waking the lead", async () =>
 	});
 });
 
-it("lets no agent set another going for ever", async () => {
+it("delivers distinct peer updates without a quota and never wakes the sender", async () => {
 	const each = `for (let i = 0; i < 12; i++) await ${NS}comment({ board, card: all.find((c) => c.title === "One").id, text: "Go " + i, toAgent: true });`;
 	await script([
 		turn(`if (mine !== undefined) { try { ${each} } catch (error) { return String(error); } } return 1;`),
@@ -1161,7 +1162,10 @@ it("lets no agent set another going for ever", async () => {
 			within("the other", ctx),
 		);
 		const { entries } = await read.card({ card: one! }, ctx);
-		assert.equal(entries.filter((entry) => entry.author.kind === "agent" && entry.delivery !== "none").length, 8);
+		const sent = entries.filter((e) => e.author.kind === "agent" && e.delivery !== "none");
+		assert.equal(sent.length, 12);
+		assert.equal(new Set(sent.map((e) => e.text)).size, 12);
+		assert.equal(entries.filter((e) => e.author.kind === "agent" && e.delivery === "none").length, 12);
 	});
 });
 
@@ -1401,22 +1405,48 @@ it("dismissal parks the question without inventing an operator decision", async 
 	});
 });
 
-it("blocks direct peer messages from Code Mode on the same board", async () => {
+it("keeps an explicit stop through peer retries and wake requests", async () => {
+	await script([callAnswer("bash", { command: "sleep 60" }), "Done."]);
+	const [id] = await as(owner, async (ctx) =>
+		(await held(ctx)).write.create({ cards: [plain("Stop", { begin: "now" })] }, ctx),
+	);
+	await waitCard(id!, (c) => c.run === "busy" && !c.job, "busy");
+	await as(owner, async (ctx) => (await held(ctx)).write.stop({ card: id! }, ctx));
+	await waitCard(id!, (c) => c.problem?.kind === "stopped", "person stopped");
+	const session = await as(
+		owner,
+		async (ctx) =>
+			(
+				await (
+					await ctx.get(Workspace, { workspace: project })
+				).makeWorkspace!({ kind: SessionWorkspace.name, name: "Peer", input: {} }, ctx)
+			).workspace as SessionId,
+	);
+	await (await t.client({ kind: "worker", session }, context)).root(async (ctx) => {
+		const write = withTicks(await ctx.get(BoardKind.contract, { workspace: session, thing: board }), "write")!;
+		await assert.rejects(write.again({ card: id! }, ctx), /paused or stopped/);
+		await assert.rejects(write.comment({ card: id!, text: "Wake", toAgent: true }, ctx), /paused or stopped/);
+		await write.comment({ card: id!, text: "For later", toAgent: false }, ctx);
+	}, context);
+	assert.equal((await waitCard(id!, () => true, "unchanged")).problem?.kind, "stopped");
+});
+
+it("delivers direct peer messages from Code Mode on the same board", async () => {
 	await script([
 		turn(
-			`if(mine.number===2){const peer=all.find(c=>c.number===1);try{await tools.pi__agent_to_agent__messages__send({session:peer.session,message:"bypass"});}catch(e){await ${NS}comment({board,card:mine.id,text:String(e)});}}await ${NS}wait_for({board,card:mine.id,reason:"paused",text:"Manual"});return 1;`,
+			`if(mine.number===2){const peer=all.find(c=>c.number===1);try{await tools.pi__agent_to_agent__messages__send({session:peer.session,message:"Peer evidence"});}catch(e){await ${NS}comment({board,card:mine.id,text:String(e)});}}await ${NS}wait_for({board,card:mine.id,reason:"evidence",text:"Manual"});return 1;`,
 		),
 		"Paused.",
 	]);
 	await as(owner, async (ctx) => {
 		const { read, write } = await held(ctx);
 		const [a] = await write.create({ cards: [plain("A", { begin: "now" })] }, ctx);
-		const first = await waitCard(a!, (c) => c.rest === "paused", "parked");
+		const first = await waitCard(a!, (c) => c.rest === "evidence" && c.run === "idle", "parked");
 		const [b] = await write.create({ cards: [plain("B", { begin: "now" })] }, ctx);
-		await waitCard(b!, (c) => c.rest === "paused", "second parked");
+		await waitCard(b!, (c) => c.rest === "evidence", "second parked");
 		const { entries } = await read.card({ card: b! }, ctx);
-		assert.match(entries.map((e) => e.text).join(" "), /Use the board for this session/);
-		assert.doesNotMatch(await transcript(first.session!), /"author":\{"kind":"agent"/);
+		assert.doesNotMatch(entries.map((e) => e.text).join(" "), /Use the board for this session/);
+		assert.match(await transcript(first.session!), /Peer evidence/);
 	});
 });
 
@@ -1427,6 +1457,10 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		),
 		"First review.",
 		"Just answering.",
+		callAnswer("bash", {
+			command: `git -C '${folder}' status --short && git -C '${folder}' merge --ff-only prepared && git -C '${folder}' show HEAD:release > '${folder}/.git/applied' && grep -qx verified '${folder}/.git/applied'`,
+		}),
+		"Verified release.",
 		turn(`await tools.bash({command:"git switch --no-overwrite-ignore -qc agent/fix-b main"});
  const start = () => ${NS}follow_up({card:all[0].id,title:"Fix b",description:"Change b",worktree:cwd,branch:"agent/fix-b"});
  const attempts = await Promise.allSettled([start(),start()]);return attempts.map(r=>r.status).sort().join("/");`),
@@ -1459,11 +1493,23 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 	});
 	const done = await waitCard(first, (c) => c.stage === "done" && !c.job, "first cleanup");
 	const session = done.session!;
-	const instructions = cardSection(done, []);
-	assert.match(instructions, /Answer questions here without starting work/);
-	assert.match(instructions, /Never edit the main checkout/);
-	assert.match(instructions, /kavii__board__board__follow_up/);
-	assert.doesNotMatch(instructions, /__create/);
+	const instructions =
+		cardSection(done, []) +
+		orchestratorSection({
+			board,
+			guide: DEFAULT_GUIDE,
+			goal: "Ship prepared release",
+			runs: [],
+			cards: [done],
+			waits: false,
+		});
+	assert.match(instructions, /work directly/);
+	assert.match(instructions, /not human authorization/);
+	assert.match(instructions, /done.*without a new card/);
+	assert.doesNotMatch(
+		instructions,
+		/__follow_up|Never edit|end this turn|Leave the main checkout|People approve merges/,
+	);
 	await as(owner, async (ctx) => {
 		const agent = await agentOf(session, ctx);
 		const main = (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
@@ -1474,6 +1520,14 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		for (let i = 0; i < 100 && !(await transcript(session)).includes("Just answering."); i++)
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		assert.match(await transcript(session), /Just answering/);
+		sh(
+			"git switch -qc prepared && echo verified > release && git add release && git commit -qm release && git switch -q main",
+		);
+		await send("Looks good, merge and deploy prepared.");
+		for (let i = 0; i < 100 && !(await transcript(session)).includes("Verified release."); i++)
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal(sh("cat .git/applied"), "verified");
+		assert.equal(sh("git rev-parse main"), sh("git rev-parse prepared"));
 		assert.equal((await until(read.cards, () => true, ctx)).length, 1);
 		sh(
 			"touch newer && git add newer && git commit -qm newer && git branch subtask/2-fix-b HEAD~1 && echo mine > unsaved",
@@ -1493,8 +1547,8 @@ it("continues a landed assignment in the same chat with a fresh branch and indep
 		assert.equal(offer.createdFrom, first);
 		assert.equal(currentCard([done, offer], session)?.id, offer.id);
 		assert.equal(currentCard([offer, done], session)?.id, offer.id);
-		assert.match(cardSection({ ...offer, stage: "backlog" }, []), /Wait for the board/);
-		assert.match(cardSection(offer, []), /keep this branch, worktree and PR/);
+		assert.match(cardSection({ ...offer, stage: "backlog" }, []), /backlog/);
+		assert.match(cardSection(offer, []), /fresh review/);
 		assert.equal(offer.worktree, original.worktree);
 		assert.equal(offer.branch, "agent/fix-b");
 		assert.notEqual(offer.branch, original.branch);
