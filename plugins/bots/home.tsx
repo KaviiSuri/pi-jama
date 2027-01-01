@@ -14,6 +14,7 @@ import {
 	useAction,
 	useHeld,
 	useLinks,
+	useRegistry,
 	useThings,
 	useWatch,
 	useWorkspace,
@@ -30,6 +31,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import styles from "./bots.module.css";
 import { type Appearance, BotProfile, messages } from "./contract.ts";
+import { DetailSections } from "./external.ts";
 import { Avatar, Studio } from "./studio.tsx";
 
 export const labels = { idle: "Idle", working: "Working", needs: "Needs you", paused: "Paused" };
@@ -217,6 +219,7 @@ function Home({ workspace }: { workspace: WorkspaceId }) {
 					)}
 				</section>
 			)}
+			<Details workspace={workspace} />
 			<Documents workspace={workspace} canMake={!!(place.can.make && makes && mayMake(makes, DocumentKind))} />
 			{editing && edit && rename && (
 				<Studio
@@ -347,4 +350,9 @@ function PrimaryLocation({ session }: { session: WorkspaceId }) {
 	return main.kind === "ready" ? (
 		<p className={styles.path}>Primary chat now: {main.chosen?.folder ?? "No folder"}</p>
 	) : null;
+}
+
+function Details({ workspace }: { workspace: WorkspaceId }) {
+	const sections = useRegistry(DetailSections);
+	return sections?.map((Part) => <Part key={Part.name} workspace={workspace} />);
 }
