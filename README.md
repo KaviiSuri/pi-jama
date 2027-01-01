@@ -27,7 +27,9 @@ It sets up the app's own Pi (`default`, port 8799); sessions and settings that a
 - **Every project has a board, and so has Global**, for chats and tasks in no project: *Board* in the sidebar, or under the composer. It is there by itself; a project's comes back when it is removed. It has Backlog, Shaped, Running, Needs you, Done, for tasks alone or with every subtask; a task's own board has the same columns. Chats that are no task are cards there too, marked *Chat*: Running, Needs you (a question or failure) or Idle, until I archive them. It is worked out from facts, no model is asked. *Project lead* there is one chat that adds, shapes and tidies tasks and does none of their work.
 - Each task has its own goal, limit, pause and merge rules. Its page shows the spec, then where it stands.
 - **Tasks are the issue tracker for skills** (`to-spec`, `to-tickets`, `triage`, `wayfinder`), whatever a repository's own docs name: `config/tracker.md`.
-- Each delegated subtask gets a session, a git worktree in `../<repo>.subtasks` and, where the repository is on GitHub, a pull request; elsewhere it merges locally. Questions and reviews go straight to Inbox. The lead receives one summary when the run ends. Red checks go back to the agent by themselves, twice. **Approve merges it.**
+- **Delegated subtasks** normally run as native helpers in the task lead’s chat. Open the subtask’s Agent tab to read or message that helper. Choose a separate session at start or [promote an idle helper](plugins/board/README.md#promote-a-helper) when it needs a sidebar chat.
+- The project lead and initiating chat get task changes automatically. Other conversations can follow a task or subtask. Questions and reviews still go to people in Inbox.
+- Each delegated code change has its own git worktree in `../<repo>.subtasks` and, on GitHub, a pull request. Red checks go back to the agent by themselves, twice. **Approve merges it.**
 - At most 3 agents per task and 6 over all tasks work at once (task settings). Leads don't count.
 - A finished task is archived as one. A new task takes the settings of the project's newest one.
 
