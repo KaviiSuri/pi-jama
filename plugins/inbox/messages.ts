@@ -27,6 +27,8 @@ export const messages = inboxPlugin.messages({
 		unavailable: "Document unavailable",
 		send: "Send",
 		more: "More",
+		waitWhat: "Wait, what? Ask for a simpler explanation in chat (@wait-what)",
+		askedAgain: "Explanation requested in chat",
 		failed: "That didn't go through. Try again.",
 		toolsTitle: "Asking people",
 		toolsNote: "Agents ask one short question with buttons.",

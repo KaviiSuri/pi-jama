@@ -39,6 +39,8 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { setupCopy } from "../../board/test/script.ts";
 
+import { clarification, destination } from "../wait-what.ts";
+
 const ROOT = await setupCopy();
 type Root = Ctx<PiRoamPrincipal>;
 let t: TestServer;
@@ -75,7 +77,7 @@ const said = async (session: SessionId, ctx: Root) =>
 		await withTicks(await conversation(session, ctx), "read")!.entries({ limit: 50, order: "ascending" }, ctx),
 	);
 
-it("brings the answer's words back to the agent, across a restart, and turns Pi's own long question away", async () => {
+it("keeps clarification separate from the answer across a restart and rejects long questions", async () => {
 	const session = await asOwner(async (ctx) => {
 		const script = [
 			callAnswer("codemode", {
@@ -89,6 +91,7 @@ it("brings the answer's words back to the agent, across a restart, and turns Pi'
  return await tools.kavii__inbox__tools__ask({question:"Which color?",artifact:{document,evidence:"The offline check passed.",test:{steps:["Reconnect the cable.","Check the indicator."],expected:"A steady blue light."}}});`,
 			}),
 			"Waiting.",
+			"A simpler explanation.",
 			"Thanks.",
 		];
 		const provider = await testModelProvider(t, { workspace: place, by: owner, script }, ctx);
@@ -122,6 +125,18 @@ it("brings the answer's words back to the agent, across a restart, and turns Pi'
 	t = await t.restart(context);
 	await asOwner(async (ctx) => {
 		const [row] = await waiting(ctx);
+		assert.ok(row);
+		const target = destination(row);
+		assert.ok(target);
+		assert.equal(target.session, session);
+		await withTicks(await ctx.get(AgentConversation, target), "send")!.submit(clarification(row.description), ctx);
+		for (let i = 0; i < 100 && !(await said(session, ctx)).includes("A simpler explanation."); i++)
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		const clarified = await said(session, ctx);
+		assert.match(clarified, /pi.prompt.skill/);
+		assert.match(clarified, /@wait-what Re-explain this Inbox request here: .*Which color/);
+		assert.match(clarified, /A simpler explanation/);
+		assert.equal((await waiting(ctx))[0]?.request, row.request);
 		await withTicks(await ctx.get(Request, { request: row!.request }), "respond")!.answer(
 			{ answer: { text: "Blue" } },
 			ctx,

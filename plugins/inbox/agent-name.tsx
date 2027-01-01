@@ -1,7 +1,9 @@
 import type { RequestId, RequestView, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { useLocate, useRequest } from "@earendil-works/pi-roam/v1/web";
+import { createPortal, useLocate, useRequest } from "@earendil-works/pi-roam/v1/web";
 import { useLayoutEffect } from "react";
+import { Clarify } from "./clarify.tsx";
 import { agentPrefix } from "./paths.ts";
+import { destination } from "./wait-what.ts";
 
 export function useAgentPrefix(workspace?: WorkspaceId, legacyAsker?: string) {
 	const location = useLocate(workspace ? { kind: "workspace", workspace } : undefined);
@@ -46,5 +48,11 @@ export function RequestPath({
 			for (const label of labels) label.remove();
 		};
 	}, [titles, prefix, same]);
-	return null;
+	if (!view || !destination(view)) return null;
+	const actions = titles
+		.map(
+			(title) => title.closest("[data-coding-inbox-item]")?.querySelector("[data-coding-inbox-more]")?.parentElement,
+		)
+		.find(Boolean);
+	return actions ? createPortal(<Clarify row={view} />, actions) : null;
 }
