@@ -20,5 +20,5 @@ export type PullRevision = { head: string; base: string; branch: string };
 export const PullChanges = plugin("kavii.pulls").component<{
 	url: string;
 	expected?: PullRevision | undefined;
-	onStale?: (stale: boolean) => void;
+	onStale: (stale: boolean) => void;
 }>("changes");

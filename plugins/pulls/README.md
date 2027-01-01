@@ -1,8 +1,6 @@
 # Pull requests of chats
 
-The session tab can show a branch's PR, pasted links and PRs the agent created. Inbox is narrower. Outside task workspaces, a successful `gh pr create` (or `gh pr new`) that prints a single PR URL on its own line, or a recognized `create_pull_request` tool result, raises a read-only inspection. The request key is the normalized PR URL in that conversation. Retrying the command does not create a second review. Pushes do not raise requests. Dismissal does not approve, merge or comment.
-
-This is a tool-result heuristic, not a GitHub webhook. Use one create command per call. Shell wrappers, redirected output, commands that also query GitHub, ambiguous links and PRs made outside the agent may not be recognized. The detector cannot prove the origin of text printed by a shell command. Task PRs use the board's own review instead.
+Ordinary chats keep their PR tab. Creating a PR does not raise an Inbox request. The Pulls plugin also provides its GitHub file viewer to existing board review requests.
 
 ## Reading the diff
 
@@ -12,4 +10,4 @@ The board pins new PR offers to the head, target branch and base tip. If they di
 
 ## Regression checks
 
-With the pinned `vendor/worktree` and `vendor/pulls` installed, run `node --test plugins/pulls/test/*.test.ts` and `node --test --test-name-pattern='GitHub|offers a pull|review|legacy|desks|landing' plugins/board/test/*.test.ts`. The chat test uses a scripted agent and a stand-in `gh`; the board tests use disposable repositories.
+With the pinned `vendor/worktree` and `vendor/pulls` installed, run `node --test plugins/pulls/test/*.test.ts` and `node --test --test-name-pattern='GitHub|offers a pull|review|legacy|desks|landing' plugins/board/test/*.test.ts`. The board tests use disposable repositories and a stand-in `gh`.

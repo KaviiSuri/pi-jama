@@ -1,39 +1,15 @@
 import { Button } from "@earendil-works/elanor-react";
-import type { Static } from "@earendil-works/pi-roam/v1";
-import { type Held, type RequestFormProps, useHeld } from "@earendil-works/pi-roam/v1/web";
+import { type Held, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { FILES_PAGE, Pulls } from "../../vendor/pulls/contract.ts";
 import { Files } from "../../vendor/pulls/files.tsx";
 import { type PullsReader, useRead } from "../../vendor/pulls/read.ts";
 import { pullsIn, urlOf } from "../../vendor/pulls/refs.ts";
 import type { PullRevision } from "../board/contract.web.ts";
-import { type Inspect, Revisions } from "./contract.ts";
+import { Revisions } from "./contract.ts";
 import { guardedPage, sameRevision } from "./revision.ts";
 
-export function InspectForm({
-	input,
-	status,
-	answer,
-	pending,
-	canAnswer,
-}: RequestFormProps<Static<typeof Inspect.input>, Static<typeof Inspect.answer>>) {
-	const url = urlOf(input);
-	return (
-		<div data-inspect={url}>
-			<a href={url} target="_blank" rel="noreferrer">
-				Open on GitHub ↗
-			</a>
-			<Changes url={url} />
-			{status === "open" && (
-				<Button disabled={!canAnswer || pending} hierarchy="secondary" onClick={() => void answer({})}>
-					Dismiss
-				</Button>
-			)}
-		</div>
-	);
-}
-
-type Props = { url: string; expected?: PullRevision | undefined; onStale?: (stale: boolean) => void };
+type Props = { url: string; expected?: PullRevision | undefined; onStale: (stale: boolean) => void };
 export function Changes(props: Props) {
 	const pulls = useHeld(Pulls, {}, []);
 	const revisions = useHeld(Revisions, {}, []);
@@ -78,7 +54,7 @@ function Snapshot({
 	});
 	const stale = value && expected && !sameRevision(expected, value.revision);
 	useEffect(() => {
-		if (stale !== undefined) onStale?.(stale);
+		if (stale !== undefined) onStale(stale);
 	}, [stale, onStale]);
 	if (!value)
 		return (
@@ -109,7 +85,7 @@ function Snapshot({
 	return (
 		<>
 			<p title={`${revision.base} ... ${revision.head}`}>
-				{onStale && !expected ? "Live PR, not pinned by this request: " : ""}
+				{!expected ? "Live PR, not pinned by this request: " : ""}
 				{label(revision)} · {detail.files} {detail.files === 1 ? "file" : "files"}
 			</p>
 			{detail.files > 3000 && <p>GitHub only provides the first 3,000 files here.</p>}

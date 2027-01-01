@@ -1,36 +1,9 @@
-import { allow, constant, defineFacet, deny, invalid, until, Workspace } from "@earendil-works/pi-roam/v1";
-import { admitOwner, ServerRuntime, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
+import { defineFacet, invalid } from "@earendil-works/pi-roam/v1";
+import { admitOwner } from "@earendil-works/pi-roam/v1/server";
 import { gh } from "../../vendor/pulls/gh.ts";
-import { Task } from "../tasks/contract.ts";
-import { Chat, Inspect, Revisions } from "./contract.ts";
+import { Revisions } from "./contract.ts";
 
-export default defineFacet((host, self) => {
-	serveRequestTypes(self, [Inspect]);
-	host.serve(
-		Chat,
-		({ session }, _principal, _admitted, self) => {
-			const runtime = self.registry(ServerRuntime);
-			return {
-				ordinary: (_, ctx) =>
-					runtime.value.host.root(async (root) => {
-						const own = await until((await root.get(Workspace, { workspace: session })).info, () => true, root);
-						if (!own.present || !own.parent) return false;
-						const parent = await until(
-							(await root.get(Workspace, { workspace: own.parent })).info,
-							() => true,
-							root,
-						);
-						return parent.present && parent.kind !== Task.name;
-					}, ctx),
-			};
-		},
-		{
-			admit: ({ session }, principal) =>
-				constant(
-					principal.kind === "worker" && principal.session === session ? allow({}) : deny("own worker only"),
-				),
-		},
-	);
+export default defineFacet((host) => {
 	host.serve(
 		Revisions,
 		() => ({
