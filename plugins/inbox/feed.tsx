@@ -141,11 +141,12 @@ export function FeedHold() {
 	}, []);
 	return (
 		<>
-			{Array.from(sources, ([request, titles]) => (
+			{Array.from(sources, ([request, { titles, actions }]) => (
 				<RequestPath
 					key={request}
 					request={request}
 					titles={titles}
+					actions={actions}
 					waiting={requests?.find((row) => row.request === request)}
 				/>
 			))}

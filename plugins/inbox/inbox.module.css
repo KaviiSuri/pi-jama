@@ -190,30 +190,3 @@
 [data-coding-inbox-detail]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace] + [aria-hidden] {
 	display: none;
 }
-
-/* Coding stretches the row's open button over its header. Keep both actions
-   above it and reveal them together in place of the timestamp on desktop. */
-button.clarify {
-	position: relative;
-	z-index: 1;
-	color: var(--semantic-color-icon-secondary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-	order: -1;
-}
-@media (width >= 48rem) and (hover: hover) and (pointer: fine) {
-	[data-coding-inbox-item] button.clarify {
-		grid-area: 1 / 1;
-		justify-self: start;
-	}
-	[data-coding-inbox-item] [data-coding-inbox-more]:has(~ .clarify) {
-		justify-self: end;
-		margin-inline-start: 1.8rem;
-	}
-	[data-coding-inbox-item]:not(:hover, :focus-within) .clarify[data-wait-what="idle"] {
-		opacity: 0;
-		pointer-events: none;
-	}
-	[data-coding-inbox-item]:has(.clarify:not([data-wait-what="idle"])) time {
-		opacity: 0;
-	}
-}

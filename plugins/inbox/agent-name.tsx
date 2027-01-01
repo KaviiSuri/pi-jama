@@ -23,10 +23,12 @@ export function AgentName({ session, name }: { session: WorkspaceId; name: strin
 export function RequestPath({
 	request,
 	titles,
+	actions,
 	waiting,
 }: {
 	request: RequestId;
 	titles: HTMLElement[];
+	actions: Element | undefined;
 	waiting: RequestView | undefined;
 }) {
 	// History and directly linked requests aren't in the actionable feed.
@@ -49,10 +51,5 @@ export function RequestPath({
 		};
 	}, [titles, prefix, same]);
 	if (!view || !destination(view)) return null;
-	const actions = titles
-		.map(
-			(title) => title.closest("[data-coding-inbox-item]")?.querySelector("[data-coding-inbox-more]")?.parentElement,
-		)
-		.find(Boolean);
 	return actions ? createPortal(<Clarify row={view} />, actions) : null;
 }

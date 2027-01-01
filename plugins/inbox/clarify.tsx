@@ -1,9 +1,8 @@
-import { IconButton } from "@earendil-works/elanor-react";
+import { Button } from "@earendil-works/elanor-react";
 import type { RequestView } from "@earendil-works/pi-roam/v1";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useRef, useState } from "react";
-import styles from "./inbox.module.css";
 import { messages } from "./messages.ts";
 import { clarification, destination } from "./wait-what.ts";
 
@@ -30,19 +29,15 @@ export function Clarify({ row }: { row: RequestView }) {
 			});
 		} else if (held || feed.kind === "failed" || feed.kind === "unavailable") setState("failed");
 	}, [state, held, feed.kind, run, row.description]);
-	const label = state === "failed" ? t("failed") : state === "sent" ? t("askedAgain") : t("waitWhat");
 	return (
-		<IconButton
-			className={styles.clarify}
-			density="compact"
+		<Button
 			hierarchy="tertiary"
-			aria-label={label}
-			title={label}
+			title={state === "failed" ? t("failed") : t("waitWhatHint")}
 			data-wait-what={state}
 			disabled={state === "sending" || state === "sent"}
 			onClick={() => setState("sending")}
 		>
-			<span aria-hidden="true">{{ idle: "?", sending: "…", sent: "✓", failed: "!" }[state]}</span>
-		</IconButton>
+			{state === "sent" ? t("askedAgain") : state === "failed" ? t("retryWaitWhat") : t("waitWhat")}
+		</Button>
 	);
 }

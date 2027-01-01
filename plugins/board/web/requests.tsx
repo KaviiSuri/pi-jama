@@ -42,7 +42,7 @@ export function ReviewForm({ input, status, canAnswer, pending, answer }: Review
 				))}
 			{input.lead === "" ? null : <p>{t("leadSaid", input.lead.replaceAll("`", ""))}</p>}
 			{status !== "open" ? null : text === undefined ? (
-				<div className={styles.buttons}>
+				<div className={styles.buttons} data-inbox-actions="">
 					<Button
 						data-approve=""
 						disabled={off || stale}
@@ -83,7 +83,7 @@ export function TroubleForm({ input, status, canAnswer, pending, answer }: Troub
 			{input.artifact && <ArtifactDetails artifact={input.artifact} />}
 			{best === undefined ? null : <p>{t("recommended", best, input.because.replaceAll("`", ""))}</p>}
 			{status !== "open" ? null : text === undefined ? (
-				<div className={styles.buttons}>
+				<div className={styles.buttons} data-inbox-actions="">
 					{again ? (
 						<Button data-again="" disabled={off} hierarchy="primary" onClick={() => void answer({ again: true })}>
 							{t("tryAgain")}
@@ -153,7 +153,7 @@ function Words({
 				rows={3}
 				value={text}
 			/>
-			<div className={styles.buttons}>
+			<div className={styles.buttons} data-inbox-actions="">
 				<Button disabled={off || text.trim() === ""} hierarchy="primary" onClick={() => onSend(text.trim())}>
 					{send}
 				</Button>

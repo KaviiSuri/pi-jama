@@ -20,16 +20,22 @@ function waitingList(): HTMLElement | null {
 
 // Coding has no requester slot. The same request can be visible in both
 // a list and a detail pane (or drawer). Group the markers for one live read.
-type Sources = Map<RequestId, HTMLElement[]>;
+type Sources = Map<RequestId, { titles: HTMLElement[]; actions?: Element }>;
 function requestSources() {
 	const sources: Sources = new Map();
 	for (const title of document.querySelectorAll<HTMLElement>("[data-coding-inbox-session]")) {
 		const data = title.closest<HTMLElement>("[data-coding-inbox-item],[data-coding-inbox-detail]")?.dataset;
 		const request = (data?.codingInboxItem ?? data?.codingInboxDetail) as RequestId | undefined;
 		if (!request) continue;
-		const group = sources.get(request);
-		if (group) group.push(title);
-		else sources.set(request, [title]);
+		const group = sources.get(request) ?? { titles: [] as HTMLElement[] };
+		group.titles.push(title);
+		sources.set(request, group);
+	}
+	// Reply can replace the buttons without changing the requester. Track both.
+	for (const detail of document.querySelectorAll<HTMLElement>("[data-coding-inbox-detail]")) {
+		const request = detail.dataset.codingInboxDetail as RequestId;
+		const actions = detail.querySelector("[data-inbox-actions]") ?? detail.querySelector("time")?.parentElement;
+		if (actions) sources.set(request, { titles: sources.get(request)?.titles ?? [], actions });
 	}
 	return sources;
 }
@@ -62,9 +68,15 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 		let attached = false;
 		const sync = () => {
 			const next = requestSources();
-			for (const [request, titles] of next) {
+			for (const [request, { titles, actions }] of next) {
 				const old = previous.get(request);
-				if (old?.length === titles.length && titles.every((title, i) => title === old[i])) next.set(request, old);
+				if (
+					old &&
+					old.actions === actions &&
+					old.titles.length === titles.length &&
+					titles.every((title, i) => title === old.titles[i])
+				)
+					next.set(request, old);
 			}
 			if (previous.size !== next.size || Array.from(next).some(([id, titles]) => previous.get(id) !== titles)) {
 				previous = next;

@@ -29,7 +29,7 @@ export function AskForm({ input, status, mine, canAnswer, pending, failed, answe
 				<p className={styles.quiet}>{t("recommended", best, because.replaceAll("`", ""))}</p>
 			)}
 			{text === undefined ? (
-				<div className={styles.buttons}>
+				<div className={styles.buttons} data-inbox-actions="">
 					{options.map((option) => (
 						<Button
 							data-option={option}
@@ -55,7 +55,7 @@ export function AskForm({ input, status, mine, canAnswer, pending, failed, answe
 						rows={2}
 						value={text}
 					/>
-					<div className={styles.buttons}>
+					<div className={styles.buttons} data-inbox-actions="">
 						<Button disabled={off || text.trim() === ""} hierarchy="primary" onClick={send}>
 							{t("send")}
 						</Button>
