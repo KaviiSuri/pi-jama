@@ -15,6 +15,7 @@ import {
 	useLinks,
 	useMessages,
 	useWorkspace,
+	type ViewRoute,
 	type WorkspaceViewProps,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
@@ -27,20 +28,50 @@ import { useBoardOf, usePage } from "./board.ts";
 import { type Comment, Task, TaskNotes } from "./contract.ts";
 import { chatOf, countsOf, isOver, type Subtask, sessionsOf, subtasksOf, taskStart } from "./facts.ts";
 import { messages } from "./messages.ts";
+import { boardLink } from "./navigation.ts";
 import styles from "./tasks.module.css";
 import { useWaiting } from "./waiting.tsx";
 import { stateWords, type T } from "./words.ts";
 
 export function TaskPage({ workspace, route }: WorkspaceViewProps<readonly [], AppRoute>) {
+	if (route.value.kind === "main") return <TaskContent workspace={workspace} route={route} embedded={false} />;
+	return <BoardAddress workspace={workspace} route={route} />;
+}
+
+type ContentProps = { workspace: WorkspaceId; route: ViewRoute<AppRoute> };
+
+// Existing Inbox and copied card URLs address a task. Resolve them here, not at each caller.
+// A backlog task, an archived lead or a reader without access keeps the standalone view.
+function BoardAddress({ workspace, route }: ContentProps) {
+	const links = useLinks();
+	const line = usePage(workspace, useBoardOf(workspace));
+	const children = useWorkspace(workspace, ["children"]);
+	const now = line.kind === "ready" ? line.held.data : undefined;
+	const lead = now && (now.orchestrator.session ?? chatOf(now));
+	const target =
+		children.kind === "ready"
+			? children.held.data.children.rows.find(
+					(child) => child.workspace === lead && child.presence.kind === "present",
+				)?.workspace
+			: undefined;
+	useEffect(() => {
+		if (target) links.replace({ kind: "workspace", workspace: target }, boardLink(route.value));
+	}, [links, target, route.value]);
+	if (target || children.kind === "loading" || line.kind === "loading") return null;
+	return <TaskContent workspace={workspace} route={route} embedded={false} />;
+}
+
+export function TaskContent({ workspace, route, embedded }: ContentProps & { embedded: boolean }) {
 	const board = useBoardOf(workspace);
 	const place = useWorkspace(workspace, ["info"]);
 	const name = place.kind === "ready" ? place.held.data.info.name : "";
 	if (board === undefined) return null;
 	if (route.value.kind !== "main") return <BoardFrame board={board} name={name} route={route} workspace={workspace} />;
-	return <Overview board={board} go={(to) => route.go(to)} name={name} workspace={workspace} />;
+	return <Overview embedded={embedded} board={board} go={(to) => route.go(to)} name={name} workspace={workspace} />;
 }
 
 function Overview({
+	embedded,
 	workspace,
 	board,
 	name,
@@ -49,6 +80,7 @@ function Overview({
 	workspace: WorkspaceId;
 	board: BoardId;
 	name: string;
+	embedded: boolean;
 	go: (to: AppRoute) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -166,7 +198,7 @@ function Overview({
 				<Button hierarchy="tertiary" onClick={() => go({ kind: "settings" })}>
 					{t("settings")}
 				</Button>
-				{isOver(counts) ? <Archive workspace={workspace} /> : null}
+				{isOver(counts) ? <Archive workspace={workspace} chat={chat} /> : null}
 			</header>
 			<Goal
 				goal={info.goal}
@@ -265,7 +297,7 @@ function Overview({
 			)}
 		</div>
 	);
-	if (!alone) return page;
+	if (embedded || !alone) return page;
 	return (
 		<div className={styles.split}>
 			{page}
@@ -475,15 +507,17 @@ function Goal({ goal, save }: { goal: string; save: ((goal: string) => Promise<{
 }
 
 /** A finished task goes as one: its place with every session in it. */
-function Archive({ workspace }: { workspace: WorkspaceId }) {
+function Archive({ workspace, chat }: { workspace: WorkspaceId; chat: string | null }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
-	const own = useWorkspace(workspace, ["info"]);
+	const own = useWorkspace(workspace, ["info", "children"]);
 	const parent =
 		own.kind === "ready" && own.held.data.info.present ? (own.held.data.info.parent ?? undefined) : undefined;
 	const above = useWorkspace(parent, ["info"]);
 	const move = above.kind === "ready" ? above.held.can.move : undefined;
-	if (move === undefined || parent === undefined) return null;
+	if (move === undefined || parent === undefined || own.kind !== "ready") return null;
+	if (chat && own.held.data.children.rows.some((child) => child.workspace !== chat))
+		return <small>{t("independentArchive")}</small>;
 	return (
 		<ConfirmPopover
 			act={t("archive")}

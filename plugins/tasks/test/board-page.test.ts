@@ -19,7 +19,7 @@ import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/serv
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, openPage, owner } from "@earendil-works/pi-roam/v1/testing";
 import { setupCopy } from "../../board/test/script.ts";
-import { ProjectLead } from "../contract.ts";
+import { ProjectLead, SessionTasks } from "../contract.ts";
 
 const ROOT = await setupCopy();
 const SHOTS = process.env.SHOTS;
@@ -88,6 +88,35 @@ it("shows a project's chats as cards, from the button on the project's page", as
 		if (SHOTS !== undefined) await browser.screenshot(`${SHOTS}/global.png`);
 		await browser.click("[data-chat-card]");
 		await browser.wait(`document.querySelector("[data-tasks]") === null && location.pathname.includes("/w/")`);
+		// The task still owns the chat, but the rail shows one session and progress opens its board.
+		const { task, session } = await person.root(async (ctx) => {
+			const place = await ctx.get(Workspace, { workspace: project });
+			const session = sessionOf(
+				(await place.makeWorkspace!({ kind: SessionWorkspace.name, name: "Garden cleanup", input: {} }, ctx))
+					.workspace,
+			);
+			const tasks = await ctx.get(SessionTasks, { session });
+			const result = await tasks.add(
+				{ name: "Cleanup", subtasks: [{ title: "Buy pots", body: "Get two pots." }] },
+				ctx,
+			);
+			return { ...result, session };
+		}, context);
+		await page.open(`/at/w/${session}?app=${CodingApp}`);
+		const progress = `[data-task-progress="${task}"]`;
+		await browser.wait(`document.querySelector('${progress}')?.textContent === "0/1"`);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-coding-row="${task}"]').getClientRects().length`),
+			0,
+		);
+		await browser.click(progress);
+		await browser.wait(`document.querySelector("[data-kanban-board] [data-card]") !== null`);
+		const card = await browser.evaluate<string>(`document.querySelector("[data-card]").dataset.card`);
+		await page.open(`/at/w/${task}/-/~card/${card}?app=${CodingApp}`);
+		await browser.wait(
+			`location.pathname.includes("/~side/kavii.tasks.board/~card/${card}") && document.querySelector('[data-panel="${card}"]') !== null`,
+		);
+		assert.equal(await browser.evaluate(`document.querySelectorAll("[data-panel]").length`), 1);
 		assert.deepEqual(browser.errors, []);
 	} finally {
 		await page.close(context);

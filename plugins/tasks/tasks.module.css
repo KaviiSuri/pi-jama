@@ -279,3 +279,26 @@ li[data-state="abandoned"] .name {
 .chatActions button:hover {
 	color: var(--semantic-color-icon-information);
 }
+
+/* Keep the native task and fold as fallback until the live session rows are available. */
+[data-coding-item-of="place"]:has(> .flat) > :not(.flat) {
+	display: none;
+}
+.sessionRow {
+	display: flex;
+	align-items: center;
+}
+.sessionRow > :first-child {
+	flex: 1;
+	min-width: 0;
+}
+.progressLink {
+	padding: 0.25rem 0.5rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	text-decoration: none;
+}
+.progressLink:hover {
+	text-decoration: underline;
+}
