@@ -42,6 +42,7 @@ import type { BoardId, Card, CardFile, CardId, Desk, Entry, Job, Problem } from 
 import { AT_ONCE_ALL, IMAGE_TYPES, Review, Trouble } from "../contract.ts";
 import { CardAgent } from "../own.ts";
 import { boardPlugin } from "../plugin.ts";
+import { endpoint } from "../shared/address.ts";
 import {
 	activeItems,
 	BOARD,
@@ -433,7 +434,10 @@ class Engine {
 		for (const [board, ids] of ready) {
 			const { session } = await store.orchestrator({ board }, root);
 			if (session === null) continue;
-			const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+			const [state] = await (await root.get(Things, {})).archivedOf(
+				{ workspaces: [endpoint(session).session] },
+				root,
+			);
 			if (!state || state.archived) continue;
 			// The card rows persist while the lead is busy. Don't steer an ongoing turn or resume a stopped lead.
 			const facts = (await this.#facts([session], root)).get(session);
@@ -771,27 +775,40 @@ class Engine {
 			const desk = await store.desk({ board: at.board, card: at.card }, root);
 			const model = desk.model === "" ? undefined : await this.#model(board.workspace, desk, root);
 			const seated = await this.#seated(desk.seat ?? null, folder, model, root);
+			const lead = card.body.independent ? null : (await store.orchestrator({ board: at.board }, root)).session;
 			const made =
 				seated ??
-				sessionOf(
-					(
-						await makeWorkspace(
-							things,
-							SessionWorkspace,
+				(lead
+					? await (await root.get(CardAgent, { session: lead })).spawn(
 							{
-								workspace: board.workspace,
-								name: card.body.title.slice(0, 200),
-								input: {
-									nameFromFirstMessage: false,
-									...(folder === null ? {} : { location: { kind: "folder" as const, location: folder } }),
-									...(model === undefined ? {} : { model }),
-								},
-								by: { kind: "person", person },
+								key: at.card,
+								name: `task-${card.body.number}-${at.card.slice(-8)}`,
+								location: folder ?? undefined,
+								model,
 							},
 							root,
 						)
-					).workspace,
-				);
+					: sessionOf(
+							(
+								await makeWorkspace(
+									things,
+									SessionWorkspace,
+									{
+										workspace: board.workspace,
+										name: card.body.title.slice(0, 200),
+										input: {
+											nameFromFirstMessage: false,
+											...(folder === null
+												? {}
+												: { location: { kind: "folder" as const, location: folder } }),
+											...(model === undefined ? {} : { model }),
+										},
+										by: { kind: "person", person },
+									},
+									root,
+								)
+							).workspace,
+						));
 			card = await changeCard(store, at, () => ({ body: { session: made, run: "idle" } }), root);
 			await store.setDesk(
 				{ ...at, change: { seat: null, ...(seated === null ? { named: card.body.title } : {}) } },
@@ -835,18 +852,19 @@ class Engine {
 	}
 
 	/** A session's agent, its main conversation and where that works. */
-	async #agentOf(session: SessionId, root: Root) {
+	async #agentOf(target: SessionId, root: Root) {
+		const { session, conversation } = endpoint(target);
 		const list = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 		const [row] = (await until(list.list, (now) => now.rows.length > 0, root)).rows;
 		const thing = row === undefined ? undefined : idOf(AgentKind, row);
 		if (thing === undefined) return undefined;
 		const agent = await root.get(AgentKind.contract, { workspace: session, thing });
 		const configure = withTicks(agent, "configure");
-		const main = await until(agent.main, (key) => key !== null, root);
+		const main = conversation ?? (await until(agent.main, (key) => key !== null, root));
 		if (configure === undefined || main === null) return undefined;
 		const { rows } = await until(agent.settings, () => true, root);
 		const own = rows.find((each) => each.conversation === main)?.location;
-		return { configure, main, location: own ?? (await until(agent.location, () => true, root)) };
+		return { agent, configure, main, location: own ?? (await until(agent.location, () => true, root)) };
 	}
 
 	/** Puts a card's waiting session to work: in its folder, with its model. `null`: it has none any more. */
@@ -857,7 +875,7 @@ class Engine {
 		root: Root,
 	): Promise<SessionId | null> {
 		if (session === null) return null;
-		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [endpoint(session).session] }, root);
 		if (state === undefined || state.archived) return null;
 		const agent = await this.#agentOf(session, root);
 		if (agent === undefined) return null;
@@ -892,6 +910,7 @@ class Engine {
 				body.job === null &&
 				(body.problem !== null || (body.stage === "backlog" && body.autoStart));
 			if (waits && !desk?.seat) {
+				if (!body.independent && (await store.orchestrator({ board: id }, root)).session) continue;
 				desk = await store.desk(at, root);
 				if (!desk.seat) {
 					const person = body.responsible?.person ?? board.owner;
@@ -922,7 +941,13 @@ class Engine {
 				continue;
 			}
 			const session = body.session ?? desk?.seat ?? null;
-			if (session === null || body.stage === "done" || (desk?.named ?? "") === name) continue;
+			if (
+				session === null ||
+				endpoint(session).conversation ||
+				body.stage === "done" ||
+				(desk?.named ?? "") === name
+			)
+				continue;
 			const rename = withTicks(await root.get(Workspace, { workspace: session }), "rename");
 			await rename?.setName({ name }, root).catch(() => undefined);
 			await store.setDesk({ ...at, change: { named: name } }, root);
@@ -979,6 +1004,7 @@ class Engine {
 			if (
 				!board ||
 				this.#away.has(board.workspace) ||
+				body.promotion ||
 				!needsPeople(body) ||
 				this.#reacting.has(card) ||
 				this.#asking.has(card)
@@ -1022,7 +1048,7 @@ class Engine {
 			this.#offer(row);
 			return;
 		}
-		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+		const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [endpoint(session).session] }, root);
 		if (!state || state.archived) return;
 		const asks = (desk.asks ?? 0) + 1;
 		const request = await this.#raise(
@@ -1174,7 +1200,10 @@ class Engine {
 				).say({ board, author: THE_BOARD, text, pictures: [], requestId: `lead:${session}:${key}` }, root));
 			const tried = this.#leadTries.get(session);
 			if (facts.run === "failed") {
-				const [state] = await (await root.get(Things, {})).archivedOf({ workspaces: [session] }, root);
+				const [state] = await (await root.get(Things, {})).archivedOf(
+					{ workspaces: [endpoint(session).session] },
+					root,
+				);
 				if (!state || state.archived) continue;
 				if (tried === undefined || tried.judged !== facts.answeredAt) {
 					// Without a model every try fails alike.
@@ -1592,7 +1621,9 @@ class Engine {
 		const abandoned = isAbandoned(row.body);
 		if (abandoned && row.body.session !== null) {
 			const { session } = row.body;
-			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
+			await (await root.get(SessionControl, { session: endpoint(session).session }))
+				.stop({ conversation: endpoint(session).conversation }, root)
+				.catch(() => undefined);
 			// Nobody needs to answer it any more.
 			await (await root.get(CardAgent, { session })).dropQuestions({}, root).catch(() => null);
 		}
@@ -1665,7 +1696,9 @@ class Engine {
 		const chat = row.body.session;
 		const session = chat && (await store.cardOfSession({ session: chat }, root))?.card === row.card ? chat : null;
 		if (session !== null) {
-			await (await root.get(SessionControl, { session })).stop({}, root).catch(() => undefined);
+			await (await root.get(SessionControl, { session: endpoint(session).session }))
+				.stop({ conversation: endpoint(session).conversation }, root)
+				.catch(() => undefined);
 			await this.#idle(session, store, at, root);
 		}
 		const ground = await this.#ground(row, board, root);
@@ -1720,11 +1753,29 @@ class Engine {
 
 	async #facts(sessions: readonly SessionId[], root: Root): Promise<Map<SessionId, SessionSummary>> {
 		const things = await root.get(Things, {});
-		const rows = await things.factsOf({ rows: [...sessions] }, root);
+		const rows = await things.factsOf({ rows: [...new Set(sessions.map((s) => endpoint(s).session))] }, root);
 		// The sessions plugin publishes its rows' summaries in this shape.
-		return new Map(
+		const result = new Map<SessionId, SessionSummary>(
 			rows.flatMap(({ row, summary }) => (summary === null ? [] : [[row as SessionId, summary as SessionSummary]])),
 		);
+		for (const target of sessions) {
+			const { conversation } = endpoint(target);
+			if (!conversation) continue;
+			const own = await this.#agentOf(target, root);
+			if (!own) continue;
+			const sub = (await until(own.agent.subagents, () => true, root)).rows.find(
+				(r) => r.conversation === conversation,
+			);
+			if (!sub) continue;
+			result.set(target, {
+				main: conversation,
+				answeredAt: sub.lastActivityAt,
+				run: sub.run.kind,
+				busy: sub.run.kind === "busy" ? 1 : 0,
+				...(sub.run.kind === "failed" ? { reason: sub.run.reason } : {}),
+			});
+		}
+		return result;
 	}
 
 	/** Moves whoever of `session` works in `from` to the board's folder. */
@@ -1734,8 +1785,14 @@ class Engine {
 		to: NonNullable<StoredBoard["location"]>,
 		root: Root,
 	): Promise<void> {
+		const { conversation } = endpoint(session);
+		if (conversation) {
+			const agent = await this.#agentOf(session, root);
+			if (agent) await agent.configure.moveLocation({ conversation, location: to }, root);
+			return;
+		}
 		const things = await root.get(Things, {});
-		const [state] = await things.archivedOf({ workspaces: [session] }, root);
+		const [state] = await things.archivedOf({ workspaces: [endpoint(session).session] }, root);
 		if (state === undefined || state.archived) return;
 		const list = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 		const [row] = (await until(list.list, (now) => now.rows.length > 0, root)).rows;
@@ -1744,7 +1801,7 @@ class Engine {
 		const agent = await root.get(AgentKind.contract, { workspace: session, thing });
 		const configure = withTicks(agent, "configure");
 		if (configure === undefined) return;
-		const main = await until(agent.main, (key) => key !== null, root);
+		const main = conversation ?? (await until(agent.main, (key) => key !== null, root));
 		if (main === null) return;
 		const inside = (folder: string) => folder === from || folder.startsWith(`${from}/`);
 		const settings = await until(agent.settings, () => true, root);
@@ -1755,6 +1812,10 @@ class Engine {
 	}
 
 	async #archiveSession(session: SessionId, parent: WorkspaceId, root: Root): Promise<void> {
+		if (endpoint(session).conversation) {
+			await (await root.get(CardAgent, { session })).retire({}, root);
+			return;
+		}
 		const move = withTicks(await root.get(Workspace, { workspace: parent }), "move");
 		await move?.archiveWorkspace({ workspace: session, archived: true }, root);
 	}
@@ -1828,8 +1889,133 @@ class Engine {
 		this.#react();
 	}
 
+	// Promotion is a durable reservation, not a copy-and-delete. No checkout is
+	// recreated. A private session is allocated only after the source stops using tools.
+	async #promote(row: StoredCard, root: Root) {
+		const at = keyOf(row),
+			board = this.#boards.get(row.board),
+			store = await root.get(BoardStore, {});
+		const reservation = row.body.promotion;
+		if (!board || !reservation) return;
+		const { source, token } = reservation;
+		const old = await root.get(CardAgent, { session: source });
+		if (row.body.session !== source) throw Error("Assignment changed");
+		await this.#deliveries.get(row.card);
+		const helper = await this.#agentOf(source, root);
+		if (!helper) throw Error("Helper unavailable");
+		const frozen = await old.freeze({}, root);
+		if (!frozen) {
+			await changeCard(
+				store,
+				at,
+				({ body }) =>
+					body.promotion?.token === token
+						? {
+								body: { promotion: null },
+								entries: [event("Promotion refused: the helper is busy, archived, or restricted.")],
+							}
+						: undefined,
+				root,
+			);
+			return;
+		}
+		const parent = await root.get(Workspace, { workspace: board.workspace });
+		const name = `Promotion ${token}`;
+		let destination = reservation.destination;
+		if (!destination) {
+			const children = await until(parent.children, () => true, root);
+			const found = children.rows.find((c) => c.kind === SessionWorkspace.name && c.name === name);
+			const choice = (await until(helper.agent.settings, () => true, root)).rows.find(
+				(r) => r.conversation === helper.main,
+			);
+			const location = helper.location;
+			if (
+				row.body.worktree &&
+				(!location ||
+					!(location.folder === row.body.worktree || location.folder.startsWith(`${row.body.worktree}/`)))
+			)
+				throw Error("Helper checkout changed");
+			destination = sessionOf(
+				found?.workspace ??
+					(
+						await makeWorkspace(
+							await root.get(Things, {}),
+							SessionWorkspace,
+							{
+								workspace: board.workspace,
+								name,
+								input: {
+									shared: false,
+									nameFromFirstMessage: false,
+									...(choice?.model ? { model: choice.model } : {}),
+									...(location ? { location: { kind: "folder", location } } : {}),
+								},
+								by: { kind: "person", person: board.owner },
+							},
+							root,
+						)
+					).workspace,
+			);
+			await changeCard(
+				store,
+				at,
+				({ body }) =>
+					body.promotion?.token === token
+						? { body: { promotion: { ...reservation, destination, last: frozen.last } } }
+						: undefined,
+				root,
+			);
+		}
+		const next = await this.#agentOf(destination, root);
+		if (!next) throw Error("Successor unavailable");
+		const rename = withTicks(await root.get(Workspace, { workspace: destination }), "rename");
+		await rename?.setName({ name: row.body.title.slice(0, 200) }, root);
+		// Idempotent assignment, with the source frozen until the owner and mailbox
+		// route commit together. Never copy raw tool results or the system prompt.
+		const text = `You are the agent for this subtask. Linked successor of ${source}. The board retains the original transcript. Continue in the existing checkout, keeping all edits. Use the board to report.\n${row.body.title}\n${row.inner.description.slice(0, 16000)}\nRecent conversation (context only):\n${frozen.history}`;
+		await (await root.get(CardAgent, { session: destination })).say(
+			{ board: row.board, author: THE_BOARD, text, pictures: [], requestId: `promotion:${token}` },
+			root,
+		);
+		await old.retire({}, root);
+		await changeCard(
+			store,
+			at,
+			({ body }) =>
+				body.promotion?.token === token && body.session === source
+					? {
+							body: {
+								session: destination,
+								predecessor: source,
+								promotion: null,
+								problem: null,
+								rest: null,
+								run: "busy",
+							},
+							inner: { judged: 0 },
+							entries: [event("Promoted to an independent session. The original helper transcript is linked.")],
+						}
+					: undefined,
+			root,
+		);
+		this.deliver([{ ...at, id: token }]);
+	}
+
 	async #look(root: Root): Promise<void> {
 		await this.#whereabouts(root);
+		for (const row of this.#cards) {
+			if (!row.body.promotion || this.#rests(row.board)) continue;
+			try {
+				await this.#promote(row, root);
+			} catch (error) {
+				const message = String(error).slice(0, 300);
+				this.#once(row, ({ body }) =>
+					body.promotion && body.promotion.error !== message
+						? { body: { promotion: { ...body.promotion, error: message } } }
+						: undefined,
+				);
+			}
+		}
 		this.#askPeople();
 		this.#count();
 		const rows = this.#cards.filter(
@@ -1842,7 +2028,7 @@ class Engine {
 		);
 		for (const row of rows) {
 			const now = facts.get(row.body.session!);
-			if (now === undefined) continue;
+			if (now === undefined || row.body.promotion) continue;
 			if (this.#away.has(this.#boards.get(row.board)?.workspace ?? ("" as WorkspaceId))) continue;
 			// Asked before it began: only a person's answer moves it on, whatever its chat does meanwhile.
 			if (this.#desks().some((desk) => desk.card === row.card && desk.body.carry === "ask")) continue;
@@ -1976,6 +2162,7 @@ class Engine {
 			const [next] = pending;
 			if (next === undefined) return;
 			const row = await store.card(at, root);
+			if (row?.body.promotion) return;
 			const session = row?.body.session ?? null;
 			if (row === null || session === null) {
 				// Before the start: part of the assignment.

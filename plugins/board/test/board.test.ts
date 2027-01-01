@@ -26,7 +26,12 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { makeThing, makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation, AgentKind, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	AgentConversation,
+	AgentKind,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
 	ids,
@@ -41,6 +46,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type BoardId, BoardKind, type Card, type CardId, FIRST_CONFIG, type NewCard } from "../contract.ts";
 import { BoardStore, changeCard } from "../server/store.ts";
+import { endpoint } from "../shared/address.ts";
 import { currentCard } from "../shared/cards.ts";
 import { cardSection } from "../shared/prompt.ts";
 import { NS, setupCopy, turnOn } from "./script.ts";
@@ -175,10 +181,11 @@ async function waitCard(id: CardId, test: (card: Card) => boolean, what: string)
 	});
 }
 
-async function transcript(session: SessionId): Promise<string> {
+async function transcript(key: SessionId): Promise<string> {
+	const { session, conversation } = endpoint(key);
 	return as(owner, async (ctx) => {
 		const agent = await agentOf(session, ctx);
-		const main = (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
+		const main = conversation ?? (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
 		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: main }), "read")!;
 		return JSON.stringify(await feed.entries({ limit: 100, order: "ascending" }, ctx));
 	});
@@ -712,8 +719,18 @@ it("keeps the orchestrator's powers to it, and stops a run where it is", async (
 		return work.startRun({ title: "Run", goal: "", cards }, ctx);
 	});
 	const first = await waitCard(cards[0]!, (card) => card.stage === "working" && card.run === "busy", "the first");
-	await asAgent(first.session!, async (ctx) => {
-		const ref = await ctx.get(BoardKind.contract, { workspace: first.session!, thing: board });
+	assert.equal(endpoint(first.session!).session, session);
+	const other = await as(
+		owner,
+		async (ctx) =>
+			(
+				await (
+					await ctx.get(Workspace, { workspace: project })
+				).makeWorkspace!({ kind: SessionWorkspace.name, name: "Other worker", input: {} }, ctx)
+			).workspace as SessionId,
+	);
+	await asAgent(other, async (ctx) => {
+		const ref = await ctx.get(BoardKind.contract, { workspace: other, thing: board });
 		await assert.rejects(withTicks(ref, "work")!.startRun({ title: "X", goal: "", cards }, ctx), /lead/);
 		await assert.rejects(withTicks(ref, "write")!.requestChanges({ card: cards[1]!, text: "X" }, ctx), /lead/);
 	});

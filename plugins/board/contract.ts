@@ -200,10 +200,27 @@ const cardV3 = {
 	dispatchedVersion: opt(int({ min: 1 })),
 };
 export const CardV3 = obj(cardV3);
-export const Card = obj({
+const latestFields = {
 	...cardV3,
 	assignmentOrder: opt(int({ min: 1 })),
 	review: opt(nullable(obj({ id: str(), tip: str(), finishOnly: bool(), policy: str() }))),
+};
+export const CardV4 = obj(latestFields);
+export const Card = obj({
+	...latestFields,
+	independent: opt(bool()),
+	predecessor: opt(SessionId),
+	promotion: opt(
+		nullable(
+			obj({
+				source: SessionId,
+				destination: nullable(SessionId),
+				last: opt(str()),
+				token: str(),
+				error: opt(str()),
+			}),
+		),
+	),
 });
 export type Card = Static<typeof Card>;
 
@@ -815,7 +832,7 @@ const BoardKindV8 = BoardKindV7.evolve((e) =>
 const approval = { ...one, review: opt(str()) };
 const BoardKindV9 = BoardKindV8.evolve((e) =>
 	e
-		.state("cards", arr(Card))
+		.state("cards", arr(CardV4))
 		.state("desks", arr(DeskV2))
 		.args("ask", obj({ card: CardId, ask: AskInput }))
 		.args("land", obj(approval))
@@ -823,7 +840,14 @@ const BoardKindV9 = BoardKindV8.evolve((e) =>
 		.args("move", obj({ ...approval, status: str(), before: str() })),
 );
 const BoardKindV10 = BoardKindV9.evolve((e) => e.state("desks", arr(DeskV3)));
-export const BoardKind = BoardKindV10.evolve((e) => e.state("desks", arr(Desk)));
+const BoardKindV11 = BoardKindV10.evolve((e) => e.state("desks", arr(Desk)));
+export const BoardKind = BoardKindV11.evolve((e) =>
+	e
+		.state("cards", arr(Card))
+		.args("start", obj({ ...one, independent: opt(bool()) }))
+		.addMethod("promote", obj({ ...one, source: SessionId }), nul())
+		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist", "promote"] }),
+);
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();
 

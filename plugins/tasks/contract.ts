@@ -269,7 +269,7 @@ export const SessionTasks = tasksPlugin.remote("session-tasks", {
 		read: method(obj(READ), PAGE),
 		edit: method(obj(EDIT)),
 		comment: method(obj(COMMENT)),
-		subscribe: method(obj(SUBSCRIBE), SNAPSHOT),
+		subscribe: method(obj({ ...SUBSCRIBE, conversation: opt(str()) }), SNAPSHOT),
 		seen: method(obj({ updates: Revisions })),
 		claim: method(obj(CLAIM), CLAIM_RESULT),
 		close: method(obj(CLOSE)),
@@ -298,5 +298,7 @@ export const Updates = tasksPlugin.remote("updates", {
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
-	methods: { deliver: method(obj({ id: str(), task: WorkspaceId, name: str(), text: str() })) },
+	methods: {
+		deliver: method(obj({ conversation: opt(str()), id: str(), task: WorkspaceId, name: str(), text: str() })),
+	},
 });

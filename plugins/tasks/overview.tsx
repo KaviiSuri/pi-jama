@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
+import { endpoint } from "../board/shared/address.ts";
 import { After } from "./after.tsx";
 import { useBoardOf, usePage } from "./board.ts";
 import { type Chat, ChatCards, useChats } from "./chats.tsx";
@@ -160,7 +161,11 @@ function Cards({ task, name, places, all }: { task: WorkspaceId; name: string; p
 								<a
 									className={styles.card}
 									data-subtask-card={each.card.id}
-									href={links.href({ kind: "workspace", workspace: each.session ?? task })}
+									href={
+										each.session && endpoint(each.session).conversation
+											? `/at/w/${task}/-/~card/${each.card.id}?app=pi.coding.app`
+											: links.href({ kind: "workspace", workspace: each.session ?? task })
+									}
 								>
 									<small>{name}</small>
 									<span>{each.card.title}</span>

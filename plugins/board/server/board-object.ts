@@ -108,6 +108,8 @@ async function projectFolder(workspace: WorkspaceId, ctx: Root): Promise<Locatio
 
 // A solo adoption or run reserves several cards. Serialize those decisions with checklist claims
 // across all callers on this server. Each card still commits by revision against engine updates.
+import { endpoint } from "../shared/address.ts";
+
 const turns = new Map<BoardId, Promise<void>>();
 async function exclusive<T>(board: BoardId, fn: () => Promise<T>): Promise<T> {
 	const before = turns.get(board);
@@ -150,6 +152,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					{ board, card },
 					(now) => {
 						if (now.body.archived) no("errorArchived");
+						if (now.body.promotion) no("errorBusy");
 						return fn(now);
 					},
 					ctx,
@@ -171,7 +174,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 
 			/** Refuses unless the calling agent's session is the card's. */
 			const own = ({ body }: StoredCard): void => {
-				if (caller.kind !== "agent" || body.session !== caller.session)
+				if (
+					caller.kind !== "agent" ||
+					!body.session ||
+					body.promotion ||
+					endpoint(body.session).session !== caller.session
+				)
 					throw forbidden("kanbanestrator: only the subtask's own agent does that", {
 						message: messages.message("errorNotYours"),
 					});
@@ -217,7 +225,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				// An agent on this board may put work back in front of another card's agent only as a person's helper would:
 				// through the card, which says who wrote it.
 				if (caller.kind !== "person") return;
-				const access = await ctx.get(SessionAccess, { session, callerKey: callerKeyOf(caller) });
+				const access = await ctx.get(SessionAccess, {
+					session: endpoint(session).session,
+					callerKey: callerKeyOf(caller),
+				});
 				const answer = await until(access.answer, () => true, ctx);
 				if (answer?.ticks.includes("send") !== true) no("errorSend");
 			};
@@ -227,10 +238,13 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 			 * such words back to their writer. Resuming says them again, so steering is never lost.
 			 */
 			const sayAgain = async (session: SessionId, ctx: Root): Promise<void> => {
-				const [facts] = await things.factsOf({ rows: [session] }, ctx);
-				const main = (facts?.summary as SessionSummary | null | undefined)?.main;
+				const [facts] = await things.factsOf({ rows: [endpoint(session).session] }, ctx);
+				const main = endpoint(session).conversation ?? (facts?.summary as SessionSummary | null | undefined)?.main;
 				if (main === undefined) return;
-				const talk = withTicks(await ctx.get(AgentConversation, { session, conversation: main }), "send");
+				const talk = withTicks(
+					await ctx.get(AgentConversation, { session: endpoint(session).session, conversation: main }),
+					"send",
+				);
 				if (talk === undefined) return;
 				// Taken back once: not if their composer was faster.
 				for (const { item, said } of await until(talk.returned, () => true, ctx))
@@ -409,7 +423,7 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			/** Starts a card, or queues it where the board, or all boards together, have no room; whether it started. */
-			const start = async (card: CardId, ctx: Root): Promise<boolean> =>
+			const start = async (card: CardId, ctx: Root, independent = false): Promise<boolean> =>
 				exclusive(board, async () => {
 					if (await soloOwner(ctx)) no("errorBusy");
 					const [row, all, everywhere, limit] = await Promise.all([
@@ -433,10 +447,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							if (body.stage !== "backlog") no("errorStage");
 							if (row.config.paused && body.worker === "agent") no("errorPaused");
 							if (!unblocked(body, byId)) no("errorBlocked");
-							if (body.worker === "agent" && !room) return { body: { autoStart: true, problem: null } };
+							if (body.worker === "agent" && !room)
+								return { body: { independent, autoStart: true, problem: null } };
 							return {
 								body: {
 									...moved(body, row.statuses, "working"),
+									independent,
 									autoStart: false,
 									problem: null,
 									...(body.worker === "agent" ? { job: newJob("start") } : {}),
@@ -914,8 +930,40 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					);
 					return null;
 				},
-				start: async ({ card }, ctx) => {
-					await start(card, ctx);
+				promote: ({ card, source }, ctx) =>
+					exclusive(board, async () => {
+						const row = await boardNow(ctx);
+						if (caller.kind !== "person" || caller.person !== row.owner || !endpoint(source).conversation)
+							no("errorPeopleOnly");
+						await maySend(source, ctx);
+						const desk = await store.desk({ board, card }, ctx);
+						if (desk.ask || desk.retryAt) no("errorBusy");
+						await changeCard(
+							store,
+							{ board, card },
+							({ body, inner }) => {
+								if (body.archived) no("errorArchived");
+								if (body.predecessor === source || body.promotion?.source === source) return undefined;
+								if (
+									body.session !== source ||
+									body.stage !== "working" ||
+									body.run !== "idle" ||
+									body.job ||
+									body.asking ||
+									body.review ||
+									(body.problem && body.problem.kind !== "stalled") ||
+									inner.request ||
+									body.promotion
+								)
+									no("errorBusy");
+								return { body: { promotion: { source, destination: null, token: uuidv7() } } };
+							},
+							ctx,
+						);
+						return null;
+					}),
+				start: async ({ card, independent }, ctx) => {
+					await start(card, ctx, independent);
 					return null;
 				},
 				comment: async ({ card, text, files, toAgent }, ctx) => {
@@ -1103,7 +1151,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					await maySend(body.session, ctx);
 					const session = body.session;
 					await runtime.value.host.root(async (root) => {
-						await (await root.get(SessionControl, { session })).stop({}, root);
+						await (await root.get(SessionControl, { session: endpoint(session).session })).stop(
+							{ conversation: endpoint(session).conversation },
+							root,
+						);
 					}, ctx);
 					return null;
 				},
@@ -1252,8 +1303,8 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 								await (await root.get(SessionControl, { session: lead })).stop({}, root).catch(() => undefined);
 							for (const { body } of busy)
 								if (body.session !== null)
-									await (await root.get(SessionControl, { session: body.session }))
-										.stop({}, root)
+									await (await root.get(SessionControl, { session: endpoint(body.session).session }))
+										.stop({ conversation: endpoint(body.session).conversation }, root)
 										.catch(() => undefined);
 						}, ctx);
 					}

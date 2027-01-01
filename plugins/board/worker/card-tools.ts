@@ -179,11 +179,11 @@ export function edit() {
 export function start() {
 	return defineTool({
 		name: "start",
-		description: `Starts a subtask: an agent of its own begins to work on it, or the subtask is queued until the board has room (it limits how many work at once) (${FROM}; ${CARD_FROM}).`,
-		parameters: obj(oneCard),
+		description: `Starts a subtask: a native helper under the task lead by default (independent:true for a separate session) begins work, or the subtask is queued until the board has room (it limits how many work at once) (${FROM}; ${CARD_FROM}).`,
+		parameters: obj({ ...oneCard, independent: opt(bool()) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ board: id, card: which }, _api, context) => {
-			await chord(async (ctx) => (await write(id, ctx)).start({ card: which }, ctx), context);
+		execute: async ({ board: id, card: which, independent }, _api, context) => {
+			await chord(async (ctx) => (await write(id, ctx)).start({ card: which, independent }, ctx), context);
 			return answered({});
 		},
 	});
@@ -330,20 +330,31 @@ export function followUp() {
 		execute: async ({ board, card, ...input }, _api, context) =>
 			answered({
 				card: await chord(async (ctx) => {
-					const { target } = await ownWork(board, card, ctx, true);
+					const { target } = await ownWork(board, card, ctx, _api, true);
 					return target.followUp({ card, ...input }, ctx);
 				}, context),
 			}),
 	});
 }
 
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
+import { topLevel } from "@earendil-works/pi-roam/v1/worker/harness";
+import { address } from "../shared/address.ts";
+
 const reportTarget = { board: opt(BoardId), card: opt(CardId) };
 
 /** Explicit ids still work. Never guess between assignments or bypass the server's ownership check. */
-async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx: Root, completed = false) {
-	if (board !== undefined && card !== undefined) return { id: board, card, target: await work(board, ctx) };
+async function ownWork(
+	board: BoardId | undefined,
+	card: CardId | undefined,
+	ctx: Root,
+	api: ToolExecutionApi,
+	completed = false,
+) {
 	if (ctx.principal?.kind !== "worker") throw new Error("Only the assigned worker can report.");
 	const session = ctx.principal.session;
+	const owner = (await topLevel(api, ctx)) ? session : address(session, conversationKey(api.conversationId));
 	const list = await ctx.get(ThingsList, { workspace: session, kind: BoardKind.name, from: "" });
 	const { rows } = await until(list.list, () => true, ctx);
 	const matches = [];
@@ -353,7 +364,8 @@ async function ownWork(board: BoardId | undefined, card: CardId | undefined, ctx
 		const cards = await until((await read(id, ctx)).cards, () => true, ctx);
 		for (const c of cards)
 			if (
-				c.session === session &&
+				c.session === owner &&
+				!c.promotion &&
 				!c.archived &&
 				(completed ? c.stage === "done" : c.stage === "working" || c.stage === "review") &&
 				(card === undefined || card === c.id)
@@ -374,7 +386,7 @@ export function waitFor() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, ...input }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await target.waitFor({ card, ...input }, ctx);
 			}, context);
 			return answered({});
@@ -390,7 +402,7 @@ export function progress() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, text }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await target.progress({ card, text }, ctx);
 			}, context);
 			return answered({});
@@ -419,7 +431,7 @@ export function ready() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, changed, tests, summary, screenshots }, api, context) => {
 			await chord(async (ctx) => {
-				const { target, card, id } = await ownWork(board, which, ctx);
+				const { target, card, id } = await ownWork(board, which, ctx, api);
 				await target.checkReady({ card }, ctx);
 				const files: FileId[] = [];
 				const upload = (screenshots ?? []).length === 0 ? undefined : (await write(id, ctx)).upload;
@@ -447,7 +459,7 @@ export function ask() {
 			const fault = faultOf(asked);
 			if (fault !== undefined) throw new Error(fault);
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await checkArtifact(asked.artifact, ctx);
 				await target.ask({ card, ask: asked }, ctx);
 			}, context);
@@ -464,7 +476,7 @@ export function block() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, on }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await target.block({ card, on }, ctx);
 			}, context);
 			return answered({});
@@ -480,7 +492,7 @@ export function finish() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, summary }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await target.finish({ card, summary }, ctx);
 			}, context);
 			return answered({});
@@ -496,7 +508,7 @@ export function land() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, summary }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx);
+				const { target, card } = await ownWork(board, which, ctx, _api);
 				await target.agentLand({ card, summary }, ctx);
 			}, context);
 			return answered({});

@@ -165,7 +165,12 @@ async function boardOf(task: WorkspaceId, ctx: Root) {
 	const list = await ctx.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
 	const [row] = (await until(list.list, (now) => now.rows.length > 0, within("the board", ctx))).rows;
 	const ref = await ctx.get(BoardKind.contract, { workspace: task, thing: row!.thing as BoardId });
-	return { read: withTicks(ref, "read")!, write: withTicks(ref, "write")!, settings: withTicks(ref, "settings")! };
+	return {
+		manage: withTicks(ref, "manage")!,
+		read: withTicks(ref, "read")!,
+		write: withTicks(ref, "write")!,
+		settings: withTicks(ref, "settings")!,
+	};
 }
 
 const childrenOf = async (place: WorkspaceId, ctx: Root) =>
@@ -397,9 +402,9 @@ it("keeps the shaping chat as lead for three parallel research workers", async (
 			within("three workers", ctx),
 		);
 		assert.equal(new Set([chat, ...workers.map((c) => c.session)]).size, 4);
-		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 4);
+		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 1);
 		for (const card of workers) {
-			const session = card.session!;
+			const session = chat;
 			await (await t.client({ kind: "worker", session }, context)).root(async (root) => {
 				const ref = await root.get(BoardKind.contract, { workspace: session, thing });
 				await withTicks(ref, "work")!.finish({ card: card.id, summary: `Finding for ${card.title}` }, root);
@@ -905,7 +910,7 @@ it("tracks two assigned tickets in one worker session and reports the first befo
 		const { read, write } = await boardOf(task, ctx);
 		const cards = await until(read.cards, (c) => c.length === 3, ctx);
 		const first = cards.find((c) => c.number === 1)!;
-		await write.start({ card: first.id }, ctx);
+		await write.start({ card: first.id, independent: true }, ctx);
 		const started = await until(
 			read.cards,
 			(c) => c.some((k) => k.number === 1 && k.session !== null),
@@ -1150,5 +1155,97 @@ it("Pi 1.12 rejects setMain but an archived helper still accepts a composer send
 		assert.equal(await marker(), "marker\n");
 		assert.match(JSON.stringify(entries), /echo marker/);
 		assert.equal((await until(agent.archivedSubagents, () => true, ctx)).rows.length, 1);
+	});
+});
+
+import { endpoint } from "../../board/shared/address.ts";
+
+async function helperTranscript(key: SessionId, ctx: Root) {
+	const { session, conversation } = endpoint(key);
+	const talk = withTicks(await ctx.get(AgentConversation, { session, conversation: conversation! }), "read")!;
+	return JSON.stringify(await talk.entries({ limit: 100, order: "ascending" }, ctx));
+}
+it("isolates native sibling subscriptions and transfers the mailbox with the checkout", async () => {
+	await script([
+		callAnswer("codemode", {
+			code: `return await tools.kavii__board__board__wait_for({reason:"paused",text:"Ready for feedback"})`,
+		}),
+		...Array(40).fill("Noted."),
+	]);
+	const { task, other, chat, a, b, card } = await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		const { task } = await tasks.add(
+			{ name: "Native team", subtasks: [one, { title: "Second", body: "Own the other file." }] },
+			ctx,
+		);
+		const { task: other } = await tasks.save({ name: "External", separate: true }, ctx);
+		await tasks.add({ task: other, subtasks: [one, { title: "B", body: "B" }] }, ctx);
+		await tasks.start({ split: true }, ctx);
+		const { read, write, manage } = await boardOf(task, ctx);
+		const cards = await until(read.cards, (cs) => cs.length === 2, ctx);
+		for (const c of cards) await write.start({ card: c.id }, ctx);
+		const [first, second] = await until(
+			read.cards,
+			(cs) => cs.every((c) => !!c.session && !c.job),
+			within("both native", ctx),
+		);
+		const a = first!.session!,
+			b = second!.session!,
+			card = first!.id;
+		assert.equal(endpoint(a).session, chat);
+		assert.equal(endpoint(b).session, chat);
+		assert.notEqual(a, b);
+		assert.notEqual(first!.worktree, second!.worktree);
+		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 1);
+		await assert.rejects(manage.promote({ card, source: b }, ctx));
+		await until(read.cards, (cs) => cs.every((c) => c.rest === "paused" && c.run === "idle"), within("paused", ctx));
+		await tasks.subscribe({ task: other, subtask: 1, conversation: endpoint(a).conversation }, ctx);
+		await tasks.subscribe({ task: other, subtask: 2, conversation: endpoint(b).conversation }, ctx);
+		await tasks.comment({ task: other, subtask: 1, text: "For one only" }, ctx);
+		await tasks.comment({ task: other, subtask: 2, text: "For two only" }, ctx);
+		for (let i = 0; i < 120 && !(await helperTranscript(b, ctx)).includes("For two only"); i++) await pause(100);
+		for (let i = 0; i < 120 && !(await helperTranscript(a, ctx)).includes("For one only"); i++) await pause(100);
+		assert.ok((await helperTranscript(a, ctx)).includes("For one only"));
+		assert.ok(!(await helperTranscript(a, ctx)).includes("For two only"));
+		assert.ok((await helperTranscript(b, ctx)).includes("For two only"));
+		assert.ok(!(await helperTranscript(b, ctx)).includes("For one only"));
+		await writeFile(join(first!.worktree, "draft"), "unfinished");
+		await pause(1500);
+		await Promise.all([manage.promote({ card, source: a }, ctx), manage.promote({ card, source: a }, ctx)]);
+		await tasks.comment({ task: other, subtask: 1, text: "In transit" }, ctx);
+		return { task, other, chat, a, b, card };
+	});
+	t = await t.restart(context);
+	await asOwner(async (ctx) => {
+		const { read, manage } = await boardOf(task, ctx);
+		const cards = await until(
+			read.cards,
+			(cs) => cs.some((c) => c.predecessor === a || c.promotion?.error),
+			within("promoted", ctx),
+		);
+		const promoted = cards.find((c) => c.id === card)!;
+		assert.equal(promoted.promotion?.error, undefined);
+		assert.equal(promoted.predecessor, a);
+		const dest = promoted.session!;
+		assert.notEqual(dest, chat);
+		assert.equal(endpoint(dest).conversation, undefined);
+		assert.equal(await readFile(join(promoted.worktree, "draft"), "utf8"), "unfinished");
+		await manage.promote({ card, source: a }, ctx);
+		assert.equal((await childrenOf(task, ctx)).filter((c) => c.kind === SessionWorkspace.name).length, 2);
+		const tasks = await ctx.get(SessionTasks, { session: chat });
+		await tasks.comment({ task: other, subtask: 1, text: "After transfer" }, ctx);
+		for (let i = 0; i < 140 && !(await transcript(dest)).includes("After transfer"); i++) await pause(100);
+		const said = await transcript(dest);
+		assert.equal(said.match(/After transfer/g)?.length, 1);
+		assert.equal(said.match(/In transit/g)?.length, 1);
+		assert.ok(said.includes("For one only"));
+		assert.ok(!(await helperTranscript(a, ctx)).includes("After transfer"));
+		assert.ok(!(await helperTranscript(b, ctx)).includes("After transfer"));
+		const successor = await ctx.get(SessionTasks, { session: dest });
+		await successor.subscribe({ task: other, subtask: 1, enabled: false }, ctx);
+		await tasks.comment({ task: other, subtask: 1, text: "Unsubscribed" }, ctx);
+		await pause(1700);
+		assert.ok(!(await transcript(dest)).includes("Unsubscribed"));
 	});
 });

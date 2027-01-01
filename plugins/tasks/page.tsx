@@ -21,6 +21,7 @@ import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { useEffect, useRef, useState } from "react";
 import type { BoardId } from "../board/contract.ts";
 import { type AppRoute, BoardFrame } from "../board/contract.web.ts";
+import { endpoint } from "../board/shared/address.ts";
 import { Unfinished } from "./after.tsx";
 import { useBoardOf, usePage } from "./board.ts";
 import { type Comment, Task, TaskNotes } from "./contract.ts";
@@ -226,7 +227,15 @@ function Overview({
 						{subtasks.map((each) => (
 							<li data-state={each.state} data-subtask={each.card.id} key={each.card.id}>
 								<span className={styles.dot} />
-								{each.session === null ? (
+								{each.session && endpoint(each.session).conversation ? (
+									<button
+										type="button"
+										className={styles.name}
+										onClick={() => go({ kind: "card", card: each.card.id })}
+									>
+										{each.card.title} · Helper
+									</button>
+								) : each.session === null ? (
 									<span className={styles.name}>{each.card.title}</span>
 								) : (
 									<a className={styles.name} href={links.href({ kind: "workspace", workspace: each.session })}>
