@@ -3,6 +3,10 @@ import { tasksPlugin } from "./plugin.ts";
 export const messages = tasksPlugin.messages({
 	en: {
 		task: "Task",
+		independentArchive: "Archive independent sessions separately before archiving this task.",
+		archiveWarning: "Archive the task, its chat and subtasks? Running work will stop.",
+		taskBoard: "Task board",
+		noTask: "This chat has no task board. Use Turn into a task in its sidebar menu to create one.",
 		fixed: "Part of this task: it can't be removed or moved.",
 		view: "Overview",
 		becomeTask: "Turn into a task",

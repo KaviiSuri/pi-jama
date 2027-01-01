@@ -2,8 +2,9 @@
 import { TaskAltIcon, useMessages, ViewAgendaIcon } from "@earendil-works/pi-roam/v1/web";
 import type { RailRow } from "@earendil-works/pi-roam/v1/web/coding";
 import { useBoardOf, useLine } from "./board.ts";
-import { countsOf, isOver, sessionsOf, subtasksOf } from "./facts.ts";
+import { chatOf, countsOf, isOver, sessionsOf, subtasksOf } from "./facts.ts";
 import { messages } from "./messages.ts";
+import { SessionRows } from "./rail.tsx";
 import styles from "./tasks.module.css";
 import { useWaiting } from "./waiting.tsx";
 
@@ -24,15 +25,23 @@ export function TaskLine({ row }: { readonly row: RailRow }) {
 	const yours = useWaiting(now === undefined ? [] : sessionsOf(now)).length;
 	if (now === undefined) return null;
 	const { done, all } = countsOf(subtasksOf(now));
-	if (all === 0 && yours === 0) return null;
-	return (
-		<span className={styles.line} title={t("done", done, all)}>
-			{yours > 0 ? <b data-yours="">{t("needsYou", yours)}</b> : null}
-			{all === 0 ? null : (
-				<span>
-					{done}/{all}
-				</span>
-			)}
-		</span>
+	const progress =
+		all === 0 && yours === 0 ? null : (
+			<span className={styles.line} title={t("done", done, all)}>
+				{yours > 0 ? <b data-yours="">{t("needsYou", yours)}</b> : null}
+				{all === 0 ? null : (
+					<span>
+						{done}/{all}
+					</span>
+				)}
+			</span>
+		);
+	const lead = now.orchestrator.session ?? chatOf(now);
+	return lead ? (
+		<SessionRows row={row} lead={lead}>
+			{progress}
+		</SessionRows>
+	) : (
+		progress
 	);
 }

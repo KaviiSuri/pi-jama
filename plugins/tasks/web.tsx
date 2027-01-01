@@ -9,22 +9,34 @@ import {
 	ViewColumn2Icon,
 	workspacePage,
 } from "@earendil-works/pi-roam/v1/web";
-import { CodingRailActions, CodingRailRows } from "@earendil-works/pi-roam/v1/web/coding";
+import { CodingRailActions, CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { addStartOption } from "../../lib/option-web.tsx";
 import { appRoute } from "../board/contract.web.ts";
 import { Asks, askFor } from "./asks.tsx";
 import { BoardButton } from "./board-button.tsx";
 import { hasBoard, ProjectBoard, SWITCHES, Task, TasksView, TaskTools, TaskView, ToBacklog } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { TaskTab, tabRoute } from "./navigation.ts";
 import { ProjectTasks } from "./overview.tsx";
 import { TaskPage } from "./page.tsx";
 import { tasksPlugin } from "./plugin.ts";
+import { RailSource } from "./rail.tsx";
 import { TaskIcon, TaskLine } from "./row.tsx";
+import { BoardTab } from "./tab.tsx";
 import { Waiting } from "./waiting.tsx";
 
 export default defineFacet((_host, self) => {
+	self.contribute(SessionParts, [
+		sidePart({
+			token: TaskTab,
+			title: messages.message("taskBoard"),
+			icon: ViewColumn2Icon,
+			component: BoardTab,
+			route: tabRoute,
+		}),
+	]);
 	workspacePage(self, Task, {
 		title: messages.message("task"),
 		icon: ViewAgendaIcon,
@@ -47,6 +59,9 @@ export default defineFacet((_host, self) => {
 		hasBoard,
 	);
 	composerPart(self, { slot: "below", part: tasksPlugin.id("open-board"), component: BoardButton });
+	self.contribute(CodingRailSections, [
+		{ slot: "header", part: tasksPlugin.id("rail-source"), order: 99, component: RailSource },
+	]);
 	collect(self, CodingRailRows, [{ kind: Task.name, icon: TaskIcon, line: TaskLine }]);
 	collect(self, CodingRailActions, [
 		{
