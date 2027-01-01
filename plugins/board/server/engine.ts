@@ -68,6 +68,7 @@ import {
 	broughtHome,
 	carryOver,
 	checkCheckout,
+	checkoutTip,
 	failingChecks,
 	GitProblem,
 	land,
@@ -659,6 +660,12 @@ class Engine {
 				? await store.card({ board: at.board, card: card.body.createdFrom }, root)
 				: null;
 		const followUp = parent !== null && parent.body.session === chat;
+		// Never re-baseline saved work or a retried assignment at the agent's latest commit.
+		const pinStart = async (run: Run, path: string) => {
+			if (card.inner.startTip || card.inner.saved) return;
+			const startTip = await checkoutTip(run, path);
+			card = await changeCard(store, at, (now) => (now.inner.startTip ? undefined : { inner: { startTip } }), root);
+		};
 		if (followUp) {
 			// The agent chose the branch and path. Recheck after the queue and on restart, never substitute another checkout.
 			if (!ground || !board.location || card.inner.repo !== ground.repo.common)
@@ -668,6 +675,7 @@ class Engine {
 				branch: card.body.branch,
 				base: card.inner.base,
 			});
+			await pinStart(ground.run, card.body.worktree);
 			folder = {
 				machine: board.location.machine,
 				folder: `${card.body.worktree}/${ground.repo.prefix}`.replace(/\/$/, "") as FolderPath,
@@ -739,6 +747,7 @@ class Engine {
 			const place = { path: card.body.worktree, branch: card.body.branch, base };
 			const remote = (await publishIn(run, repo, board.config.publish)) !== "local";
 			await makeWorktree(run, repo, place, remote, card.body.title, work?.head);
+			await pinStart(run, place.path);
 			if (work !== undefined && work.top !== place.path && desk.carry === "take") {
 				await carryOver(run, work.top, place.path, `task ${at.card}`);
 				await store.setDesk({ ...at, change: { carry: "leave" } }, root);
@@ -1349,7 +1358,9 @@ class Engine {
 								entry(
 									BOARD,
 									"comment",
-									"The reviewed revision or checkout changed. Preserve edits, verify the current work, and offer it for fresh review with ready.",
+									row.body.review?.finishOnly
+										? "Could not verify a no-change finish. Preserve edits and check the assignment against its starting commit. Do not publish inherited work."
+										: "The reviewed revision or checkout changed. Preserve edits, verify the current work, and offer it for fresh review with ready.",
 									"pending",
 								),
 							],
@@ -1387,6 +1398,7 @@ class Engine {
 				guard,
 				reviewed: row.body.review.tip,
 				finishOnly: row.body.review.finishOnly,
+				startTip: row.inner.startTip,
 				pr: row.body.pr,
 				shape: board.config.shape,
 				publish: await publishIn(ground.run, ground.repo, board.config.publish),
@@ -1575,7 +1587,9 @@ class Engine {
 		const ground = await this.#ground(row, board, root);
 		if (ground !== undefined) {
 			const { run, repo, place } = ground;
-			const state = await workState(run, repo, place, row.inner.landedTip);
+			// Finishing research did not publish any inherited commits. Keep their branch if needed.
+			const research = !abandoned && row.body.review?.finishOnly;
+			const state = await workState(run, repo, place, research ? "" : row.inner.landedTip);
 			if (state.dirty.length > 0 && !abandoned)
 				throw new GitProblem(`The worktree still has changes that didn't land:\n${state.dirty.join("\n")}`);
 			if (state.exists && row.body.job?.work !== "discard") {
@@ -1597,7 +1611,11 @@ class Engine {
 					saved = { branch: place.branch, tip: (await workState(run, repo, place)).tip };
 					left = `Its work is on the branch ${place.branch}.`;
 				}
-			} else await removeWorktree(run, repo, place, { tip: row.inner.landedTip });
+			} else {
+				const keepBranch = !!research && state.ahead > 0;
+				await removeWorktree(run, repo, place, { tip: row.inner.landedTip, keepBranch });
+				if (keepBranch) left = `Inherited commits remain on the branch ${place.branch}.`;
+			}
 		}
 		if (board.config.archiveSessions && row.body.session !== null)
 			await this.#archiveSession(row.body.session, board.workspace, root);

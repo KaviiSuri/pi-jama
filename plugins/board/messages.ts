@@ -326,7 +326,7 @@ export const messages = boardPlugin.messages({
 		modelHint: "The project's usual model",
 		errorPersonsCard: "A person works on that subtask themselves.",
 		errorDirty: (files: string) => `The worktree has changes that aren't committed:\n${files}`,
-		errorUnlanded: "The branch has commits that haven't landed. Use ready to offer them.",
+		errorUnlanded: "Check the unmerged commits. Use ready only for this assignment’s changes, not inherited work.",
 		errorFile: "That file doesn't exist.",
 		errorFileSize: "A file can be at most 100 MB.",
 		errorUpload: "The upload was interrupted. Try again.",

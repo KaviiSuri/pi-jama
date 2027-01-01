@@ -1390,7 +1390,8 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 					reporting(row);
 					const state = await committed(row, ctx);
 					const { config } = await boardNow(ctx);
-					if (state !== undefined && state.ahead > 0) no("errorUnlanded");
+					// A chat can bring commits that predate this assignment. Only the exact starting tip is exempt.
+					if (state && state.ahead > 0 && state.tip !== row.inner.startTip) no("errorUnlanded");
 					const said = entry(await author(ctx), "comment", summary);
 					await change(
 						card,

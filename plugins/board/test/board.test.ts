@@ -415,6 +415,25 @@ it("goes on where it was after a restart, in the middle of a start and of a land
 	assert.ok(existsSync(offered.worktree));
 });
 
+it("finishes research against its starting commit when the base no longer includes it", async () => {
+	sh("git commit --allow-empty -qm inherited");
+	const inherited = sh("git rev-parse HEAD");
+	await script([turn(`await ${NS}finish({summary:"Read only"});return 1;`), "Done."]);
+	const [id] = await as(owner, async (ctx) => {
+		const { write, settings } = await held(ctx);
+		// Once the worktree exists, move only the disposable repository's base behind it.
+		const setup = [`git -C '${folder}' switch -qc elsewhere && git branch -f main HEAD^`];
+		await settings.configure({ config: { ...LOCAL, archiveSessions: true, setup } }, ctx);
+		return write.create({ cards: [plain("Research", { begin: "now" })] }, ctx);
+	});
+	const done = await waitCard(id!, (c) => c.stage === "done" && !c.job, "research completion");
+	assert.equal(done.problem, null);
+	assert.equal(done.landed, null);
+	assert.equal(done.pr, "");
+	assert.equal(sh("git log -1 --format=%s main"), "first");
+	assert.equal(sh("git rev-parse subtask/1-research"), inherited);
+});
+
 it("starts as many as the board allows, in the order people chose, and the next when one gives its place up", async () => {
 	await script([
 		turn(

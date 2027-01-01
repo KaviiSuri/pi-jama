@@ -86,10 +86,16 @@ const innerFields = {
 	waiting: bool(),
 };
 const InnerV1 = obj(innerFields);
-const Inner = obj({
+const innerV2Fields = {
 	...innerFields,
 	/** Only the exact branch saved on abandonment may be resumed instead of allocating a new one. */
 	saved: opt(nullable(obj({ branch: str(), tip: str() }))),
+};
+const InnerV2 = obj(innerV2Fields);
+const Inner = obj({
+	...innerV2Fields,
+	/** Pinned before setup or agent work. Older assignments have no trustworthy baseline. */
+	startTip: opt(str()),
 });
 type Inner = Static<typeof Inner>;
 const FIRST_INNER: Inner = {
@@ -205,7 +211,7 @@ const Events = boardPlugin.table("task-events", {
 	key: ["id"],
 });
 export const BoardStore = boardPlugin.local("store", {
-	version: 8,
+	version: 9,
 	params: {},
 	members: {
 		owners: method(obj({ task: WorkspaceId }), arr(SessionId)),
@@ -338,9 +344,10 @@ const CardsV3 = evolveTable(CardsV2, (t) =>
 );
 
 const CardsV4 = evolveTable(CardsV3, (t) =>
-	t.json("inner", json(Inner, { version: 2, migrate: (old) => old as Inner })),
+	t.json("inner", json(InnerV2, { version: 2, migrate: (old) => old as Static<typeof InnerV2> })),
 );
-const Cards = evolveTable(CardsV4, (t) => t.json("body", json(Card, { version: 4, migrate: (old) => old as Card })));
+const CardsV5 = evolveTable(CardsV4, (t) => t.json("body", json(Card, { version: 4, migrate: (old) => old as Card })));
+const Cards = evolveTable(CardsV5, (t) => t.json("inner", json(Inner, { version: 3, migrate: (old) => old as Inner })));
 
 const Entries = boardPlugin.table("entries", {
 	version: 1,
