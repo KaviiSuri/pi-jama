@@ -94,10 +94,17 @@ const innerV2Fields = {
 	saved: opt(nullable(obj({ branch: str(), tip: str() }))),
 };
 const InnerV2 = obj(innerV2Fields);
-const Inner = obj({
+const innerV3Fields = {
 	...innerV2Fields,
 	/** Pinned before setup or agent work. Older assignments have no trustworthy baseline. */
 	startTip: opt(str()),
+};
+const InnerV3 = obj(innerV3Fields);
+const Inner = obj({
+	...innerV3Fields,
+	// Private promotion journal. Neither the recovery name nor the handoff body is board-readable.
+	reservation: opt(nullable(str())),
+	activation: opt(nullable(obj({ id: str(), text: str() }))),
 });
 type Inner = Static<typeof Inner>;
 const FIRST_INNER: Inner = {
@@ -208,7 +215,7 @@ const DeskChange = obj({
 
 const oneCard = { board: BoardId, card: CardId };
 
-const routeFields = { key: SessionId, mailbox: SessionId, destination: SessionId, last: str() };
+const routeFields = { key: SessionId, mailbox: SessionId, destination: SessionId, pending: bool(), last: str() };
 const Routes = boardPlugin.table("mail-routes", { version: 1, columns: routeFields, key: ["key"] });
 const Events = boardPlugin.table("task-events", {
 	version: 1,
@@ -216,7 +223,7 @@ const Events = boardPlugin.table("task-events", {
 	key: ["id"],
 });
 export const BoardStore = boardPlugin.local("store", {
-	version: 9,
+	version: 10,
 	params: {},
 	members: {
 		route: method(obj({ key: SessionId }), nullable(obj(routeFields))),
@@ -355,9 +362,12 @@ const CardsV4 = evolveTable(CardsV3, (t) =>
 const CardsV5 = evolveTable(CardsV4, (t) =>
 	t.json("body", json(CardV4, { version: 4, migrate: (old) => old as Card })),
 );
-const CardsV6 = evolveTable(CardsV5, (t) => t.json("inner", json(Inner, { version: 3, migrate: (old) => old as Inner })));
-const Cards = evolveTable(CardsV6, (t) => t.json("body", json(Card, { version: 5, migrate: (old) => old as Card })));
+const CardsV6 = evolveTable(CardsV5, (t) =>
+	t.json("inner", json(InnerV3, { version: 3, migrate: (old) => old as Static<typeof InnerV3> })),
+);
+const CardsV7 = evolveTable(CardsV6, (t) => t.json("body", json(Card, { version: 5, migrate: (old) => old as Card })));
 
+const Cards = evolveTable(CardsV7, (t) => t.json("inner", json(Inner, { version: 4, migrate: (old) => old as Inner })));
 const Entries = boardPlugin.table("entries", {
 	version: 1,
 	columns: { board: BoardId, card: str(), id: str(), pending: bool(), entry: json(Entry, { version: 1 }) },
@@ -921,7 +931,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								mailbox: transfer.source,
 								destination: body.session,
 								last: transfer.last ?? "",
+								pending: true,
 							});
+					}
+					if (row.inner.activation && !next.inner.activation && body.session && body.predecessor) {
+						for (const key of [body.predecessor, body.session]) tx.update(routes, { key }, { pending: false });
 					}
 					const change = ticketChange(row, { body, inner: next.inner }, added);
 					if (change) await emit(tx, board, change.data, body, row.body, change.direct, change.supplement);

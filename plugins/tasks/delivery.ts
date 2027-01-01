@@ -86,6 +86,7 @@ export function serveDelivery(host: FacetHost<PiRoamPrincipal>) {
 					busy.add(session);
 					void run(async (root) => {
 						const route = await boards.route({ key: session }, root);
+						if (route?.pending) return;
 						if (route?.last === id) {
 							await store.delivered({ id }, root);
 							return;

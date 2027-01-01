@@ -15,6 +15,8 @@ import {
 	type WorkspaceId,
 	WorkspaceId as WorkspaceIdSchema,
 } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import { chord, type ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
@@ -22,6 +24,7 @@ import {
 	MAKER_NOTE,
 	makeAsAgents,
 	type SessionObjects,
+	topLevel,
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { checkArtifact } from "../../inbox/check-artifact.ts";
@@ -39,6 +42,7 @@ import {
 	IMAGE_TYPES,
 	NewCard,
 } from "../contract.ts";
+import { address, endpoint } from "../shared/address.ts";
 import {
 	type Board,
 	board,
@@ -330,17 +334,12 @@ export function followUp() {
 		execute: async ({ board, card, ...input }, _api, context) =>
 			answered({
 				card: await chord(async (ctx) => {
-					const { target } = await ownWork(board, card, ctx, _api, true);
-					return target.followUp({ card, ...input }, ctx);
+					const { conversation, target } = await ownWork(board, card, ctx, _api, true);
+					return target.followUp({ conversation, card, ...input }, ctx);
 				}, context),
 			}),
 	});
 }
-
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
-import { topLevel } from "@earendil-works/pi-roam/v1/worker/harness";
-import { address } from "../shared/address.ts";
 
 const reportTarget = { board: opt(BoardId), card: opt(CardId) };
 
@@ -375,7 +374,7 @@ async function ownWork(
 	if (matches.length !== 1)
 		throw new Error("No unique assignment for this session. Supply board and card from the assignment.");
 	const match = matches[0]!;
-	return { ...match, target: await work(match.id, ctx) };
+	return { ...match, conversation: endpoint(owner).conversation, target: await work(match.id, ctx) };
 }
 
 export function waitFor() {
@@ -386,8 +385,8 @@ export function waitFor() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, ...input }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
-				await target.waitFor({ card, ...input }, ctx);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
+				await target.waitFor({ conversation, card, ...input }, ctx);
 			}, context);
 			return answered({});
 		},
@@ -402,8 +401,8 @@ export function progress() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, text }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
-				await target.progress({ card, text }, ctx);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
+				await target.progress({ conversation, card, text }, ctx);
 			}, context);
 			return answered({});
 		},
@@ -431,14 +430,14 @@ export function ready() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, changed, tests, summary, screenshots }, api, context) => {
 			await chord(async (ctx) => {
-				const { target, card, id } = await ownWork(board, which, ctx, api);
-				await target.checkReady({ card }, ctx);
+				const { conversation, target, card, id } = await ownWork(board, which, ctx, api);
+				await target.checkReady({ conversation, card }, ctx);
 				const files: FileId[] = [];
 				const upload = (screenshots ?? []).length === 0 ? undefined : (await write(id, ctx)).upload;
 				for (const path of screenshots ?? []) files.push(await uploaded(upload, api.env, path, ctx));
 				const line = (text: string) => text.replace(/\s+/g, " ").trim();
 				await target.ready(
-					{ card, changed: line(changed), tests: line(tests), summary: summary ?? "", files },
+					{ conversation, card, changed: line(changed), tests: line(tests), summary: summary ?? "", files },
 					ctx,
 				);
 			}, context);
@@ -459,9 +458,9 @@ export function ask() {
 			const fault = faultOf(asked);
 			if (fault !== undefined) throw new Error(fault);
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
 				await checkArtifact(asked.artifact, ctx);
-				await target.ask({ card, ask: asked }, ctx);
+				await target.ask({ conversation, card, ask: asked }, ctx);
 			}, context);
 			return answered({});
 		},
@@ -476,8 +475,8 @@ export function block() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, on }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
-				await target.block({ card, on }, ctx);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
+				await target.block({ conversation, card, on }, ctx);
 			}, context);
 			return answered({});
 		},
@@ -492,8 +491,8 @@ export function finish() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, summary }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
-				await target.finish({ card, summary }, ctx);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
+				await target.finish({ conversation, card, summary }, ctx);
 			}, context);
 			return answered({});
 		},
@@ -508,8 +507,8 @@ export function land() {
 		structuredOutputSchema: obj({}),
 		execute: async ({ board, card: which, summary }, _api, context) => {
 			await chord(async (ctx) => {
-				const { target, card } = await ownWork(board, which, ctx, _api);
-				await target.agentLand({ card, summary }, ctx);
+				const { conversation, target, card } = await ownWork(board, which, ctx, _api);
+				await target.agentLand({ conversation, card, summary }, ctx);
 			}, context);
 			return answered({});
 		},

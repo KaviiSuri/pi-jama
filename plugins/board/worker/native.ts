@@ -13,6 +13,7 @@ import {
 	defineExtension,
 	defineTask,
 	hook,
+	InboxDoc,
 	LiveDoc,
 	ToolTask,
 	type WorkerRuntime,
@@ -20,6 +21,7 @@ import {
 import type { OpenHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { boardPlugin } from "../plugin.ts";
 import { address, endpoint } from "../shared/address.ts";
+import { Helpers } from "./helper-state.ts";
 
 // A background owner keeps each native conversation alive beyond the initiating turn.
 // Board delivery replaces the per-message carrier: only one channel reports results.
@@ -34,7 +36,6 @@ const Anchor = defineTask<null, { phase: "done" }, null>({
 	abort: (_, runtime, ctx) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
 });
 
-import { Helpers } from "./helper-state.ts";
 export const nativeExtension = defineExtension({
 	name: boardPlugin.id("native"),
 	tasks: [Anchor],
@@ -120,7 +121,12 @@ export function nativeMethods(
 			const last = await open.durable.commit(async (tx) => {
 				const doc = await tx.doc(Helpers);
 				if (doc.frozen[conversation]) return doc.last[conversation] ?? "";
-				if (!Object.values(doc.created).includes(conversation) || (await tx.doc(LiveDoc, id)).run) return null;
+				if (
+					!Object.values(doc.created).includes(conversation) ||
+					(await tx.doc(LiveDoc, id)).run ||
+					(await tx.doc(InboxDoc, id)).items.length
+				)
+					return null;
 				doc.frozen[conversation] = true;
 				return doc.last[conversation] ?? "";
 			}, ctx);

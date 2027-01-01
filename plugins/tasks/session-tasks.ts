@@ -10,7 +10,6 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { admitPresent, type Root } from "../../lib/option-server.ts";
@@ -214,7 +213,7 @@ export function serveSessionTasks(host: FacetHost<PiRoamPrincipal>): void {
 						const task = await find(ref, root);
 						if (!(await readable(task, ctx))) throw no("Cannot read that task.");
 						if (subtask !== -1) cardOf((await open(task, root)).now.cards, subtask);
-						const target = address(session, conversation as ConversationKey | undefined);
+						const target = address(session, conversation);
 						const route = await (await root.get(BoardStore, {})).route({ key: target }, root);
 						if (route && route.destination !== target) throw no("Helper retired");
 						await store.follow({ session: route?.mailbox ?? target, task, subtask, enabled }, root);

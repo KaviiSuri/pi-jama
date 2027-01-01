@@ -514,12 +514,12 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 		"Over to them.",
 		// Told of the offer and the question, together or one after the other.
 		lead(
-			`for (const c of all) { if (c.stage === "review" && c.summary === "weak") await ${NS}send_back({ board, card: c.id, text: "Better" }); if (c.asking) await ${NS}answer({ board, card: c.id, text: "Blue" }); }`,
+			`for (const c of all) { if (c.stage === "review" && c.summary === "weak") await ${NS}send_back({ board, card: c.id, text: "Better" }); }`,
 			offer("good"),
 		),
 		"Dealt with.",
 		lead(
-			`for (const c of all) { if (c.stage === "review" && c.summary === "weak") await ${NS}send_back({ board, card: c.id, text: "Better" }); if (c.asking) await ${NS}answer({ board, card: c.id, text: "Blue" }); }`,
+			`for (const c of all) { if (c.stage === "review" && c.summary === "weak") await ${NS}send_back({ board, card: c.id, text: "Better" }); }`,
 			"",
 		),
 		"Fine.",
@@ -543,8 +543,18 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 			(cards) => cards.length === 2 && cards.every((c) => c.run === "idle" && (c.asking || c.stage === "review")),
 			within("both decisions", ctx),
 		);
-		await asked(ctx, /Red or blue/);
+		const request = await asked(ctx, /Red or blue/);
 		await asked(ctx, /weak/);
+		const [question] = (await until(read.cards, () => true, ctx)).filter((c) => c.asking);
+		await (await t.client({ kind: "worker", session }, context)).root(async (root) => {
+			const ref = await root.get(BoardKind.contract, { workspace: session, thing: board });
+			await assert.rejects(
+				withTicks(ref, "work")!.answer({ card: question!.id, text: "Red" }, root),
+				/Only a person/,
+			);
+		}, context);
+		assert.equal((await asked(ctx, /Red or blue/)).request, request.request);
+		await answer(request, { again: false, text: "Blue" }, ctx);
 		await write.tell({ id: "judge", text: "Please check both now" }, ctx);
 	});
 	const [plainCard, asks] = await as(owner, async (ctx) =>
@@ -560,7 +570,7 @@ await ${NS}run({ board, title: "Both", goal: "Two files", cards: made });`,
 		const [run] = await until(read.runs, (now) => now.length === 1, within("the run", ctx));
 		assert.equal(run!.state, "active");
 		const { entries } = await read.card({ card: asks!.id }, ctx);
-		assert.ok(entries.some((each) => each.text === "Blue" && each.author.kind === "agent"));
+		assert.ok(entries.some((each) => each.text === "Blue" && each.author.kind === "person"));
 		await asked(ctx, /good/);
 		await manage.land({ card: plainCard!.id, review: plainCard!.review!.id }, ctx);
 	});

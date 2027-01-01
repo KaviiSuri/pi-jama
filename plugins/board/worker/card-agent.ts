@@ -34,9 +34,14 @@ const MODEL_LOOK_MS = 100;
  * Waits until the session's agent has its model: a session made a moment ago may be ready before its providers' models
  * arrived, and a message placed then fails with `no_model`. One that gets none goes on, so the failure is said.
  */
-async function modelled(open: OpenHarness, settings: SettingsNow, ctx: Context): Promise<void> {
+async function modelled(
+	open: OpenHarness,
+	settings: SettingsNow,
+	ctx: Context,
+	target?: ConversationKey,
+): Promise<void> {
 	if (settings?.known !== true || settings.model === null) return;
-	const conversation = await open.durable.conversation(conversationId(settings.main), ctx);
+	const conversation = await open.durable.conversation(conversationId(target ?? settings.main), ctx);
 	const end = Date.now() + MODEL_MS;
 	while (conversation !== undefined && (await conversation.agent(ctx)).model === undefined && Date.now() < end)
 		await new Promise((resolve) => setTimeout(resolve, MODEL_LOOK_MS));
@@ -67,7 +72,7 @@ export function serveCardAgent(host: FacetHost<PiRoamPrincipal>): void {
 				say: async ({ board: id, author, text, pictures, requestId }, ctx) => {
 					const open = (await until(harness, (value) => value !== undefined, ctx))!;
 					await open.ready(ctx);
-					await modelled(open, settings.value, ctx);
+					await modelled(open, settings.value, ctx, conversation);
 					await open.submit(
 						conversation,
 						{

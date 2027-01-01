@@ -34,7 +34,7 @@ import {
 	waitFor,
 } from "./worker/card-tools.ts";
 import { workMessages } from "./worker/context.ts";
-import { answer, handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
+import { handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
 
 export default defineFacet((host, self) => {
 	serveCardAgent(host);
@@ -45,7 +45,7 @@ export default defineFacet((host, self) => {
 		const owner = (id: Parameters<typeof conversationKey>[0]) => {
 			const now = settings.value;
 			const key = conversationKey(id);
-			return now?.known && now.conversations.get(key)?.name ? address(session, key) : session;
+			return now?.known && now.main === key ? session : address(session, key);
 		};
 		thingHarness(part, BoardKind, (things) => {
 			const boards = things.flatMap((held) => {
@@ -188,7 +188,6 @@ export default defineFacet((host, self) => {
 			land(),
 			run(),
 			sendBack(),
-			answer(),
 			landFor(),
 			handOver(),
 			retry(),
@@ -197,4 +196,4 @@ export default defineFacet((host, self) => {
 	});
 });
 
-const INSTRUCTIONS = `One worker can own the whole checklist. Delegate only independent work when authorized. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;
+const INSTRUCTIONS = `One worker can own the whole checklist. When authorized, delegate independent work on the board, not by spawning helpers yourself. The task lead hosts native helpers unless a separate session was requested. Board questions and reviews go directly to Inbox. Use wait_for for external evidence or a pause, not a review or another question.`;

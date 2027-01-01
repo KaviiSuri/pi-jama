@@ -23,7 +23,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { startOption, startWith } from "../../lib/option.ts";
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
@@ -256,7 +256,7 @@ const Begun = obj({ ...started, alone: bool() });
 
 /** Acts for the session's agents, or for a person in it, on the tasks of its project. */
 export const SessionTasks = tasksPlugin.remote("session-tasks", {
-	version: 2,
+	version: 3,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -269,7 +269,7 @@ export const SessionTasks = tasksPlugin.remote("session-tasks", {
 		read: method(obj(READ), PAGE),
 		edit: method(obj(EDIT)),
 		comment: method(obj(COMMENT)),
-		subscribe: method(obj({ ...SUBSCRIBE, conversation: opt(str()) }), SNAPSHOT),
+		subscribe: method(obj({ ...SUBSCRIBE, conversation: opt(ConversationKey) }), SNAPSHOT),
 		seen: method(obj({ updates: Revisions })),
 		claim: method(obj(CLAIM), CLAIM_RESULT),
 		close: method(obj(CLOSE)),
@@ -294,11 +294,13 @@ export const SWITCHES = [
 export const TaskTools = tasksPlugin.thing("tools", { ...toolSwitches(SWITCHES, "Task tools"), version: 2 });
 
 export const Updates = tasksPlugin.remote("updates", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		deliver: method(obj({ conversation: opt(str()), id: str(), task: WorkspaceId, name: str(), text: str() })),
+		deliver: method(
+			obj({ conversation: opt(ConversationKey), id: str(), task: WorkspaceId, name: str(), text: str() }),
+		),
 	},
 });

@@ -11,7 +11,7 @@ import {
 	type Reference,
 	until,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { chord, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
@@ -92,7 +92,7 @@ export default defineFacet((host, self) => {
 					} as const;
 					if (!conversation) await open.submit(undefined, input, ctx);
 					else {
-						const key = conversation as ConversationKey;
+						const key = conversation;
 						const child = await open.durable.conversation(conversationId(key), ctx);
 						if (!child) throw Error("No such helper");
 						await child.commit(async (tx) => {

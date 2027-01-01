@@ -29,7 +29,7 @@ import {
 	viewer,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { Artifact, AskInput, AskInputV1 } from "../inbox/contract.ts";
 import { messages } from "./messages.ts";
 import { boardPlugin } from "./plugin.ts";
@@ -216,7 +216,6 @@ export const Card = obj({
 				source: SessionId,
 				destination: nullable(SessionId),
 				last: opt(str()),
-				token: str(),
 				error: opt(str()),
 			}),
 		),
@@ -841,10 +840,32 @@ const BoardKindV9 = BoardKindV8.evolve((e) =>
 );
 const BoardKindV10 = BoardKindV9.evolve((e) => e.state("desks", arr(DeskV3)));
 const BoardKindV11 = BoardKindV10.evolve((e) => e.state("desks", arr(Desk)));
+const report = { ...one, conversation: opt(ConversationKey) };
 export const BoardKind = BoardKindV11.evolve((e) =>
 	e
 		.state("cards", arr(Card))
 		.args("start", obj({ ...one, independent: opt(bool()) }))
+		.args("progress", obj({ ...report, text: str({ max: 200 }) }))
+		.args("checkReady", obj(report))
+		.args(
+			"ready",
+			obj({
+				...report,
+				changed: str({ min: 1, max: 160 }),
+				tests: str({ min: 1, max: 120 }),
+				summary: Text,
+				files: opt(Files),
+			}),
+		)
+		.args("finish", obj({ ...report, summary: Text }))
+		.args("block", obj({ ...report, on: Blockers }))
+		.args("agentLand", obj({ ...report, summary: Text }))
+		.args("ask", obj({ ...report, ask: AskInput }))
+		.args("waitFor", obj({ ...report, reason: oneOf("paused", "evidence"), text: str({ min: 1, max: 180 }) }))
+		.args(
+			"followUp",
+			obj({ ...report, title: Title, description: Text, worktree: str({ min: 1 }), branch: str({ min: 1 }) }),
+		)
 		.addMethod("promote", obj({ ...one, source: SessionId }), nul())
 		.changeTick("manage", { gives: ["read", "land", "archive", "setResponsible", "checklist", "promote"] }),
 );

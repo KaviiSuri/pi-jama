@@ -23,7 +23,7 @@ import { endpoint } from "./shared/address.ts";
 export const Picture = obj({ id: str(), name: str(), mime: str() });
 
 export const CardAgent = boardPlugin.remote("card-agent", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session: endpoint(session).session }),
 	admission: obj({}),

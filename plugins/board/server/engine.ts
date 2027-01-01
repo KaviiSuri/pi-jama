@@ -257,6 +257,7 @@ class Engine {
 	/** Pull requests being opened or watched until their checks are through. */
 	readonly #offers = new Set<CardId>();
 	readonly #asking = new Set<CardId>();
+	readonly #promoting = new Set<CardId>();
 	readonly #deliveries = new Map<string, Promise<void>>();
 	readonly #reviews = new Map<string, AbortController>();
 	/** Cards being written by a reaction to a change, so one change reacts once. */
@@ -1745,7 +1746,14 @@ class Engine {
 		if (session === null) return;
 		for (;;) {
 			const facts = await this.#facts([session], root);
-			if ((facts.get(session)?.busy ?? 0) === 0) return;
+			const target = endpoint(session);
+			if (target.conversation) {
+				const live = await (await root.get(SessionControl, { session: target.session })).answer(
+					{ conversation: target.conversation },
+					root,
+				);
+				if (live.state === "idle") return;
+			} else if ((facts.get(session)?.busy ?? 0) === 0) return;
 			await this.#step(store, at, "waiting", root);
 			await sleep(LOOK_MS, root);
 		}
@@ -1897,21 +1905,30 @@ class Engine {
 			store = await root.get(BoardStore, {});
 		const reservation = row.body.promotion;
 		if (!board || !reservation) return;
-		const { source, token } = reservation;
+		const { source } = reservation;
+		const token = row.inner.reservation;
+		if (!token) throw Error("Missing promotion journal");
 		const old = await root.get(CardAgent, { session: source });
 		if (row.body.session !== source) throw Error("Assignment changed");
 		await this.#deliveries.get(row.card);
 		const helper = await this.#agentOf(source, root);
 		if (!helper) throw Error("Helper unavailable");
+		const folder = helper.location?.folder;
+		if (
+			row.body.worktree &&
+			(!folder || !(folder === row.body.worktree || folder.startsWith(`${row.body.worktree}/`)))
+		)
+			throw Error("Restore the assigned checkout to resume promotion.");
 		const frozen = await old.freeze({}, root);
 		if (!frozen) {
 			await changeCard(
 				store,
 				at,
-				({ body }) =>
-					body.promotion?.token === token
+				({ inner }) =>
+					inner.reservation === token
 						? {
 								body: { promotion: null },
+								inner: { reservation: null },
 								entries: [event("Promotion refused: the helper is busy, archived, or restricted.")],
 							}
 						: undefined,
@@ -1929,12 +1946,6 @@ class Engine {
 				(r) => r.conversation === helper.main,
 			);
 			const location = helper.location;
-			if (
-				row.body.worktree &&
-				(!location ||
-					!(location.folder === row.body.worktree || location.folder.startsWith(`${row.body.worktree}/`)))
-			)
-				throw Error("Helper checkout changed");
 			destination = sessionOf(
 				found?.workspace ??
 					(
@@ -1959,30 +1970,32 @@ class Engine {
 			await changeCard(
 				store,
 				at,
-				({ body }) =>
-					body.promotion?.token === token
+				({ inner }) =>
+					inner.reservation === token
 						? { body: { promotion: { ...reservation, destination, last: frozen.last } } }
 						: undefined,
 				root,
 			);
 		}
 		const next = await this.#agentOf(destination, root);
-		if (!next) throw Error("Successor unavailable");
+		if (
+			!next ||
+			next.location?.machine !== helper.location?.machine ||
+			next.location?.folder !== helper.location?.folder
+		)
+			throw Error("Successor checkout mismatch");
+		await this.#privateSession(destination, board, root);
 		const rename = withTicks(await root.get(Workspace, { workspace: destination }), "rename");
 		await rename?.setName({ name: row.body.title.slice(0, 200) }, root);
 		// Idempotent assignment, with the source frozen until the owner and mailbox
 		// route commit together. Never copy raw tool results or the system prompt.
 		const text = `You are the agent for this subtask. Linked successor of ${source}. The board retains the original transcript. Continue in the existing checkout, keeping all edits. Use the board to report.\n${row.body.title}\n${row.inner.description.slice(0, 16000)}\nRecent conversation (context only):\n${frozen.history}`;
-		await (await root.get(CardAgent, { session: destination })).say(
-			{ board: row.board, author: THE_BOARD, text, pictures: [], requestId: `promotion:${token}` },
-			root,
-		);
 		await old.retire({}, root);
-		await changeCard(
+		const switched = await changeCard(
 			store,
 			at,
-			({ body }) =>
-				body.promotion?.token === token && body.session === source
+			({ body, inner }) =>
+				inner.reservation === token && body.session === source
 					? {
 							body: {
 								session: destination,
@@ -1992,29 +2005,78 @@ class Engine {
 								rest: null,
 								run: "busy",
 							},
-							inner: { judged: 0 },
+							inner: { judged: 0, reservation: null, activation: { id: token, text } },
 							entries: [event("Promoted to an independent session. The original helper transcript is linked.")],
 						}
 					: undefined,
 			root,
 		);
-		this.deliver([{ ...at, id: token }]);
+		await this.#activate(switched, board, root);
+	}
+
+	async #privateSession(session: SessionId, board: StoredBoard, root: Root) {
+		const info = await until((await root.get(Workspace, { workspace: session })).info, () => true, root);
+		if (!info.present || !info.private || info.parent !== board.workspace || info.kind !== SessionWorkspace.name)
+			throw Error("Successor must be private in the same task");
+	}
+
+	// The new owner must already be authoritative when its very first tool runs.
+	// A crash after admission replays the same request id and never starts a second turn.
+	async #activate(row: StoredCard, board: StoredBoard, root: Root) {
+		const { activation } = row.inner;
+		const { session } = row.body;
+		if (!activation || !session) return;
+		await this.#privateSession(session, board, root);
+		await (await root.get(CardAgent, { session })).say(
+			{
+				board: row.board,
+				author: THE_BOARD,
+				text: activation.text,
+				pictures: [],
+				requestId: `promotion:${activation.id}`,
+			},
+			root,
+		);
+		const at = keyOf(row);
+		await changeCard(
+			await root.get(BoardStore, {}),
+			at,
+			({ inner }) => (inner.activation?.id === activation.id ? { inner: { activation: null } } : undefined),
+			root,
+		);
+		this.deliver([{ ...at, id: activation.id }]);
 	}
 
 	async #look(root: Root): Promise<void> {
 		await this.#whereabouts(root);
 		for (const row of this.#cards) {
-			if (!row.body.promotion || this.#rests(row.board)) continue;
-			try {
-				await this.#promote(row, root);
-			} catch (error) {
-				const message = String(error).slice(0, 300);
-				this.#once(row, ({ body }) =>
-					body.promotion && body.promotion.error !== message
-						? { body: { promotion: { ...body.promotion, error: message } } }
-						: undefined,
-				);
-			}
+			const board = this.#boards.get(row.board);
+			if (
+				!board ||
+				this.#rests(row.board) ||
+				(!row.body.promotion && !row.inner.activation) ||
+				this.#promoting.has(row.card)
+			)
+				continue;
+			// A disconnected worker must not stall other cards, reviews or retries.
+			this.#promoting.add(row.card);
+			void this.#asServer(
+				(ctx) => (row.inner.activation ? this.#activate(row, board, ctx) : this.#promote(row, ctx)),
+				this.#life,
+			)
+				.catch((error: unknown) => {
+					if (row.inner.activation) {
+						this.#report("resuming promotion", error);
+						return;
+					}
+					const message = String(error).slice(0, 300);
+					this.#once(row, ({ body }) =>
+						body.promotion && body.promotion.error !== message
+							? { body: { promotion: { ...body.promotion, error: message } } }
+							: undefined,
+					);
+				})
+				.finally(() => this.#promoting.delete(row.card));
 		}
 		this.#askPeople();
 		this.#count();
@@ -2028,7 +2090,7 @@ class Engine {
 		);
 		for (const row of rows) {
 			const now = facts.get(row.body.session!);
-			if (now === undefined || row.body.promotion) continue;
+			if (now === undefined || row.body.promotion || row.inner.activation) continue;
 			if (this.#away.has(this.#boards.get(row.board)?.workspace ?? ("" as WorkspaceId))) continue;
 			// Asked before it began: only a person's answer moves it on, whatever its chat does meanwhile.
 			if (this.#desks().some((desk) => desk.card === row.card && desk.body.carry === "ask")) continue;
@@ -2162,7 +2224,7 @@ class Engine {
 			const [next] = pending;
 			if (next === undefined) return;
 			const row = await store.card(at, root);
-			if (row?.body.promotion) return;
+			if (row?.body.promotion || row?.inner.activation) return;
 			const session = row?.body.session ?? null;
 			if (row === null || session === null) {
 				// Before the start: part of the assignment.
