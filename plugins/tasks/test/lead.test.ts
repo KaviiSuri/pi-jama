@@ -74,7 +74,8 @@ it("puts decisions ahead of backlog and signals omissions", () => {
 });
 
 it("separates discussion before start from an explicitly delegated assignment", () => {
-	assert.match(chatSection("Plan"), /Answer questions.*authorization.*start once.*queued.*Don't edit/);
+	assert.match(chatSection("Plan"), /hasn't started/);
+	assert.doesNotMatch(chatSection("Plan") + leadBrief([]), /Don't edit|not edit|end the turn|start once/);
 	const delegated = startWords([{ by: "person", at: epochNow(), text: "Reuse the writer" }]);
 	assert.match(delegated, /Use existing subtasks/);
 	assert.match(delegated, /Reuse the writer/);

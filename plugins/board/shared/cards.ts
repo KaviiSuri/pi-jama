@@ -17,6 +17,11 @@ export function excerptOf(description: string): string {
 /** The desk of a board's lead, beside those of its cards. */
 export const LEAD = "lead";
 
+/** Agent traffic is not a person resuming an interrupted job. */
+export function stopped(card: Card): boolean {
+	return card.run === "stopped" || card.problem?.kind === "stopped" || card.problem?.text === "Stopped.";
+}
+
 /** Whether a card was given up. */
 export function isAbandoned(card: Pick<Card, "status">): boolean {
 	return card.status === ABANDONED;

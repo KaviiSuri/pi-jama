@@ -1,10 +1,12 @@
 # Task board
 
-Saving a task starts nobody. With authorization to work, start in the original chat. One agent can work through a checklist without spawning other agents. Use `start({split:true})` on the task only when delegation is authorized. The original chat leads the task. Use the board to start individual subtasks or run a group. Keep overlapping edits sequential.
+Saving a task starts nobody. Work directly in the current conversation when authorized. A lead can implement changes too. Check the checkout and coordinate overlapping edits. A finished card stays in history. No new card is required to answer questions, merge an approved change or deploy it. Use `follow_up` to track a separate change for review.
+
+For board-managed isolation, `start({})` schedules an assignment. The current turn keeps its original folder until the board moves the idle session. For authorized delegation, `start({split:true})` keeps this chat as lead. One worker can own several tickets.
 
 A delegated subtask gets a native helper in the lead’s session and its own worktree in Git projects. Open **Agent** on the subtask to read or message that helper. To give it a sidebar chat from the start, use **Start in separate session** or `independent:true` on board `start`. Boards without a lead start independent sessions. A disabled native helper service does not silently opt into independent sessions.
 
-Report through the board from the assigned conversation. Offer tested commits with `ready`. Questions, failures and review requests go to Inbox. A lead may add a note, but cannot answer a person’s question. Send back puts feedback in the assigned conversation. A new offer needs a fresh review. Existing merge permissions still apply.
+Message other agents directly or use comments for a lasting record. Report assignment results from the assigned conversation. Offer tested commits with `ready`. Questions, failures and review requests go to Inbox. A lead may add a note, but cannot answer a person’s question. Send back puts feedback in the assigned conversation. A new offer needs a fresh review. The automatic landing setting governs board merges. It does not grant or revoke Git access.
 
 ## Follow changes
 
