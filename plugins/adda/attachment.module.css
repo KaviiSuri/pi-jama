@@ -1,0 +1,13 @@
+.file {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-2, 8px);
+	margin-block: var(--semantic-dimension-space-1, 4px);
+}
+.file bdi {
+	overflow-wrap: anywhere;
+}
+.file small {
+	color: var(--semantic-color-text-secondary);
+}
