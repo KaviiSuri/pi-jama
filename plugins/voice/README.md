@@ -242,7 +242,10 @@ of depending on this plugin; where this plugin isn't there, there is no door.
   (`VoiceMode` on the session's worker, for those with Send) lives with their page's hold of it, so a page closed or a
   lost Send turns it off. It asks for short plain spoken sentences, an announcement before tools, and long work
   handed to a subagent (talking over the agent stops its run). It also asks for answers in the voice's language when
-  that isn't English.
+  that isn't English. Voice sends one additional flag: whether this conversation's pane is shown in a visible,
+  focused window. On the next turn, assume screen-free if any listener lacks this signal. Explicit attention cues
+  take priority. Both modes retain useful visual cards in chat; speech skips their fenced markup. Dictate does not
+  set the Voice prompt.
 - **The pipeline** is p2's voice plugin (`voice/`: the engine, pibot's barge-in detector, playback, interruption by
   words, transcripts waiting for the link, Markdown to speech), ported by way of the game lab's copy. Added here: the
   audio unlocked in the starting tap, the wake lock taken again when the page comes back, and microphone errors in

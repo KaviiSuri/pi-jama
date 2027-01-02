@@ -26,6 +26,14 @@ async function poll(check: () => boolean | Promise<boolean>, what = "condition")
 }
 
 describe("voice speech text", () => {
+	it("keeps both visual formats silent even when streamed character by character", () => {
+		const chunker = new SpeechChunker();
+		const text =
+			'B costs less.\n```ui\nText("Hidden. Here.")\n```\n```genui\n{"title":"Hidden. Here."}\n```\nSee chat.';
+		const said: string[] = [];
+		for (let end = 1; end <= text.length; end++) said.push(...chunker.push(text.slice(0, end), end === text.length));
+		assert.deepEqual(said, ["B costs less.", "See chat."]);
+	});
 	it("reads streaming Markdown sentence by sentence, without code blocks, tables or syntax", () => {
 		const chunker = new SpeechChunker();
 		const text =

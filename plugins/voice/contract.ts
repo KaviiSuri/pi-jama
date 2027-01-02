@@ -345,7 +345,7 @@ export const VoiceMode = voicePlugin.remote("mode", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	state: { on: bool() },
-	methods: { set: method(obj({ on: bool(), language: opt(Language) })) },
+	methods: { set: method(obj({ on: bool(), language: opt(Language), visible: opt(bool()) })) },
 	ticks: {
 		read: { gives: ["on"] },
 		send: { gives: ["on", "set"] },

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Install the Pi-only skill without replacing a personal copy.
+set -euo pipefail
+src="$(cd "$(dirname "$0")/../config/skills/inline-vis" && pwd -P)"
+dst="$HOME/.config/pi/skills/inline-vis"
+mkdir -p "$(dirname "$dst")"
+if [[ -e "$dst" || -L "$dst" ]]; then
+  [[ "$dst" -ef "$src" ]] || echo "Keeping existing skill at $dst" >&2
+else
+  ln -s "$src" "$dst"
+fi

@@ -226,6 +226,20 @@ describe("the downloads", () => {
 });
 
 describe("the prompt section", () => {
+	it("keeps visuals for both attention states and falls back if any listener cannot see", () => {
+		setVoice("9", "ann", true, "de", true);
+		assert.match(voiceSection("9") ?? "", /visible and focused/);
+		setVoice("9", "leo", true);
+		assert.match(voiceSection("9") ?? "", /Assume screen-free/);
+		setVoice("9", "ann", true, "de", false);
+		assert.equal(voiceSection("9"), VOICE_PROMPT);
+		setVoice("9", "leo", false);
+		assert.match(voiceSection("9") ?? "", /Assume screen-free.*Speak German/);
+		setVoice("9", "ann", true, "de", true);
+		assert.match(voiceSection("9") ?? "", /visible and focused.*Speak German/);
+		setVoice("9", "ann", false);
+		assert.equal(voiceSection("9"), undefined);
+	});
 	it("is on while anyone's voice mode is on in the conversation, in the language of the last to switch on", () => {
 		assert.equal(voiceSection("7"), undefined);
 		setVoice("7", "person:ann", true, "en");

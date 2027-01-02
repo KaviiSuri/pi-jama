@@ -14,6 +14,7 @@ mise trust -q mise.toml; mise install -q; mise exec -- npm install --silent --no
 echo "2/4 Outside plugins"
 bin/vendor
 oddship="$(bin/oddship)"
+bin/inline-vis
 # SuperDAO Automations has its own locked dependencies. Install only that folder.
 t3="$PWD/local/t3"
 revision=908adc502d54bd1f9b00f56f9bd892443086f837

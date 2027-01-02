@@ -80,12 +80,23 @@ type Room = {
 	readonly session: SessionId;
 	readonly conversation: ConversationKey;
 	views: number;
+	shown?: number;
 	engine?: VoiceEngine;
 	ready?: boolean;
 	send?: boolean;
 };
 
 let nextBindingId = 0;
+function watchFocus(notify: () => void) {
+	const controller = new AbortController();
+	const { signal } = controller;
+	window.addEventListener("focus", notify, { signal });
+	window.addEventListener("blur", notify, { signal });
+	document.addEventListener("visibilitychange", notify, { signal });
+	return () => controller.abort();
+}
+const ignoreFocus = () => () => {};
+
 const rooms = new Map<string, Room>();
 function activeRoom() {
 	for (const room of rooms.values()) if (room.engine?.running) return room;
@@ -151,6 +162,17 @@ export function VoiceStatus({ where }: ComposerButtonProps) {
 			live.changed();
 		};
 	}, [session, conversation]);
+	useLayoutEffect(() => {
+		if (!shown || !session || !conversation) return;
+		const room = rooms.get(`${session}#${conversation}`);
+		if (!room) return;
+		room.shown = (room.shown ?? 0) + 1;
+		live.changed();
+		return () => {
+			room.shown = (room.shown ?? 1) - 1;
+			live.changed();
+		};
+	}, [shown, session, conversation]);
 	const service = useHeld(VoiceService, NO_PARAMS, STATUS_READ);
 	const setup = service.kind === "ready" ? service.held.data.setup : undefined;
 	const setupText = useSetupText()(setup);
@@ -1064,18 +1086,23 @@ function useVoiceEngine({
 	// The worker's switch follows the engine: on while it runs (set again for a new object: a worker that started
 	// again forgot it), off when it stops; its language, the voice's.
 	const running = engine.running && engine.speaks;
+	const shown = useSyncExternalStore(live.subscribe, () => !!rooms.get(key)?.shown);
+	const visible = useSyncExternalStore(
+		running && shown ? watchFocus : ignoreFocus,
+		() => running && shown && document.visibilityState === "visible" && document.hasFocus(),
+	);
 	const language = running ? resolved(voices, choice, speaking).language : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;
 		if (!running && !wasOn.has(mode)) return;
 		if (running) wasOn.add(mode);
 		else wasOn.delete(mode);
-		void switchRun((ctx) => mode.set({ on: running, ...(language === undefined ? {} : { language }) }, ctx)).then(
-			(done) => {
-				if (done.kind === "failed") reportError("badlogic.voice: voice mode's switch", done.error);
-			},
-		);
-	}, [mode, running, language, switchRun]);
+		void switchRun((ctx) =>
+			mode.set({ on: running, visible, ...(language === undefined ? {} : { language }) }, ctx),
+		).then((done) => {
+			if (done.kind === "failed") reportError("badlogic.voice: voice mode's switch", done.error);
+		});
+	}, [mode, running, language, visible, switchRun]);
 	return {
 		engine,
 		adopt(pending: Moving) {

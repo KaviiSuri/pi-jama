@@ -39,27 +39,32 @@ import {
 import { voicePlugin } from "./plugin.ts";
 
 /** What the section asks of the agent while voice mode is on (English: prompts are never translated). */
-export const VOICE_PROMPT = [
+const spoken = [
 	"The person is talking to you by voice: their messages are transcribed speech (expect recognition errors; read them",
-	"charitably), and your text replies are read aloud sentence by sentence. Reply in short, plain spoken sentences: no",
-	"Markdown, headings, lists, tables, code blocks, URLs or long file paths; say what matters and offer details on",
-	"request.",
+	"charitably). Speak in short plain sentences. No headings, lists, tables, code, URLs or long paths in spoken prose.",
+	"Keep useful visual evidence in chat even when screen-free. Put validated ui or genui fences at top level after",
+	"your spoken answer; they stay silent. Never read markup aloud or require looking or tapping. Mention where to find",
+	"the visual later. Follow explicit attention cues over focus until the person says otherwise (e.g. driving = screen-free).",
 	"When they pause, what they say may reach you as two or three messages in a row: read those as one.",
-	"When you are about to use tools, first say in one short sentence what you are about to do: the person cannot see",
-	"your screen, and silence while you work is confusing. A direct answer needs no announcement.",
+	"When you are about to use tools, first say in one short sentence what you are about to do: silence while you work is confusing. A direct answer needs no announcement.",
 	"Stay responsive: when the person talks over you, your run is stopped. Hand anything that takes more than a few",
 	"seconds (coding, commands, research, multi-step work) to a subagent with your subagent tools, if you have them:",
 	"give it a complete brief and do not wait for it, say in one sentence what you handed off, and end your turn. Do",
 	"quick lookups yourself. When the subagent reports, tell the person the outcome briefly.",
 ].join(" ");
 
+export const VOICE_PROMPT = `${spoken} Assume screen-free: explain enough to decide by ear, including the key downside.`;
+const handsFree = `${spoken} The chat appears visible and focused. Keep the spoken conclusion and key trade-off brief; leave detail in the visual.`;
+
+type Listener = { language?: string; visible: boolean };
+
 /** Whose voice mode is on, per conversation of this worker (by its key): each person's language, if any. */
-const voices = new Map<string, Map<string, string | undefined>>();
+const voices = new Map<string, Map<string, Listener>>();
 
 /** Sets `person`'s voice mode in `conversation`. */
-export function setVoice(conversation: string, person: string, on: boolean, language?: string): void {
-	const people = voices.get(conversation) ?? new Map<string, string | undefined>();
-	if (on) people.set(person, language);
+export function setVoice(conversation: string, person: string, on: boolean, language?: string, visible = false): void {
+	const people = voices.get(conversation) ?? new Map<string, Listener>();
+	if (on) people.set(person, { language, visible });
 	else people.delete(person);
 	if (people.size > 0) voices.set(conversation, people);
 	else voices.delete(conversation);
@@ -75,10 +80,11 @@ export function languageName(language: string): string {
 }
 
 /** The section's text: the spoken style, and the language to answer in when someone chose one other than English. */
-export function voicePrompt(language: string | undefined): string {
-	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return VOICE_PROMPT;
+export function voicePrompt(language: string | undefined, visible = false): string {
+	const prompt = visible ? handsFree : VOICE_PROMPT;
+	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return prompt;
 	const name = languageName(language);
-	return `${VOICE_PROMPT} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
+	return `${prompt} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
 }
 
 /** The section of `conversation` (Durable's id as text): on while anyone's voice mode is on there. */
@@ -86,8 +92,11 @@ export function voiceSection(conversation: string): string | undefined {
 	const people = voices.get(conversation);
 	if (people === undefined) return undefined;
 	// The language of whoever switched on last.
-	const languages = [...people.values()];
-	return voicePrompt(languages.at(-1));
+	const listeners = [...people.values()];
+	return voicePrompt(
+		listeners.at(-1)?.language,
+		listeners.every((listener) => listener.visible),
+	);
 }
 
 /** The always-installed extension giving every conversation the `voice` section. */
@@ -216,8 +225,8 @@ export default defineFacet((host, self) => {
 			);
 			return {
 				on: () => self.derive([on], ([value]) => value),
-				set: async ({ on: next, language }) => {
-					setVoice(conversation, person, next, language);
+				set: async ({ on: next, language, visible }) => {
+					setVoice(conversation, person, next, language, visible);
 					on.set(next);
 					return null;
 				},
