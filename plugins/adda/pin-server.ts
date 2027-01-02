@@ -12,11 +12,11 @@ import {
 	int,
 	invalid,
 	method,
+	type NamedQuery,
 	obj,
 	type PiRoamPrincipal,
 	queries,
 	query,
-	type Reference,
 	type Self,
 	type StoreSelf,
 	ThingId,
@@ -25,7 +25,6 @@ import {
 import { givesTo, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, Log } from "./contract.ts";
 import { Pin, Pins, Preview, pinLimit, type SetPin } from "./pins.ts";
-import type { History } from "./server.ts";
 
 // History owns the pin references and the messages in the same transaction.
 // Names and excerpts are read from the originals only when the sheet opens.
@@ -90,13 +89,16 @@ export function pinStore(
 		},
 	};
 }
-export function servePins(
-	host: FacetHost<PiRoamPrincipal>,
-	history: (self: Self<PiRoamPrincipal>) => Pick<Reference<typeof History>, "pins" | "setPin" | "pinPreviews">,
-) {
+type Room = { thing: ThingId };
+type PinHistory = {
+	pins: { inChannel: NamedQuery<{ root: number }, Room> };
+	setPin: (args: Room & SetPin, c: Context) => Promise<null>;
+	pinPreviews: (args: Room, c: Context) => Promise<Preview[]>;
+};
+export function servePins(host: FacetHost<PiRoamPrincipal>, history: (self: Self<PiRoamPrincipal>) => PinHistory) {
 	host.serve(
 		Pins,
-		(_, __, { thing }, self) => {
+		(_params, _principal, { thing }, self) => {
 			const source = history(self);
 			const items = self.liveQuery(source.pins.inChannel, { thing }, { first: pinLimit });
 			return {

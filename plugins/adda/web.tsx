@@ -36,6 +36,7 @@ import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { type MessageWindow, messageRoute, seek, type WindowReader } from "./message-route.ts";
+import { PinAction, PinScope, PinsButton } from "./pin-view.tsx";
 import { Online } from "./presence-view.tsx";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
 import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./reading.tsx";
@@ -145,7 +146,7 @@ function Room({
 	const [sharing, share] = useState(false);
 	const canShare = !compact && !direct && place.kind === "ready" && place.held.can.share;
 	return (
-		<>
+		<PinScope workspace={!direct && log.kind === "ready" && log.held.can.read ? workspace : undefined}>
 			<header>
 				<IconButton
 					hierarchy="tertiary"
@@ -159,6 +160,7 @@ function Room({
 					{direct ? "@" : "#"} {name}
 				</h1>
 				{!direct && log.kind === "ready" && log.held.can.read && <Online workspace={workspace} />}
+				<PinsButton />
 				{canShare && (
 					<Button hierarchy="tertiary" iconStart={<GroupIcon />} onClick={() => share(true)}>
 						Share
@@ -209,7 +211,7 @@ function Room({
 			) : log.kind === "loading" && (!row ? list.kind === "loading" : true) ? null : (
 				<NotAvailable />
 			)}
-		</>
+		</PinScope>
 	);
 }
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
@@ -406,6 +408,7 @@ function Timeline({
 											{notices.some((n) => n.root === p.id && n.reply > 0) ? " · Unread" : ""}
 										</button>
 									)}
+									<PinAction root={p.id} />
 								</Message>
 							</Fragment>
 						))}

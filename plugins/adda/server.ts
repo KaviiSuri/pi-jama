@@ -58,7 +58,7 @@ const mentionColumn = opt(json(Mentions, { version: 1 }));
 const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
-export const History = adda.local("history", {
+const History = adda.local("history", {
 	version: 2,
 	params: {},
 	members: {
