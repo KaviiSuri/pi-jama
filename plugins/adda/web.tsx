@@ -29,6 +29,7 @@ import { DM } from "./dm.ts";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
+import { type MessageWindow, messageRoute, seek, type WindowReader } from "./message-route.ts";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
 import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./reading.tsx";
 import { Spaces } from "./spaces.tsx";
@@ -38,7 +39,13 @@ import type { Address } from "./unread.ts";
 export default defineFacet((_, self) => {
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
-	appView(self, { id: app, title: messages.message("app"), icon: ChatBubbleIcon, component: Adda });
+	appView(self, {
+		id: app,
+		title: messages.message("app"),
+		icon: ChatBubbleIcon,
+		component: Adda,
+		route: messageRoute,
+	});
 	workspacePage(self, DM, { title: messages.message("dm"), icon: ChatBubbleIcon, face: { share: false, manage: [] } });
 	workspacePage(self, Space, { title: messages.message("space"), icon: ChatBubbleIcon });
 	workspacePage(self, Channel, { title: messages.message("channel"), icon: ChatBubbleIcon });
@@ -49,19 +56,22 @@ export default defineFacet((_, self) => {
 		face: { share: false, manage: [] },
 	});
 });
-function Adda({ path }: AppProps) {
+function Adda({ path, route }: AppProps<Address | null>) {
 	const me = useMe();
 	if (!me) return null;
 	if (me.kind !== "person") return <NotAvailable />;
 	const target = path.at(-1)?.workspace;
 	return (
 		<Spaces
-			key={`${me.person}:${target}`}
+			key={`${me.person}:${target}:${route.value?.root}:${route.value?.reply}`}
+			linked={!!route.value}
 			storageKey={`kavii.adda:${me.person}`}
 			target={target}
 			room={(channel, open) => (
 				<Room
 					key={channel.workspace}
+					address={channel.workspace === target ? route.value : null}
+					live={() => route.replace(null)}
 					workspace={channel.workspace}
 					direct={!!channel.direct}
 					name={channel.name}
@@ -72,11 +82,15 @@ function Adda({ path }: AppProps) {
 	);
 }
 function Room({
+	address,
+	live,
 	workspace,
 	name,
 	open,
 	direct,
 }: {
+	address: Address | null;
+	live: () => void;
 	direct: boolean;
 	workspace: WorkspaceId;
 	name: string;
@@ -133,7 +147,9 @@ function Room({
 								seen: log.held.can.read.seen,
 							}}
 						>
-							<Timeline
+							<Destination
+								address={address}
+								live={live}
 								latest={log.held.data.latest}
 								recent={log.held.data.recent}
 								thread={log.held.can.read.thread}
@@ -153,6 +169,45 @@ function Room({
 }
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+type TimelineProps = WindowReader & {
+	latest: readonly Post[];
+	recent: readonly Reply[];
+	reply: ThreadProps["reply"];
+	send: Send | undefined;
+	name: string;
+};
+function Destination({ address, live, ...props }: TimelineProps & { address: Address | null; live: () => void }) {
+	const [page, set] = useState<MessageWindow | null>();
+	const { overlap, error } = useAction();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: parent is keyed by workspace and message address.
+	useLayoutEffect(() => {
+		if (address)
+			void overlap((c) => seek(props, address, c)).then((r) => {
+				if (r.kind === "done") set(r.value);
+			});
+	}, []);
+	if (!address) return <Timeline {...props} />;
+	return (
+		<>
+			<Button hierarchy="secondary" onClick={live}>
+				Go to latest messages
+			</Button>
+			<ErrorLine text={error} />
+			{page === null ? (
+				<NotAvailable />
+			) : page ? (
+				<Timeline
+					{...props}
+					send={undefined}
+					reply={undefined}
+					latest={page.posts}
+					recent={page.replies}
+					linked={page}
+				/>
+			) : null}
+		</>
+	);
+}
 function Timeline({
 	latest,
 	recent,
@@ -161,16 +216,9 @@ function Timeline({
 	older,
 	send,
 	name,
-}: {
-	latest: readonly Post[];
-	recent: readonly Reply[];
-	thread: ThreadProps["thread"];
-	reply: ThreadProps["reply"];
-	older: (args: { before: number }, ctx: Context) => Promise<readonly Post[]>;
-	send: Send | undefined;
-	name: string;
-}) {
-	const [selected, select] = useState<Post>();
+	linked,
+}: TimelineProps & { linked?: MessageWindow }) {
+	const [selected, select] = useState<Post | undefined>(linked?.replies.length ? linked.post : undefined);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const feed = useRef<HTMLDivElement>(null);
 	const bottom = useRef(true);
@@ -186,7 +234,7 @@ function Timeline({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: snapshot the loaded range only when the reply window jumps.
 	useLayoutEffect(() => {
 		windowReplies.current = recent;
-		if (missedReplies(last.current, recent)) {
+		if (!linked && missedReplies(last.current, recent)) {
 			const first = posts[0]?.id;
 			let before = latest[0]?.id;
 			void refresh.overlap(async (ctx) => {
@@ -203,7 +251,7 @@ function Timeline({
 	const jumpLoad = useAction();
 	const destination = useRef<Address | null>(null);
 	const [resume, setResume] = useState<Address>();
-	const error = useReadVisible(feed, posts, jumpLoad.pending);
+	const error = useReadVisible(feed, posts, jumpLoad.pending || !!linked);
 	async function jump(address: Address) {
 		const result = await jumpLoad.run(async (ctx) => {
 			let before = posts[0]?.id;
@@ -272,7 +320,7 @@ function Timeline({
 	return (
 		<div className={t.split}>
 			<div className={t.channel}>
-				<UnreadBar latest={posts.at(-1)?.id ?? 0} pending={jumpLoad.pending} jump={jump} />
+				{!linked && <UnreadBar latest={posts.at(-1)?.id ?? 0} pending={jumpLoad.pending} jump={jump} />}
 				{error}
 				<ErrorLine text={jumpLoad.error} />
 				<div
@@ -301,7 +349,7 @@ function Timeline({
 										<b>{date.format(p.at)}</b>
 									</div>
 								)}
-								<Message p={p}>
+								<Message p={p} marked={linked?.post.id === p.id}>
 									{(send || p.replies > 0) && (
 										<button
 											type="button"
@@ -329,8 +377,9 @@ function Timeline({
 			</div>
 			{root && (
 				<Thread
+					linked={linked?.post.id === root.id && linked.replies.length ? linked.replies : undefined}
 					resume={resume}
-					firstUnread={notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
+					firstUnread={linked ? undefined : notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
 					key={root.id}
 					root={root}
 					thread={thread}
@@ -345,9 +394,14 @@ function Timeline({
 function count(n: number) {
 	return `${n} ${n === 1 ? "reply" : "replies"}`;
 }
-function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode }) {
+function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; children?: React.ReactNode }) {
 	return (
-		<article data-id={p.id} data-post={"root" in p ? p.root : p.id} data-reply={"root" in p ? p.id : 0}>
+		<article
+			aria-current={marked || undefined}
+			data-id={p.id}
+			data-post={"root" in p ? p.root : p.id}
+			data-reply={"root" in p ? p.id : 0}
+		>
 			<span aria-hidden="true" className={s.avatar}>
 				{Array.from(p.name)[0]}
 			</span>
@@ -364,6 +418,7 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 	);
 }
 type ThreadProps = {
+	linked?: readonly Reply[];
 	firstUnread: number | undefined;
 	resume: Address | undefined;
 	root: Post;
@@ -372,13 +427,13 @@ type ThreadProps = {
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
 	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
-function Thread({ resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
+function Thread({ linked, resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
-	const [rows, setRows] = useState<readonly Reply[]>([]);
+	const [rows, setRows] = useState<readonly Reply[]>(linked ?? []);
 	const load = useAction();
-	const [target, setTarget] = useState(firstUnread);
+	const [target, setTarget] = useState(linked?.at(-1)?.id ?? firstUnread);
 	const error = useReadVisible(feed, rows, !!target);
 	const anchor = useRef<{ node: Element; top: number } | null>(null);
 	async function earlier(before: number) {
@@ -413,6 +468,7 @@ function Thread({ resume, firstUnread, root, recent, thread, reply, close }: Thr
 	const last = useRef<number | undefined>(undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: load once on open and resync after missed live replies.
 	useLayoutEffect(() => {
+		if (linked) return;
 		if (last.current === undefined || missedReplies(last.current, recent)) void earlier(Number.MAX_SAFE_INTEGER);
 		last.current = recent.at(-1)?.id ?? 0;
 		setRows((old) =>
@@ -472,7 +528,7 @@ function Thread({ resume, firstUnread, root, recent, thread, reply, close }: Thr
 				<ReactionFeed items={[root, ...rows]}>
 					<Message p={root} />
 					<div className={s.day}>
-						<b>{count(rows.at(-1)?.position ?? root.replies)}</b>
+						<b>{count(Math.max(root.replies, rows.at(-1)?.position ?? 0))}</b>
 					</div>
 					{(load.error || (rows[0]?.position ?? 1) > 1) && (
 						<button
@@ -488,7 +544,7 @@ function Thread({ resume, firstUnread, root, recent, thread, reply, close }: Thr
 					)}
 					<ErrorLine text={load.error} />
 					{rows.map((r) => (
-						<Message key={r.id} p={r} />
+						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id} />
 					))}
 				</ReactionFeed>
 			</div>

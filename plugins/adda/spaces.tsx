@@ -21,6 +21,7 @@ import {
 	NotAvailable,
 	PersonAddIcon,
 	PersonIcon,
+	SearchIcon,
 	SheetFrame,
 	useAction,
 	useHeld,
@@ -35,6 +36,7 @@ import s from "./adda.module.css";
 import { app, Channel, Space } from "./contract.ts";
 import { Direct } from "./dm.ts";
 import { StartDM } from "./dm-picker.tsx";
+import { SearchSheet } from "./search-view.tsx";
 
 const places = { under: PI_WORKSPACE, containers: false, makes: "", activity: false };
 const channelFilter = { ...places, kind: Channel.name };
@@ -57,22 +59,28 @@ function remember(key: string, id: WorkspaceId) {
 	}
 }
 export function Spaces({
+	linked,
 	storageKey,
 	target,
 	room,
 }: {
+	linked: boolean;
 	storageKey: string;
 	target: WorkspaceId | undefined;
 	room: (channel: Place & { direct?: boolean }, open: () => void) => ReactNode;
 }) {
+	const links = useLinks();
 	const direct = useHeld(Direct, {}, ["rooms"]);
 	const [context, setContext] = useState<WorkspaceId>();
 	const [openedDM, setOpenedDM] = useState(false);
 	const spaces = useHeld(RolePlaces, spaceFilter, ["list"]);
 	const channels = useHeld(RolePlaces, channelFilter, ["list"]);
 	const pi = useWorkspace(PI_WORKSPACE, ["makes"]);
-	const [selected, select] = useState(() => (target && target !== PI_WORKSPACE ? target : recall(storageKey)));
+	const [selected, select] = useState(() =>
+		linked || (target && target !== PI_WORKSPACE) ? target : recall(storageKey),
+	);
 	const narrow = useNarrowViewport();
+	const search = useSheet();
 	const drawer = useSheet();
 	const create = useSheet();
 	const [sharing, share] = useState<WorkspaceId>();
@@ -95,7 +103,9 @@ export function Spaces({
 	if (loose.channels.length) groups.set(PI_WORKSPACE, loose);
 	const all = [...groups.values()];
 	const matching = all.find((g) => g.workspace === selected || g.channels.some((c) => c.workspace === selected));
-	const denied = !dm && !matching && (openedDM || (target && target !== PI_WORKSPACE && target === selected));
+	const denied =
+		(linked && !dm && !listed.some((r) => r.workspace === selected)) ||
+		(!dm && !matching && (openedDM || (target && target !== PI_WORKSPACE && target === selected)));
 	const current = matching ?? all.find((g) => g.workspace === context) ?? all.find((g) => g.channels.length) ?? all[0];
 	const channel = dm
 		? { ...dm, direct: true }
@@ -116,6 +126,10 @@ export function Spaces({
 		go(id, true);
 	}
 	function go(id: WorkspaceId, isDM = false) {
+		if (linked) {
+			links.open({ kind: "workspace", workspace: id }, { kind: "app", app });
+			return;
+		}
 		setOpenedDM(isDM);
 		select(id);
 		remember(storageKey, id);
@@ -162,6 +176,18 @@ export function Spaces({
 					</IconButton>
 				)}
 			</div>
+			{(listed.length > 0 || rooms.length > 0) && (
+				<Button
+					hierarchy="tertiary"
+					iconStart={<SearchIcon />}
+					onClick={() => {
+						drawer.close();
+						search.open("search");
+					}}
+				>
+					Search messages
+				</Button>
+			)}
 			{denied && <p className={s.note}>This destination is unavailable. Choose another conversation.</p>}
 			{!current && canCreate && (channel || rooms.length > 0) && (
 				<Button hierarchy="secondary" iconStart={<AddIcon />} onClick={newSpace}>
@@ -264,6 +290,15 @@ export function Spaces({
 						</Drawer.Viewport>
 					</Drawer.Portal>
 				</Drawer.Root>
+			)}
+			{search.isOpen("search") && (
+				<SearchSheet
+					close={search.close}
+					rooms={[
+						...listed.map((r) => ({ workspace: r.workspace, name: `#${r.name}` })),
+						...rooms.map((r) => ({ workspace: r.workspace, name: `@${r.name}` })),
+					]}
+				/>
 			)}
 			{current && sharing === current.workspace && held?.can.share && (
 				<ManageDialog workspace={current.workspace} onClose={() => share(undefined)} />

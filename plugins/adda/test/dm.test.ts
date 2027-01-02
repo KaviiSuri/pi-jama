@@ -19,6 +19,8 @@ import { owner, type PagePerson, person, testServer, within } from "@earendil-wo
 import { Channel, Log, Space } from "../contract.ts";
 import { Direct, DM } from "../dm.ts";
 
+import { Find, firstPage } from "../search.ts";
+
 type Root = Ctx<PiRoamPrincipal>;
 it("one private DM per pair across spaces, races, restart and revocation", { timeout: 20000 }, async (t) => {
 	let server = await testServer({ plugins: [fileURLToPath(new URL("../", import.meta.url))] }, ctx);
@@ -58,6 +60,8 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		assert.equal(rows.length, 1);
 		return idOf(Log, rows[0]!)!;
 	});
+	const find = (c: Root) => c.get(Find, { workspace });
+	const term = { ...firstPage, text: "PRIVATE" };
 	const log = (c: Root) => c.get(Log.contract, { workspace, thing });
 	const target = { kind: "post", id: 1 } as const;
 	const like = { ...target, emoji: "👍", active: true } as const;
@@ -75,11 +79,13 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 	});
 	await run(pat, async (c) => {
 		await assert.rejects(log(c));
+		await assert.rejects(find(c));
 		assert.deepEqual(await until((await c.get(Direct, {})).rooms, () => true, within("no DM", c)), []);
 	});
 	server = await server.restart(ctx);
 	assert.equal(await open(bob, ann, b), workspace);
 	await run(admin, async (c) => {
+		await assert.rejects(find(c));
 		const places = await c.get(RolePlaces, {
 			under: PI_WORKSPACE,
 			kind: DM.name,
@@ -117,6 +123,8 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 	await run(bob, async (c) => {
 		const direct = await c.get(Direct, {});
 		await until(direct.rooms, (r) => r.length === 1, within("listed", c));
+		const search = await find(c);
+		assert.deepEqual((await search.search(term, c)).hits.map((h) => h.excerpt).sort(), [post.text, reply.text]);
 		const ref = await log(c);
 		const held = withTicks(ref, "write")!;
 		await until(held.latest, (r) => r[0]?.text === post.text, within("restart history", c));
@@ -135,6 +143,8 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		await assert.rejects(held.follow({ root: 1, active: true }, c));
 		await assert.rejects(held.seen({ items: [{ root: 1, reply: 0 }] }, c));
 		await assert.rejects(held.reply(reply, c));
+		await assert.rejects(search.search(term, c));
+		await assert.rejects(find(c));
 	});
 	await assert.rejects(open(ann, bob, a));
 	await assert.rejects(open(bob, ann, b));
