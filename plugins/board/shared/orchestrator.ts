@@ -78,7 +78,7 @@ export function orchestratorSection(given: {
 				const card = byId.get(id);
 				return `#${card?.number ?? "?"} ${stateOf(card) || (card?.stage ?? "gone")}`;
 			});
-			return `- “${run.title}”. Goal: ${run.goal}\n  ${states.join(", ")}`;
+			return `- “${run.title}” (run ${run.id}). Goal: ${run.goal}\n  ${states.join(", ")}`;
 		});
 	return `You lead board ${board}.${specSection(goal)}
 

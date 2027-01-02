@@ -707,6 +707,39 @@ it("batches concurrent runs for a busy lead without repeating a shared result", 
 	});
 });
 
+it("lets the lead stop its own run by the id it was given", async () => {
+	await script([
+		turn(`if (mine !== undefined) { await tools.bash({ command: "sleep 60" }); return 1; }
+			const cards = (await ${NS}create({board, cards:[{title:"One", begin:"backlog"},{title:"Two", begin:"backlog", blockedBy:["#1"]}]})).cards;
+			const { run } = await ${NS}run({board, title:"Both", goal:"Both", cards});
+			const wrong = await ${NS}stop_run({board, run:"Both"}).then(() => "accepted a title", String);
+			await ${NS}stop_run({board, run});
+			return wrong;`),
+		"Stopped it.",
+	]);
+	await as(owner, async (ctx) => {
+		const { read, write } = await held(ctx);
+		await write.tell({ id: "one", text: "Try, then stop" }, ctx);
+		const [run] = await until(read.runs, (now) => now[0]?.state === "stopped", within("the stop", ctx));
+		const { session } = await until(read.orchestrator, () => true, ctx);
+		await until(
+			read.cards,
+			(now) => now.length === 2 && now.every((c) => !c.autoStart),
+			within("nothing queued", ctx),
+		);
+		assert.match(await transcript(session!), /No active run has that id/);
+		const section = orchestratorSection({
+			board,
+			guide: "",
+			goal: "",
+			runs: [{ ...run!, state: "active" }],
+			cards: [],
+			waits: false,
+		});
+		assert.ok(section.includes(run!.id), "the lead still knows the id later");
+	});
+});
+
 it("keeps the orchestrator's powers to it, and stops a run where it is", async () => {
 	await script([turn(`if (mine !== undefined) await tools.bash({ command: "sleep 60" }); return 1;`), "Hm."]);
 	const cards = await as(owner, async (ctx) => {
