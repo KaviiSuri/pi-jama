@@ -276,13 +276,16 @@ function count(n: number) {
 	return `${n} ${n === 1 ? "reply" : "replies"}`;
 }
 function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode }) {
+	const author = "bot" in p ? p.bot : p.person;
 	return (
 		<article data-id={p.id}>
-			<span aria-hidden="true" className={s.avatar} data-color={p.person.charCodeAt(p.person.length - 1) % 3}>
+			<span aria-hidden="true" className={s.avatar} data-color={author.charCodeAt(author.length - 1) % 3}>
 				{p.name.slice(0, 1)}
 			</span>
 			<div>
-				<b title={p.person}>{p.name}</b> <time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
+				<b title={author}>{p.name}</b>
+				{"bot" in p && <small> Bot</small>}{" "}
+				<time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>

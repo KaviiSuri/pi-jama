@@ -88,7 +88,7 @@ it("two people share one channel, not a session", { timeout: 20000 }, async (t) 
 		);
 		const recent = await until(held.recent, (rows) => rows.length > 0, within("peer reply", c));
 		assert.deepEqual(
-			recent.map((r) => [r.person, r.root, r.position, r.text]),
+			recent.map((r) => ["person" in r ? r.person : undefined, r.root, r.position, r.text]),
 			[[peer.person, 1, 1, reply.text]],
 		);
 	});

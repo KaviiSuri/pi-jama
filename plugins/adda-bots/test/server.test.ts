@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, Workspace } from "@earendil-works/pi-roam/v1";
+import { Things } from "@earendil-works/pi-roam/v1/server";
+import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, owner, person, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { Channel, Log } from "../../adda/contract.ts";
+import { Direct } from "../../adda/dm.ts";
+import { Bot, BotProfile } from "../../bots/contract.ts";
+import { OwnMemory } from "../../memory/own.ts";
+import { Access } from "../contract.ts";
+
+it("one restricted channel answer", { timeout: 30000 }, async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const repo = join(import.meta.dirname, "../../..");
+	await cp(join(repo, "package.json"), join(dir, "package.json"));
+	for (const plugin of ["bots", "memory", "adda", "adda-bots"])
+		await cp(join(repo, "plugins", plugin), join(dir, "plugins", plugin), { recursive: true });
+	const faux = join(dir, "plugins/faux");
+	await cp(TEST_MODEL_PROVIDER, faux, { recursive: true });
+	for (const path of ["plugin.json", "contract.ts"])
+		await writeFile(
+			join(faux, path),
+			(await readFile(join(faux, path), "utf8"))
+				.replace('"title":', '"version":"1.0.0","requires":["pi.providers","pi.harness"],"title":')
+				.replaceAll("pi.test-model-provider", "fixture.capture"),
+		);
+	const file = join(faux, "worker.ts"),
+		capture = join(dir, "capture");
+	await writeFile(
+		file,
+		`import {appendFileSync} from 'node:fs';\n` +
+			(await readFile(file, "utf8")).replace(
+				"const script =",
+				`appendFileSync(${JSON.stringify(capture)},JSON.stringify(context)+'\\n');const script =`,
+			),
+	);
+	let server = await testServer({ plugins: [dir] }, context);
+	t.after(() => server.close(context));
+	const pi = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), context);
+	const me = await owner(server, context);
+
+	const client = await server.client(me, context);
+	const { bot, channel, thing, root, child, stale } = await client.root(async (c) => {
+		const home = await c.get(Workspace, { workspace: pi });
+		const { thing: provider } = await home.makeThing!(
+			{
+				kind: "fixture.capture.faux" as import("@earendil-works/pi-roam/v1").KindName,
+				name: "Scripted",
+				input: { script: ["Restricted answer"] },
+			},
+			c,
+		);
+		const [row] = (
+			await until(
+				(
+					await c.get(ThingsList, { workspace: pi, kind: SessionDefaultsKind.name, from: "here" })
+				).list,
+				(l) => !!l.rows.length,
+				c,
+			)
+		).rows;
+		const defaults = await c.get(SessionDefaultsKind.contract, {
+			workspace: pi,
+			thing: idOf(SessionDefaultsKind, row!)!,
+		});
+		await defaults.setFields!(
+			{
+				model: {
+					provider: provider as import("@earendil-works/pi-roam/v1/providers").ProviderId,
+					model: ids.model("faux-1"),
+					thinking: "off",
+				},
+				shared: false,
+			},
+			c,
+		);
+		const page = await c.get(OwnMemory, {});
+		assert.equal((await page.add({ file: "About me.md", head: "## Notes", text: "PRIVATE_MEMORY" }, c)).kind, "done");
+		const { workspace: bot } = await home.makeWorkspace!(
+			{
+				kind: Bot.name,
+				name: "Echo",
+				input: { job: "PRIVATE_JOB", appearance: { shape: "round", color: "blue", face: "happy" } },
+			},
+			c,
+		);
+		const profile = await c.get(BotProfile, { workspace: bot });
+		const primary = (await profile.openChat!({}, c)).session!;
+		await writeFile(join(server.home, "Bots", "Echo", "AGENTS.md"), "PRIVATE_FILE");
+		await server.host.root(async (s) => {
+			await (await s.get(Secrets, {})).put(
+				{ thing: provider, value: new TextEncoder().encode("PRIVATE_CREDENTIAL") },
+				s,
+			);
+		}, context);
+		const { workspace: channel } = await home.makeWorkspace!({ kind: Channel.name, name: "general", input: {} }, c);
+		const [logRow] = (
+			await until(
+				(
+					await c.get(ThingsList, { workspace: channel, kind: Log.name, from: "here" })
+				).list,
+				(l) => !!l.rows.length,
+				c,
+			)
+		).rows;
+		const thing = idOf(Log, logRow!)!;
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		const root = await log.send!({ text: "SCOPED_TOPIC", request: "topic" }, c);
+		await log.send!({ text: "PRIVATE_OTHER", request: "other" }, c);
+		const access = await c.get(Access, { bot });
+		const scope = { channel, thing, root };
+		await assert.rejects(access.invoke({ grant: "missing" }, c));
+		await assert.rejects(access.grant({ ...scope, root: 999 }, c));
+		await assert.rejects(access.grant({ ...scope, channel: pi }, c));
+		const revoked = await access.grant(scope, c);
+		await access.revoke(revoked, c);
+		await assert.rejects(access.invoke(revoked, c));
+		const ticket = await access.grant(scope, c);
+		await assert.rejects((await c.get(Access, { bot: pi })).invoke(ticket, c));
+		const id = await access.invoke(ticket, c);
+		const replies = await log.thread!({ root, before: Number.MAX_SAFE_INTEGER }, c);
+		assert.equal(replies[0]?.id, id);
+		assert.equal(replies.length, 1);
+		assert.deepEqual(replies[0], {
+			id,
+			root,
+			name: "Echo",
+			bot,
+			text: "Restricted answer",
+			position: 1,
+			at: replies[0]!.at,
+		});
+		assert.equal(await access.invoke(ticket, c), id);
+		await access.revoke(ticket, c);
+		await assert.rejects(access.invoke(ticket, c));
+		assert.equal((await profile.primary!({}, c)).session, primary);
+		const children = (await c.get(Workspace, { workspace: bot })).children;
+		const child = (await until(children, (v) => v.rows.length === 2, c)).rows.find(
+			(r) => r.workspace !== primary,
+		)!.workspace;
+		const stale = await access.grant(scope, c);
+		return { bot, channel, thing, root, child, stale };
+	}, context);
+	const peer = await person(server, { name: "Ann", in: [channel], role: "participant" }, context);
+	await (await server.client(peer, context)).root(async (c) => {
+		await assert.rejects(c.get(Access, { bot }));
+		await assert.rejects(c.get(Workspace, { workspace: child }));
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
+	}, context);
+	await client.root(async (c) => {
+		const dm = await (await c.get(Direct, {})).open({ scope: channel, peer: peer.person }, c);
+		const rows = (
+			await until(
+				(
+					await c.get(ThingsList, { workspace: dm, kind: Log.name, from: "here" })
+				).list,
+				(v) => !!v.rows.length,
+				c,
+			)
+		).rows;
+		const privateLog = idOf(Log, rows[0]!)!;
+		const dmRoot = await (await c.get(Log.contract, { workspace: dm, thing: privateLog })).send!(
+			{ text: "PRIVATE_DM", request: "dm" },
+			c,
+		);
+		await assert.rejects((await c.get(Access, { bot })).grant({ channel: dm, thing: privateLog, root: dmRoot }, c));
+	}, context);
+	server = await server.restart(context);
+	await (await server.client(me, context)).root(async (c) => {
+		const access = await c.get(Access, { bot });
+		await assert.rejects(access.invoke(stale, c));
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
+		const seen = (await readFile(capture, "utf8")).trim().split("\n");
+		assert.equal(seen.length, 1);
+		assert.doesNotMatch(seen[0]!, /PRIVATE_|codemode|tools/);
+		const request = JSON.parse(seen[0]!);
+		assert.deepEqual(Object.keys(request), ["messages"]);
+		assert.equal(request.messages.length, 1);
+		assert.match(request.messages[0].content[1].text, /SCOPED_TOPIC/);
+	}, context);
+});

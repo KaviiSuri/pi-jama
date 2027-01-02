@@ -17,11 +17,12 @@ import {
 	query,
 	str,
 	ThingId,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
-
 import { logAccess, serveDM } from "./dm-server.ts";
+import { ExternalReplies } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
@@ -42,11 +43,13 @@ const RepliesV1 = adda.table("replies", {
 });
 const mentionColumn = opt(json(Mentions, { version: 1 }));
 const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
-const Replies = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
+const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
+const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
 const History = adda.local("history", {
 	version: 1,
 	params: {},
 	members: {
+		root: method(obj({ thing: ThingId, root: int() }), fields.text),
 		changes: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
 		react: method(obj({ thing: ThingId, person: fields.person, ...reaction })),
 		reactions: method(obj({ thing: ThingId, person: fields.person, targets }), arr(Summary)),
@@ -55,6 +58,7 @@ const History = adda.local("history", {
 			obj({
 				thing: ThingId,
 				root: int(),
+				bot: opt(WorkspaceId),
 				request,
 				person: fields.person,
 				name: fields.name,
@@ -83,8 +87,19 @@ const History = adda.local("history", {
 function post({ id, person, name, text, at, replies, mentions }: Post) {
 	return { id, person, name, text, at, replies, ...(mentions ? { mentions } : {}) };
 }
-function reply({ id, root, person, name, text, at, position, mentions }: Reply) {
-	return { id, root, person, name, text, at, position, ...(mentions ? { mentions } : {}) };
+function reply({
+	id,
+	root,
+	person,
+	name,
+	text,
+	at,
+	position,
+	mentions,
+	bot,
+}: Omit<Post, "replies"> & { root: number; position: number; bot?: WorkspaceId | undefined }): Reply {
+	const common = { id, root, name, text, at, position };
+	return bot ? { ...common, bot } : { ...common, person, ...(mentions ? { mentions } : {}) };
 }
 function recent(thing: ThingId) {
 	return query(Replies)
@@ -98,11 +113,24 @@ function newest(thing: ThingId, before?: number) {
 }
 export default defineFacet((host) => {
 	serveDM(host);
+	host.serve(ExternalReplies, (_, self) => {
+		const history = self.get(History, {});
+		return {
+			root: (args, ctx) => history.root(args, ctx),
+			publish: (args, ctx) => history.reply(args, ctx),
+		};
+	});
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
+			root: ({ thing, root }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(rows, { thing, id: root });
+					if (!row) throw invalid("args", "Unknown message");
+					return row.text;
+				}, ctx),
 			changes: self.queries(
 				store.changes,
 				{
@@ -126,7 +154,7 @@ export default defineFacet((host) => {
 			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),
 			recent: self.queries(
 				replies,
-				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions"] },
+				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
 			reply: (args, ctx) =>
@@ -140,6 +168,7 @@ export default defineFacet((host) => {
 					const previous = (await tx.page(replies, retry, 1)).items[0];
 					if (previous) {
 						if (
+							previous.bot !== args.bot ||
 							previous.root !== root ||
 							previous.text !== args.text ||
 							!sameMentions(previous.mentions, args.mentions)
@@ -233,7 +262,8 @@ export default defineFacet((host) => {
 					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					await checkMentions(args, ctx);
-					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
+					const { root, request, text, mentions } = args;
+					return history.reply({ root, request, text, mentions, thing, ...(await author(ctx)) }, ctx);
 				},
 				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
 				older: ({ before }, ctx) => {
