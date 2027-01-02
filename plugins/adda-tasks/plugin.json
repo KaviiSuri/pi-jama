@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.adda-tasks",
+	"version": "0.1.0",
+	"title": "Adda Tasks",
+	"description": "Link discussions to existing tasks and review summaries before posting.",
+	"requires": ["kavii.adda", "kavii.tasks", "kavii.board"]
+}
