@@ -6,6 +6,8 @@ import {
 	ArrowBackIcon,
 	appView,
 	ChatBubbleIcon,
+	Components,
+	componentOf,
 	ErrorLine,
 	GroupIcon,
 	homePath,
@@ -26,6 +28,8 @@ import s from "./adda.module.css";
 import { AskBot } from "./ask.ts";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
+import { ConversationPanel } from "./contract.web.ts";
+import { ConversationPicker } from "./conversation-panel.tsx";
 import { DM } from "./dm.ts";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
@@ -40,6 +44,7 @@ import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./
 import type { Address } from "./unread.ts";
 export default defineFacet((host, self) => {
 	host.serve(AskBot, { compose: (table) => table[0]?.value });
+	self.contribute(Components, [componentOf(ConversationPanel, Compact)]);
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
 	appView(self, {
@@ -84,7 +89,26 @@ function Adda({ path, route }: AppProps<Address | null>) {
 		/>
 	);
 }
+function Compact() {
+	return (
+		<ConversationPicker
+			room={({ workspace, name, direct }, open) => (
+				<Room
+					key={workspace}
+					workspace={workspace}
+					name={name}
+					direct={direct}
+					open={open}
+					compact
+					address={null}
+					live={() => {}}
+				/>
+			)}
+		/>
+	);
+}
 function Room({
+	compact = false,
 	address,
 	live,
 	workspace,
@@ -92,6 +116,7 @@ function Room({
 	open,
 	direct,
 }: {
+	compact?: boolean;
 	address: Address | null;
 	live: () => void;
 	direct: boolean;
@@ -111,12 +136,17 @@ function Room({
 	]);
 	const place = useWorkspace(workspace, ["info"]);
 	const [sharing, share] = useState(false);
-	const canShare = !direct && place.kind === "ready" && place.held.can.share;
+	const canShare = !compact && !direct && place.kind === "ready" && place.held.can.share;
 	return (
 		<>
 			<header>
-				<IconButton hierarchy="tertiary" className={s.menu} aria-label="Channels" onClick={open}>
-					<MenuIcon />
+				<IconButton
+					hierarchy="tertiary"
+					className={compact ? undefined : s.menu}
+					aria-label={compact ? "Back to conversations" : "Channels"}
+					onClick={open}
+				>
+					{compact ? <ArrowBackIcon /> : <MenuIcon />}
 				</IconButton>
 				<h1>
 					{direct ? "@" : "#"} {name}
