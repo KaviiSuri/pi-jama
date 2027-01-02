@@ -30,6 +30,7 @@ import {
 import { People, Things, WorkspaceKindOf, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, Log, Space } from "./contract.ts";
 import { Contact, Direct, DM } from "./dm.ts";
+import type { PrivateTarget } from "./external.ts";
 
 // Two directional rows in one transaction. The person/peer key is global across spaces.
 const columns = {
@@ -238,4 +239,25 @@ export function logAccess(self: AdmitSelf, workspace: WorkspaceId, caller: Calle
 			if (!allowed.value) throw unavailable();
 		},
 	};
+}
+
+// Private bot context requires the actual pair, not just an inherited Admin tick.
+export async function checkPair(
+	{ workspace, person, thing, selection: { peer } }: PrivateTarget,
+	c: Ctx<PiRoamPrincipal>,
+) {
+	const pair = (await c.get(Pair, { workspace })).members.value;
+	if ((await c.get(WorkspaceKindOf, { workspace })).kind.value !== DM.name || person === peer || pair.length !== 2)
+		throw unavailable();
+	const things = await c.get(Things, {});
+	for (const id of [person, peer]) {
+		if (!pair.some((r) => r.ready && r.person === id && r.peer === (id === person ? peer : person)))
+			throw unavailable();
+		const answer = await things.answerOf(
+			{ workspace, thing, callerKey: callerKeyOf({ kind: "person", person: id }) },
+			c,
+		);
+		if (answer?.kind !== Log.name || answer.depth !== 0 || !answer.ticks.includes(id === person ? "write" : "read"))
+			throw unavailable();
+	}
 }

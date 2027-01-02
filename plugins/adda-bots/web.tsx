@@ -4,17 +4,19 @@ import { ErrorLine, SmartToyIcon, useAction, useHeld } from "@earendil-works/pi-
 import { useEffect, useState } from "react";
 import { AskBot, type AskProps } from "../adda/ask.ts";
 import type { Post } from "../adda/contract.ts";
+import { type PrivateSelection, selectionLimit } from "../adda/private-selection.ts";
 import { Bot } from "../bots/contract.ts";
 import { Access } from "./contract.ts";
-import { prompt, tag } from "./identity.ts";
+import { privatePrompt, prompt, tag } from "./identity.ts";
 import s from "./invite.module.css";
 
 export default defineFacet((_, self) => self.contribute(AskBot, Invite));
 type Choice = { bot: WorkspaceId; name: string; hint: string };
 function Invite(props: AskProps) {
-	const { roots, name, close } = props;
+	const { roots, name, close, peer } = props;
 	const [root, choose] = useState<Post | undefined>(() => (roots.length === 1 ? roots[0] : undefined));
 	const [bot, pick] = useState<Choice>();
+	const [selection, select] = useState<PrivateSelection>();
 	return (
 		<Modal.Root
 			open
@@ -27,8 +29,23 @@ function Invite(props: AskProps) {
 				<Modal.Viewport>
 					<Modal.Popup className={s.popup} aria-label="Ask a bot">
 						<h2>Ask a bot</h2>
-						{root && bot ? (
-							<Review {...props} root={root} choice={bot} back={() => pick(undefined)} />
+						{root && bot && peer && !selection ? (
+							<ChooseMessages
+								{...props}
+								peer={peer}
+								root={root}
+								choice={bot}
+								next={select}
+								back={() => pick(undefined)}
+							/>
+						) : root && bot ? (
+							<Review
+								{...props}
+								root={root}
+								choice={bot}
+								selection={selection}
+								back={() => (selection ? select(undefined) : pick(undefined))}
+							/>
 						) : (
 							<>
 								<p>
@@ -37,7 +54,8 @@ function Invite(props: AskProps) {
 										: roots.length
 											? "Choose a posted message"
 											: "Post a message first"}{" "}
-									in #{name}. Your draft stays here.
+									in {peer ? `your DM with ${name}` : `#${name}`}.{" "}
+									{peer ? "No messages selected." : "Your draft stays here."}
 								</p>
 								{root ? (
 									<Choices {...props} root={root} pick={pick} />
@@ -140,7 +158,79 @@ function Option({
 		</Button>
 	);
 }
+function ChooseMessages({
+	root,
+	replies = [],
+	peer,
+	choice,
+	next,
+	back,
+	close,
+}: AskProps & {
+	root: Post;
+	peer: PrivateSelection["peer"];
+	choice: Choice;
+	next: (selection: PrivateSelection) => void;
+	back: () => void;
+}) {
+	const [items, set] = useState<PrivateSelection["items"]>([]);
+	const options = [
+		{ reply: 0, text: root.text, name: root.name },
+		...replies.flatMap((r) =>
+			r.root === root.id && !("bot" in r) ? [{ reply: r.id, text: r.text, name: r.name }] : [],
+		),
+	];
+	return (
+		<>
+			<p>
+				Choose up to {selectionLimit} messages from this thread for @{choice.name}. Nothing else, including your
+				draft, goes to the model.
+			</p>
+			<div className={s.list}>
+				{options.map(({ reply, text, name }) => {
+					const selected = items.some((i) => i.reply === reply);
+					return (
+						<label key={reply} className={s.option}>
+							<input
+								type="checkbox"
+								checked={selected}
+								disabled={!selected && items.length >= selectionLimit}
+								onChange={() =>
+									set(
+										selected
+											? items.filter((i) => i.reply !== reply)
+											: [...items, { reply, text }].sort((a, b) => a.reply - b.reply),
+									)
+								}
+							/>
+							<span>
+								<strong>
+									{name}
+									{!reply && " · Original message"}
+								</strong>
+								<br />
+								{text}
+							</span>
+						</label>
+					);
+				})}
+			</div>
+			<footer>
+				<Button hierarchy="tertiary" onClick={back}>
+					Back
+				</Button>
+				<Button hierarchy="secondary" onClick={close}>
+					Cancel
+				</Button>
+				<Button disabled={!items.length} onClick={() => next({ peer, items })}>
+					Review ({items.length})
+				</Button>
+			</footer>
+		</>
+	);
+}
 function Review({
+	selection,
 	choice,
 	root,
 	thing,
@@ -149,7 +239,7 @@ function Review({
 	close,
 	answered,
 	back,
-}: AskProps & { choice: Choice; root: Post; back: () => void }) {
+}: AskProps & { choice: Choice; selection?: PrivateSelection; root: Post; back: () => void }) {
 	const access = useHeld(Access, { bot: choice.bot }, []);
 	const invite = useAction(),
 		send = useAction(),
@@ -167,12 +257,27 @@ function Review({
 				<strong>
 					@{choice.name} · {choice.hint}
 				</strong>{" "}
-				can post one public reply in #{name}. Only the original message goes to its model, not replies or your
-				draft. No tools or private instructions.
+				{selection ? (
+					<>
+						will reply once in this thread. You and <strong>{name}</strong> will see the answer.
+					</>
+				) : (
+					<>
+						can post one public reply in #{name}. Only the original message goes to its model, not replies or your
+						draft. No tools or private instructions.
+					</>
+				)}
 			</p>
+			{selection && (
+				<p>
+					Sending shares the text below with the model provider, which may retain it. Adda uses a new private bot
+					chat and tries to remove it afterward. Only DM members may have access at send time. An interrupted chat
+					may remain in Pi. No follow-up access.
+				</p>
+			)}
 			<div className={s.preview}>
 				<strong>What Adda will send</strong>
-				<pre>{prompt(choice.name, root.text)}</pre>
+				<pre>{selection ? privatePrompt(choice.name, selection) : prompt(choice.name, root.text)}</pre>
 			</div>
 			<output>
 				{send.pending
@@ -198,7 +303,10 @@ function Review({
 							onClick={async () => {
 								if (!api) return;
 								const result = await invite.run((ctx) =>
-									api.grant({ channel, thing, root: root.id, name: choice.name }, ctx),
+									api.grant(
+										{ channel, thing, root: root.id, name: choice.name, ...(selection ? { selection } : {}) },
+										ctx,
+									),
 								);
 								if (result.kind === "done") set(result.value);
 							}}

@@ -1,6 +1,6 @@
-import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { PersonId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ComponentType } from "react";
-import { adda, type Post } from "./contract.ts";
+import { adda, type Post, type Reply } from "./contract.ts";
 
 // Web-only extension. A picker sees published roots, never the composer draft.
 export type AskProps = {
@@ -8,6 +8,8 @@ export type AskProps = {
 	thing: ThingId;
 	name: string;
 	roots: readonly Post[];
+	peer?: PersonId;
+	replies?: readonly Reply[];
 	close: () => void;
 	answered: (root: Post) => void;
 };

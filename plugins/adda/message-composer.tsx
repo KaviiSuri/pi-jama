@@ -1,4 +1,4 @@
-import { Composer, type ComposerValue } from "@earendil-works/elanor-react";
+import { Composer, type ComposerValue, IconButton } from "@earendil-works/elanor-react";
 import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, useContext, useRef, useState } from "react";
@@ -46,13 +46,14 @@ export function MessageComposer({
 	send,
 	sent,
 	roots,
+	replies,
 	answered,
-}: Pick<AskProps, "roots" | "answered"> & { label: string; send: Send | undefined; sent: () => void }) {
+}: Pick<AskProps, "roots" | "answered" | "replies"> & { label: string; send: Send | undefined; sent: () => void }) {
 	const scope = useContext(MentionScope);
 	const Picker = useRegistry(AskBot);
 	const me = useMe();
 	const [asking, setAsking] = useState(false);
-	const canAsk = scope && Picker && me?.kind === "person" && me.owner;
+	const canAsk = scope && (!scope.peer || replies) && Picker && me?.kind === "person" && me.owner;
 	const submit = useAction();
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
@@ -92,14 +93,25 @@ export function MessageComposer({
 					<Composer.InputGroup>
 						<Composer.Prompt aria-label={label} placeholder={label} />
 						<Composer.Controls className={s.controls}>
-							{scope && <MentionButton prefix={prefix} />}
+							{scope?.peer
+								? canAsk && (
+										<IconButton
+											hierarchy="tertiary"
+											aria-label="Ask a bot"
+											title="Ask a bot"
+											onClick={() => setAsking(true)}
+										>
+											@
+										</IconButton>
+									)
+								: scope && <MentionButton prefix={prefix} />}
 							<Composer.Submit
 								aria-label={label === "Reply in thread" ? "Send reply" : "Send"}
 								disabled={!ready(draft)}
 							/>
 						</Composer.Controls>
 					</Composer.InputGroup>
-					{scope && (
+					{scope && !scope.peer && (
 						<PersonPicker
 							prefix={prefix}
 							workspace={scope.channel}
@@ -113,6 +125,7 @@ export function MessageComposer({
 				<Picker
 					{...scope}
 					roots={roots}
+					replies={replies}
 					close={() => setAsking(false)}
 					answered={(post) => {
 						setAsking(false);

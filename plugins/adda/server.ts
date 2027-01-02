@@ -19,15 +19,17 @@ import {
 	query,
 	str,
 	ThingId,
+	type Tx,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
-import { logAccess, serveDM } from "./dm-server.ts";
-import { ExternalReplies } from "./external.ts";
+import { checkPair, logAccess, serveDM } from "./dm-server.ts";
+import { ExternalReplies, PrivateTarget } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { servePresence } from "./presence-server.ts";
+import { PrivateSelection } from "./private-selection.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
@@ -55,10 +57,11 @@ const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
 const History = adda.local("history", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),
+		verify: method(PrivateTarget),
 		cursors: queries(Cursor, { mine: obj(reader) }),
 		following: queries(Root, { mine: obj(reader) }),
 		unread: queries(Notice, { mine: obj(reader) }),
@@ -74,6 +77,7 @@ const History = adda.local("history", {
 				thing: ThingId,
 				root: int(),
 				bot: opt(WorkspaceId),
+				selection: opt(PrivateSelection),
 				request,
 				person: fields.person,
 				name: fields.name,
@@ -133,6 +137,7 @@ export default defineFacet((host) => {
 	host.serve(ExternalReplies, (_, self) => {
 		const history = self.get(History, {});
 		return {
+			verify: (args, ctx) => history.verify(args, ctx),
 			root: (args, ctx) => history.root(args, ctx),
 			publish: (args, ctx) => history.reply(args, ctx),
 		};
@@ -140,6 +145,20 @@ export default defineFacet((host) => {
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
+		// Selection IDs are local to one Log. A preview is a claim, not source text.
+		const verify = async (tx: Tx, { root, thing, selection }: PrivateTarget) => {
+			if (!(await tx.get(rows, { thing, id: root }))) throw forbidden("Unknown thread");
+			let previous = -1;
+			for (const { reply, text } of selection.items) {
+				if (reply <= previous) throw forbidden("Invalid message selection");
+				previous = reply;
+				const row =
+					reply === 0 ? await tx.get(rows, { thing, id: root }) : await tx.get(replies, { thing, id: reply });
+				if (!row || row.text !== text || ("root" in row && (row.root !== root || row.bot)))
+					throw forbidden("Selected message unavailable");
+			}
+			return null;
+		};
 		const inbox = {
 			follows: self.table(Follows),
 			pending: self.table(Pending),
@@ -148,6 +167,10 @@ export default defineFacet((host) => {
 		const checkFollowers = followerCheck(self, inbox);
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
+			verify: async (target, ctx) => {
+				await checkPair(target, ctx);
+				return self.tx((tx) => verify(tx, target), ctx);
+			},
 			root: ({ thing, root }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, { thing, id: root });
@@ -226,9 +249,12 @@ export default defineFacet((host) => {
 				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: async ({ workspace, ...args }, ctx) => {
+			reply: async ({ workspace, selection, ...args }, ctx) => {
 				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
+				const target = selection ? { ...args, workspace, selection } : undefined;
+				if (target) await checkPair(target, ctx);
 				return self.tx(async (tx) => {
+					if (target) await verify(tx, target);
 					const { thing, root, person, request } = args;
 					const parent = await tx.get(rows, { thing, id: root });
 					if (!parent) throw invalid("args", "Unknown message");
