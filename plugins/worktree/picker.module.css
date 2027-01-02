@@ -1,0 +1,30 @@
+.branch {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	max-width: min(19rem, 48vw);
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.branch svg {
+	width: 1em;
+	height: 1em;
+	flex: none;
+}
+.branch select,
+.branch span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.branch select {
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: none;
+	cursor: pointer;
+	field-sizing: content;
+	max-width: 100%;
+}

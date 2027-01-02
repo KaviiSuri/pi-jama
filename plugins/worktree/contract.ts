@@ -2,20 +2,23 @@ import {
 	arr,
 	bool,
 	int,
+	lit,
 	method,
 	nullable,
 	obj,
+	opt,
 	PersonId,
 	Server,
 	SessionId,
 	type Static,
 	str,
 	type ThingId,
+	union,
 	viewer,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { startOption, startWith } from "../../lib/option.ts";
+
 import { messages } from "./messages.ts";
 import { chatWorktreePlugin } from "./plugin.ts";
 
@@ -35,8 +38,26 @@ export const HelperTree = chatWorktreePlugin.remote("helper-tree", {
 	methods: { make: method(obj({ name: str({ min: 1, max: 200 }), key: str({ min: 1, max: 100 }) }), nullable(str())) },
 });
 
-export const InWorktree = startOption(chatWorktreePlugin);
-export const WithWorktree = startWith(chatWorktreePlugin);
+export const InWorktree = chatWorktreePlugin.remote("start-option", {
+	version: 2,
+	params: { place: WorkspaceId },
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	methods: { choose: method(obj({ on: bool(), from: opt(str()) })), branches: method(obj({}), arr(str())) },
+});
+export const WithWorktree = chatWorktreePlugin.remote("start-with", {
+	version: 2,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		plan: method(obj({ person: PersonId }), bool()),
+		begin: method(
+			obj({ person: PersonId, text: str({ max: 50000 }), suggestion: opt(str({ max: 80 })) }),
+			union([obj({ kind: lit("go") }), obj({ kind: lit("note"), note: str() })]),
+		),
+	},
+});
 
 /** The cleanup page, a thing in Pi made when it is first opened. It holds nothing. */
 export const CleanupPage = chatWorktreePlugin.thing("cleanup", {

@@ -589,6 +589,50 @@ it("gives a session made while Worktree is chosen a worktree of its own, and the
 	});
 });
 
+it("uses origin HEAD, the selected full ref and the configured model's branch name", async () => {
+	await script(["fix-search-ranking", "Ready."]);
+	await asOwner(async (ctx) => {
+		const options = await ctx.get(InWorktree, { place: project });
+		assert.deepEqual(await options.branches({}, ctx), ["refs/heads/main"]);
+		const base = git("rev-parse", "HEAD").trim();
+		git("update-ref", "refs/remotes/origin/trunk", base);
+		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+		git("commit", "--allow-empty", "-m", "second");
+		git("update-ref", "refs/remotes/origin/main", "HEAD");
+		git("branch", "topic");
+		const refs = await options.branches({}, ctx);
+		assert.deepEqual(refs, [
+			"refs/remotes/origin/trunk",
+			"refs/heads/main",
+			"refs/heads/topic",
+			"refs/remotes/origin/main",
+		]);
+		await options.choose({ on: true, from: refs[0]! }, ctx);
+		const chat = await newChat(ctx);
+		await options.choose({ on: false }, ctx);
+		await say(chat, "Can you help me improve search results?");
+		for (let i = 0; i < 150 && !git("worktree", "list").includes("chat/"); i++) await pause(50);
+		const made = `chat/fix-search-ranking-${chat.slice(-12)}`;
+		assert.ok(git("worktree", "list").includes(made), git("worktree", "list"));
+		assert.equal(git("rev-parse", made).trim(), base);
+		const other = await newChat(ctx);
+		const begin = (session: SessionId) =>
+			t.host.root(
+				async (root) =>
+					(await root.get(WithWorktree, { session })).begin({ person: owner.person, text: "Go" }, root),
+				context,
+			);
+		assert.deepEqual(await begin(other), { kind: "go" });
+		await options.choose({ on: true, from: "refs/heads/topic" }, ctx);
+		const chosen = await newChat(ctx);
+		assert.equal((await begin(chosen)).kind, "note");
+		assert.equal(git("rev-parse", `chat/go-${chosen.slice(-12)}`), git("rev-parse", "topic"));
+		await options.choose({ on: true, from: "HEAD~1" }, ctx);
+		const invalid = await begin(await newChat(ctx));
+		assert.ok(invalid.kind === "note" && invalid.note.includes("no longer available"));
+	});
+});
+
 it("tells a chat whose worktree couldn't be made why, in the words of the setup script", async () => {
 	await script(["Fine."]);
 	await asOwner(async (ctx) => {
@@ -600,7 +644,8 @@ it("tells a chat whose worktree couldn't be made why, in the words of the setup 
 		await begin.choose({ on: true }, ctx);
 		const chat = await newChat(ctx);
 		const { note } = (await t.host.root(
-			async (root) => (await root.get(WithWorktree, { session: chat })).begin({ text: "Go" }, root),
+			async (root) =>
+				(await root.get(WithWorktree, { session: chat })).begin({ person: owner.person, text: "Go" }, root),
 			context,
 		)) as { note: string };
 		assert.match(note, /no pnpm here/);
