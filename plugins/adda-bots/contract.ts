@@ -1,0 +1,25 @@
+import { int, method, obj, plugin, Server, Session, SessionId, str, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { discussion } from "../adda/external.ts";
+export const bridge = plugin("kavii.adda-bots");
+const ticket = obj({ grant: str({ min: 1, max: 64 }) });
+export const Access = bridge.remote("access", {
+	version: 1,
+	params: { bot: WorkspaceId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		grant: method(obj({ ...discussion, channel: WorkspaceId }), ticket),
+		invoke: method(ticket, int()),
+		revoke: method(ticket),
+	},
+});
+export const Restrict = bridge.remote("restrict", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		prepare: method(ModelChoice, ConversationKey),
+	},
+});
