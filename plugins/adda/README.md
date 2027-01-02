@@ -2,6 +2,12 @@
 
 Chat with people in Pi Roam without a model provider, repository or other pi-jama plugins. Install the unpacked plugin directory (the one containing `plugin.json`) in a disposable Pi Roam 1.12 plugin directory. Open Adda from Home, create a channel and use Share to invite a participant. Viewers can read but cannot post. Native workspace inheritance applies.
 
+## Edit or delete a message
+
+In live chat, use **Edit message** or **Delete message** on your own posts and replies. You still need permission to post. Nobody can edit another person’s message or a bot answer. If someone saves a change from another tab first, reopen the message to see that version.
+
+Saving turns mentions into plain text and clears their mention notices. It won’t notify anyone new. Deleting leaves **Message deleted** in the same place, removes the post from pins and keeps replies and links intact. Adda search skips deleted messages. Changes don’t recall text someone already read, copied or sent to another service.
+
 ## Linked content and voice
 
 Paste a native Pi link into a post or reply. Adda checks your access to up to three distinct links per message. Open a Markdown document to read or comment, or a Canvas board to view or draw with the board’s own permissions. Sharing a link never grants access. Unsupported or unavailable links stay as text.

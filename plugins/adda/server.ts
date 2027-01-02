@@ -421,7 +421,7 @@ export default defineFacet((host) => {
 					const { thing, id, kind } = args;
 					const message =
 						kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
-					if (!message) throw invalid("args", "Unknown message");
+					if (!message || message.mutation?.deleted) throw invalid("args", "Unknown message");
 					return setReaction(tx, store, args);
 				}, ctx),
 			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),

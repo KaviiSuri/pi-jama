@@ -17,6 +17,7 @@ import { Channel, Log } from "../contract.ts";
 import { ExternalReplies } from "../external.ts";
 import { Pins } from "../pins.ts";
 import { Find, firstPage } from "../search.ts";
+import { currentSelection } from "../voice-check.ts";
 
 it(
 	"upgrades stored human messages, invalidates old pages and keeps bot authorship and retries",
@@ -89,6 +90,13 @@ it(
 			await until(log.unread, (v) => v.filter((n) => n.mention).length === 2, within("old mentions", c));
 			const pins = await c.get(Pins, { workspace });
 			const find = await c.get(Find, { workspace });
+			// Exercise the Voice preflight against real storage. No Voice plugin or audio request.
+			const selection = async () => [
+				(await log.older({ before: 2 }, c))[0]!,
+				(await log.thread({ root: 1, before: 2 }, c))[0]!,
+			];
+			const initial = await selection();
+			for (const row of initial) assert.ok(await currentSelection(log, row, c));
 			const changes = await until(log.edits, () => true, c);
 			assert.deepEqual(changes, []);
 			await (await server.client(peer, ctx)).root(async (p) => {
@@ -119,6 +127,12 @@ it(
 				c,
 			);
 			assert.equal(patches.length, 2);
+			const edited = await selection();
+			for (const row of initial) assert.equal(await currentSelection(log, row, c), false);
+			for (const row of edited) {
+				assert.ok(await currentSelection(log, row, c));
+				assert.equal(await currentSelection(log, { ...row, revision: 0 }, c), false);
+			}
 			const rows = await log.older({ before: 2 }, c);
 			assert.equal(rows[0]?.revision, 1);
 			assert.equal(rows[0]?.mentions, undefined);
@@ -133,6 +147,9 @@ it(
 				await author.edit({ ...target, kind: "reply", revision: 2 }, p);
 				await assert.rejects(author.edit({ ...target, revision: 3, text: "restore" }, p));
 			}, ctx);
+			for (const row of [...edited, ...(await selection())])
+				assert.equal(await currentSelection(log, row, c), false);
+			await assert.rejects(log.react({ kind: "post", id: 1, emoji: "👍", active: true }, c));
 			assert.deepEqual(await pins.previews({}, c), []);
 			await assert.rejects(pins.set!({ root: 1, active: true }, c));
 			assert.deepEqual((await find.search({ ...firstPage, text: "deleted" }, c)).hits, []);
@@ -173,6 +190,14 @@ it(
 				],
 			);
 			await assert.rejects(log.patches({ targets: Array(51).fill(targets[0]) }, c));
+			const heldEdit = log.edit;
+			await (await server.client(admin, ctx)).root(async (a) => {
+				await (await a.get(Workspace, { workspace })).setRole!(
+					{ party: { kind: "person", person: peer.person }, role: "viewer" },
+					a,
+				);
+			}, ctx);
+			await assert.rejects(heldEdit({ kind: "post", id: 2, revision: 5, text: "no longer allowed" }, c));
 		}, ctx);
 	},
 );
