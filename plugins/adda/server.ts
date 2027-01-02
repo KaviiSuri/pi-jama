@@ -24,6 +24,8 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
+import { Attachment, Contents, Upload } from "./attachment.ts";
+import { attachmentStore, prepare } from "./attachment-store.ts";
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkBotRoom, checkPair, logAccess, serveDM } from "./dm-server.ts";
@@ -34,7 +36,7 @@ import { mentionCheck } from "./mention-server.ts";
 import { pinMembers, pinStore, servePins } from "./pin-server.ts";
 import { servePresence } from "./presence-server.ts";
 import { PrivateSelection } from "./private-selection.ts";
-import { Changed, reaction, Summary, targets } from "./reaction.ts";
+import { Changed, reaction, Summary, target, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
 import { serveSearch } from "./search-server.ts";
@@ -64,8 +66,12 @@ const RepliesV3 = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
 const RepliesV4 = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
 // Original request validation survives replacement without keeping old text or tokens.
 const mutation = opt(json(obj({ version: int(), deleted: bool(), digest: str() }), { version: 1 }));
-const Rows = evolveTable(RowsV3, (t) => t.add("mutation", mutation));
-const Replies = evolveTable(RepliesV4, (t) => t.add("mutation", mutation));
+const RowsV4 = evolveTable(RowsV3, (t) => t.add("mutation", mutation));
+const RepliesV5 = evolveTable(RepliesV4, (t) => t.add("mutation", mutation));
+// Keep file identity independent of the original text digest, including on legacy edits.
+const fileColumn = opt(json(obj({ hash: str(), attachment: opt(Attachment) }), { version: 1 }));
+const Rows = evolveTable(RowsV4, (t) => t.add("file", fileColumn));
+const Replies = evolveTable(RepliesV5, (t) => t.add("file", fileColumn));
 const Edits = adda.table("edits", {
 	version: 1,
 	columns: { thing: ThingId, id: int(), kind: str(), version: int() },
@@ -77,7 +83,10 @@ function digest({ text, mentions }: { text: string; mentions?: readonly Mention[
 		.update(JSON.stringify([text, (mentions ?? []).map((m) => [m.person, m.name, m.start])]))
 		.digest("hex");
 }
-type Revision = { mutation?: { version: number; deleted: boolean; digest: string } };
+type Revision = {
+	file?: { hash: string; attachment?: Attachment };
+	mutation?: { version: number; deleted: boolean; digest: string };
+};
 // Version zero is the original content. Comparing text alone misses edit-then-restore.
 function stale(row: Revision, expected = 0) {
 	return row.mutation?.deleted || (row.mutation?.version ?? 0) !== expected;
@@ -86,10 +95,11 @@ function modified({ mutation }: Revision) {
 	return mutation ? { revision: mutation.version, ...(mutation.deleted ? { deleted: true } : {}) } : {};
 }
 const History = adda.local("history", {
-	version: 6,
+	version: 7,
 	params: {},
 	members: {
 		...pinMembers,
+		download: method(obj({ thing: ThingId, ...target }), Contents),
 		edits: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
 		edit: method(obj({ ...reader, ...edit })),
 		patches: method(obj({ thing: ThingId, targets }), arr(Patch)),
@@ -120,6 +130,7 @@ const History = adda.local("history", {
 				name: fields.name,
 				text: fields.text,
 				mentions: opt(Mentions),
+				upload: opt(Upload),
 			}),
 			int(),
 		),
@@ -133,6 +144,7 @@ const History = adda.local("history", {
 				name: fields.name,
 				text: fields.text,
 				mentions: opt(Mentions),
+				upload: opt(Upload),
 			}),
 			int(),
 		),
@@ -140,8 +152,18 @@ const History = adda.local("history", {
 		clear: method(obj({ thing: ThingId })),
 	},
 });
-function post({ id, person, name, text, at, replies, mentions, mutation }: Post & Revision) {
-	return { id, person, name, text, at, replies, ...modified({ mutation }), ...(mentions ? { mentions } : {}) };
+function post({ id, person, name, text, at, replies, mentions, file, mutation }: Post & Revision) {
+	return {
+		id,
+		person,
+		name,
+		text,
+		at,
+		replies,
+		...modified({ mutation }),
+		...(file?.attachment ? { attachment: file.attachment } : {}),
+		...(mentions ? { mentions } : {}),
+	};
 }
 function reply({
 	id,
@@ -154,6 +176,7 @@ function reply({
 	mentions,
 	bot,
 	origin,
+	file,
 	mutation,
 }: Revision &
 	Omit<Post, "replies"> & {
@@ -165,7 +188,12 @@ function reply({
 	const common = { id, root, name, text, at, position, ...modified({ mutation }) };
 	return bot
 		? { ...common, bot: true, ...(origin ? { origin } : {}) }
-		: { ...common, person, ...(mentions ? { mentions } : {}) };
+		: {
+				...common,
+				person,
+				...(file?.attachment ? { attachment: file.attachment } : {}),
+				...(mentions ? { mentions } : {}),
+			};
 }
 function recent(thing: ThingId) {
 	return query(Replies)
@@ -198,6 +226,7 @@ export default defineFacet((host) => {
 	});
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
+		const files = attachmentStore(self);
 		const pins = pinStore(self, async (tx, thing, id) => {
 			const row = await tx.get(rows, { thing, id });
 			return row?.mutation?.deleted ? undefined : row;
@@ -283,6 +312,11 @@ export default defineFacet((host) => {
 				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => latest(thing) },
 			),
+			download: ({ thing, kind, id }, ctx) =>
+				self.tx(async (tx) => {
+					const row = kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
+					return files.read(tx, { thing, kind, id }, row?.mutation?.deleted ? undefined : row?.file?.attachment);
+				}, ctx),
 			patches: ({ thing, targets }, ctx) =>
 				self.tx(async (tx) => {
 					const result: Patch[] = [];
@@ -314,6 +348,7 @@ export default defineFacet((host) => {
 					const { mentions, ...rest } = row;
 					const next = {
 						...rest,
+						...(deleted && row.file ? { file: { hash: row.file.hash } } : {}),
 						text: text ?? "Message deleted",
 						mutation: { version, deleted, digest: row.mutation?.digest ?? digest(row) },
 					};
@@ -323,6 +358,7 @@ export default defineFacet((host) => {
 					else tx.put(rows, next);
 					tx.put(edits, { thing, kind, id, version });
 					if (deleted) {
+						if (row.file) files.remove(tx, { thing, kind, id });
 						if (kind === "post") pins.remove(tx, thing, id);
 						tx.deleteWhere(inbox.pending, (r) => and(eq(r.thing, thing), eq(r.root, root), eq(r.reply, reply)));
 					} else
@@ -441,11 +477,14 @@ export default defineFacet((host) => {
 						"bot",
 						"origin",
 						"mutation",
+						"file",
 					],
 				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: async ({ workspace, selection, continuation, revision, ...args }, ctx) => {
+			reply: async ({ workspace, selection, continuation, revision, upload, ...args }, ctx) => {
+				if (upload && args.bot) throw forbidden("People only");
+				const file = upload ? prepare(upload) : undefined;
 				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
 				const target = selection ? { ...args, workspace, selection } : undefined;
 				if (target) await checkPair(target, ctx);
@@ -466,6 +505,7 @@ export default defineFacet((host) => {
 					const previous = (await tx.page(replies, retry, 1)).items[0];
 					if (previous) {
 						if (
+							previous.file?.hash !== file?.hash ||
 							previous.bot !== args.bot ||
 							previous.origin?.kind !== origin?.kind ||
 							previous.origin?.reply !== origin?.reply ||
@@ -481,7 +521,15 @@ export default defineFacet((host) => {
 					const id = ((await tx.page(replies, recent(thing), 1)).items[0]?.id ?? 0) + 1;
 					const position = parent.replies + 1;
 					tx.put(rows, { ...parent, replies: position });
-					tx.put(replies, { ...args, ...(origin ? { origin } : {}), id, position, at: epochNow() });
+					if (upload) files.put(tx, { thing, kind: "reply", id }, upload.data);
+					tx.put(replies, {
+						...args,
+						...(file ? { file } : {}),
+						...(origin ? { origin } : {}),
+						id,
+						position,
+						at: epochNow(),
+					});
 					await notify(tx, inbox, args.bot ? { thing } : args, root, { id, followers });
 					return id;
 				}, ctx);
@@ -495,17 +543,19 @@ export default defineFacet((host) => {
 				}, ctx),
 			posts: self.queries(
 				rows,
-				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions", "mutation"] },
+				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions", "mutation", "file"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => newest(thing) },
 			),
-			append: (args, ctx) =>
+			append: ({ upload, ...args }, ctx) =>
 				self.tx(async (tx) => {
+					const file = upload ? prepare(upload) : undefined;
 					const { person, request, thing } = args;
 					const retry = query(Rows).where((r) =>
 						and(eq(r.person, person), eq(r.request, request), eq(r.thing, thing)),
 					);
 					const previous = (await tx.page(rows, retry, 1)).items[0];
 					if (previous) {
+						if (previous.file?.hash !== file?.hash) throw invalid("args", "Request already used");
 						if (
 							previous.mutation
 								? previous.mutation.digest !== digest(args)
@@ -515,7 +565,8 @@ export default defineFacet((host) => {
 						return previous.id;
 					}
 					const id = ((await tx.page(rows, newest(thing), 1)).items[0]?.id ?? 0) + 1;
-					tx.put(rows, { ...args, id, replies: 0, at: epochNow() });
+					if (upload) files.put(tx, { thing, kind: "post", id }, upload.data);
+					tx.put(rows, { ...args, ...(file ? { file } : {}), id, replies: 0, at: epochNow() });
 					await notify(tx, inbox, args, id);
 					return id;
 				}, ctx),
@@ -527,6 +578,7 @@ export default defineFacet((host) => {
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
 					pins.clear(tx, thing);
+					files.clear(tx, thing);
 					tx.deleteWhere(edits, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
@@ -564,6 +616,10 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
+				download: (args, ctx) => {
+					reader();
+					return history.download({ ...args, thing }, ctx);
+				},
 				edit: (args, ctx) => history.edit({ ...args, ...reader() }, ctx),
 				patches: (args, ctx) => {
 					access.check();
@@ -596,8 +652,20 @@ export default defineFacet((host) => {
 					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					await checkMentions(args, ctx);
-					const { root, request, text, mentions } = args;
-					return history.reply({ root, request, text, mentions, workspace, thing, ...(await author(ctx)) }, ctx);
+					const { root, request, text, mentions, upload } = args;
+					return history.reply(
+						{
+							root,
+							request,
+							text,
+							mentions,
+							upload,
+							workspace,
+							thing,
+							...(await author(ctx)),
+						},
+						ctx,
+					);
 				},
 				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
 				older: ({ before }, ctx) => {

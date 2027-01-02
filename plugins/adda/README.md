@@ -59,3 +59,11 @@ Instead each channel is a workspace with one fixed Messages thing. A transaction
 ## Check
 
 With repository dependencies installed and Node 26.15.1, run `npm test` here. Run `npm pack` and extract the archive outside the repo to smoke-test the standalone plugin. From Home, send a message, reopen Adda, then check the channel drawer and send again at phone width.
+
+## File attachments
+
+Choose **Attach file** in a post or thread reply. Select one nonempty file up to **512 KiB (524,288 bytes)**. Check the name and size, add an optional caption, then send. **Remove** cancels the selection. Adda reads the file when you send it. It does not share a machine path, generate a public link, preview the file or send file contents to a bot. A caption is ordinary message text.
+
+**Download** requests the bytes from the original conversation using your current access. Only download files you trust. Editing a caption keeps the file. Deleting a message removes its file from Adda, not files on other replies or copies people already saved.
+
+The server saves each file in the same transaction as its message. Pi transfers binary bytes but Chord table columns do not store binary values directly, so a separate table holds base64 text (about one third larger). Message lists receive only the cleaned filename and byte count. The size limit is per file, not a workspace quota. Backups may retain older copies.

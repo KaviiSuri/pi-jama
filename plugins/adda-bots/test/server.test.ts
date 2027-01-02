@@ -156,7 +156,14 @@ ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(cl
 		).rows;
 		const thing = idOf(Log, logRow!)!;
 		const log = await c.get(Log.contract, { workspace: channel, thing });
-		const root = await log.send!({ text: "SCOPED_TOPIC", request: "topic" }, c);
+		const root = await log.send!(
+			{
+				text: "SCOPED_TOPIC",
+				request: "topic",
+				upload: { name: "PRIVATE_ATTACHMENT.txt", data: new TextEncoder().encode("PRIVATE_PAYLOAD") },
+			},
+			c,
+		);
 		const other = await log.send!({ text: "@Echo PRIVATE_OTHER", request: "other" }, c);
 		await log.reply!({ root: other, request: "plain", text: "@Echo PRIVATE_REPLY" }, c);
 		const access = await c.get(Access, { bot });
@@ -278,6 +285,7 @@ ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(cl
 		assert.equal(seen.length, 2);
 		for (const input of seen) {
 			assert.doesNotMatch(input, /PRIVATE_|codemode|tools/);
+			assert.ok(!input.includes(Buffer.from("PRIVATE_PAYLOAD").toString("base64")));
 			const request = JSON.parse(input);
 			assert.deepEqual(Object.keys(request), ["messages"]);
 			assert.equal(request.messages.length, 1);

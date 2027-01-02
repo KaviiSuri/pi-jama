@@ -27,6 +27,7 @@ import { type HomeTileProps, homePart } from "@earendil-works/pi-roam/v1/web/hom
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import s from "./adda.module.css";
 import { AskBot } from "./ask.ts";
+import { Download, Downloads } from "./attachment-view.tsx";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
 import { ConversationPanel, ThreadAction } from "./contract.web.ts";
@@ -218,18 +219,20 @@ function Room({
 									write: address ? undefined : log.held.can.write?.edit,
 								}}
 							>
-								<Destination
-									workspace={workspace}
-									address={address}
-									live={live}
-									latest={log.held.data.latest}
-									recent={log.held.data.recent}
-									thread={log.held.can.read.thread}
-									reply={log.held.can.write?.reply}
-									name={`${direct ? "@" : "#"}${name}`}
-									older={log.held.can.read.older}
-									send={log.held.can.write?.send}
-								/>
+								<Downloads.Provider value={log.held.can.read.download}>
+									<Destination
+										workspace={workspace}
+										address={address}
+										live={live}
+										latest={log.held.data.latest}
+										recent={log.held.data.recent}
+										thread={log.held.can.read.thread}
+										reply={log.held.can.write?.reply}
+										name={`${direct ? "@" : "#"}${name}`}
+										older={log.held.can.read.older}
+										send={log.held.can.write?.send}
+									/>
+								</Downloads.Provider>
 							</Edits.Provider>
 						</Reading.Provider>
 					</ReactionSource.Provider>
@@ -512,6 +515,9 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 					children
 				) : (
 					<>
+						{p.attachment && (
+							<Download target={{ kind: "root" in p ? "reply" : "post", id: p.id }} attachment={p.attachment} />
+						)}
 						<DocumentLinks text={p.text} />
 						<Reactions message={p}>
 							{children}

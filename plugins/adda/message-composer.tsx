@@ -3,6 +3,7 @@ import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, useContext, useRef, useState } from "react";
 import { AskBot, type AskProps } from "./ask.ts";
+import { upload, useAttachment } from "./attachment-view.tsx";
 import type { Post, Reply } from "./contract.ts";
 import { useEditVersion } from "./edit-view.tsx";
 import { type Draft, limit, type Mention } from "./mention.ts";
@@ -68,6 +69,9 @@ export function MessageComposer({
 	const submit = useAction();
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
+	const attachment = useAttachment(submit.pending, () => {
+		request.current = "";
+	});
 	const prefix = useRef<ComposerValue<PersonChip> | undefined>(undefined);
 	const shown = useContext(ConversationShown);
 	const channel = shown && scope && !scope.peer ? scope.channel : undefined;
@@ -82,13 +86,14 @@ export function MessageComposer({
 		);
 	const ready = (value: ComposerValue<PersonChip>) => {
 		const { text, mentions } = serialize(value);
-		return !!text.trim() && text.length <= 4000 && (mentions?.length ?? 0) <= limit;
+		return (!!text.trim() || !!attachment.file) && text.length <= 4000 && (mentions?.length ?? 0) <= limit;
 	};
 	return (
 		<div className={s.frame} data-adda-composer="">
 			{status}
 			<Composer.Root<PersonChip>
 				value={draft}
+				onAttach={attachment.onAttach}
 				readOnly={submit.pending}
 				toText={(v) => serialize(v).text}
 				onValueChange={(v, details) => {
@@ -105,15 +110,29 @@ export function MessageComposer({
 					if (submit.pending || !ready(v)) return;
 					typing(false);
 					request.current ||= uuidv7();
-					const result = await submit.run((ctx) => send({ ...serialize(v), request: request.current }, ctx));
+					const draft = serialize(v);
+					const requestId = request.current;
+					const result = await submit.run(async (ctx) =>
+						send(
+							{
+								...draft,
+								text: draft.text.trim() ? draft.text : "File attached",
+								request: requestId,
+								...(attachment.file ? { upload: await upload(attachment.file) } : {}),
+							},
+							ctx,
+						),
+					);
 					if (result.kind === "done") {
 						request.current = "";
+						attachment.clear();
 						edit([]);
 						sent();
 					}
 				}}
 			>
 				<Composer.Panel>
+					{attachment.status}
 					<Composer.InputGroup>
 						<Composer.Prompt onBlur={() => typing(false)} aria-label={label} placeholder={label} />
 						<Composer.Controls className={s.controls}>
@@ -129,6 +148,7 @@ export function MessageComposer({
 										</IconButton>
 									)
 								: scope && <MentionButton prefix={prefix} />}
+							{attachment.control}
 							<Composer.Submit
 								aria-label={label === "Reply in thread" ? "Send reply" : "Send"}
 								disabled={!ready(draft)}
@@ -148,8 +168,8 @@ export function MessageComposer({
 			{canAsk && asking === version && (
 				<Picker
 					{...scope}
-					roots={roots}
-					replies={replies}
+					roots={roots.map(withoutFile)}
+					replies={replies?.map(withoutFile)}
 					close={() => setAsking(undefined)}
 					answered={(post) => {
 						setAsking(undefined);
@@ -192,8 +212,8 @@ export function ContinueBot({
 			{kind && (
 				<Picker
 					{...scope}
-					roots={[root]}
-					replies={replies}
+					roots={[withoutFile(root)]}
+					replies={replies?.map(withoutFile)}
 					continuation={{
 						kind,
 						reply: source.id,
@@ -211,4 +231,10 @@ export function ContinueBot({
 			)}
 		</>
 	);
+}
+
+function withoutFile<T extends Post | Reply>(message: T): T {
+	const copy = { ...message };
+	delete copy.attachment;
+	return copy;
 }
