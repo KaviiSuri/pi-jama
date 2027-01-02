@@ -26,7 +26,7 @@ export function prepare(upload: Upload) {
 	const size = upload.data.byteLength;
 	if (!size || size > attachmentLimit) throw invalid("args", "Invalid file size");
 	const attachment = { name: basename(upload.name), size };
-	const hash = createHash("sha256").update(upload.data).digest("hex");
+	const hash = createHash("sha256").update(JSON.stringify(attachment.name)).update(upload.data).digest("hex");
 	return { attachment, hash };
 }
 export function attachmentStore(self: StoreSelf<PiRoamPrincipal>) {

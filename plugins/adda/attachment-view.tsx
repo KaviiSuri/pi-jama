@@ -1,7 +1,7 @@
-import { Button, IconButton } from "@earendil-works/elanor-react";
+import { Button, Composer } from "@earendil-works/elanor-react";
 import { type Context, formatBytes } from "@earendil-works/pi-roam/v1";
 import { DownloadIcon, ErrorLine, UploadFileIcon, useAction } from "@earendil-works/pi-roam/v1/web";
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useState } from "react";
 import s from "./attachment.module.css";
 import { type Attachment, attachmentLimit, basename, type Upload } from "./attachment.ts";
 import type { Target } from "./reaction.ts";
@@ -48,42 +48,6 @@ export function Download({ attachment, target }: { attachment: Attachment; targe
 export async function upload(file: File): Promise<Upload> {
 	return { name: basename(file.name), data: new Uint8Array(await file.arrayBuffer()) };
 }
-export function Attach({
-	disabled,
-	select,
-}: {
-	disabled: boolean;
-	select: (file: File | undefined, error?: string) => void;
-}) {
-	const input = useRef<HTMLInputElement>(null);
-	return (
-		<>
-			<input
-				type="file"
-				hidden
-				ref={input}
-				disabled={disabled}
-				onChange={(e) => {
-					const file = e.currentTarget.files?.[0];
-					e.currentTarget.value = "";
-					if (!file) return;
-					if (!file.size || file.size > attachmentLimit)
-						select(undefined, "Choose a file between 1 byte and 1 MiB.");
-					else select(file);
-				}}
-			/>
-			<IconButton
-				hierarchy="tertiary"
-				aria-label="Attach file"
-				title="Attach one file (up to 1 MiB)"
-				disabled={disabled}
-				onClick={() => input.current?.click()}
-			>
-				<UploadFileIcon />
-			</IconButton>
-		</>
-	);
-}
 export function useAttachment(pending: boolean, reset: () => void) {
 	const [file, setFile] = useState<File>();
 	const [error, setError] = useState<string>();
@@ -95,7 +59,23 @@ export function useAttachment(pending: boolean, reset: () => void) {
 	return {
 		file,
 		clear: () => select(),
-		control: <Attach disabled={pending} select={select} />,
+		onAttach: (files: File[]) => {
+			const [next] = files;
+			if (pending || !next) return;
+			if (files.length !== 1 || !next.size || next.size > attachmentLimit)
+				select(undefined, "Choose one file between 1 byte and 1 MiB.");
+			else select(next);
+		},
+		control: (
+			<Composer.Attach
+				multiple={false}
+				aria-label="Attach file"
+				title="Attach one file (up to 1 MiB)"
+				hierarchy="tertiary"
+			>
+				<UploadFileIcon />
+			</Composer.Attach>
+		),
 		status: file ? (
 			<div className={s.file}>
 				<bdi>{basename(file.name)}</bdi>
