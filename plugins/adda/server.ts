@@ -57,7 +57,7 @@ const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
 const History = adda.local("history", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),

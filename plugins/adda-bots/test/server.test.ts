@@ -387,12 +387,26 @@ it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, as
 		}
 		assert.deepEqual(await children(), before);
 		const expired = await access.grant(scope, c);
+		const racing = await access.grant(scope, c);
 		const revoked = await access.grant(scope, c);
 		const place = await c.get(Workspace, { workspace: dm });
 		const participant = { kind: "person" as const, person: peer.person };
-		await place.unsetRole!({ party: participant }, c);
+		// Revoke peer access after dispatch. There must be no third publication.
+		await writeFile(gate, "");
+		const pending = assert.rejects(access.invoke(racing, c));
+		try {
+			const end = Date.now() + 4500;
+			while ((await requests()).length < 7 && Date.now() < end) await wait(15);
+			assert.equal((await requests()).length, 7);
+			await place.unsetRole!({ party: participant }, c);
+		} finally {
+			await rm(gate);
+		}
+		await pending;
+		assert.deepEqual(await children(), before);
 		await assert.rejects(access.invoke(revoked, c));
 		await place.setRole!({ party: participant, role: "participant" }, c);
+		await assert.rejects(access.invoke(revoked, c));
 		return { dm, dmLog, dmRoot, expired };
 	}, context);
 	server = await server.restart(context);
@@ -403,6 +417,6 @@ it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, as
 			c,
 		);
 		assert.equal(replies.filter((r) => "bot" in r).length, 2);
-		assert.equal((await requests()).length, 6);
+		assert.equal((await requests()).length, 7);
 	}, context);
 });

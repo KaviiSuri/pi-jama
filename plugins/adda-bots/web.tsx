@@ -271,8 +271,8 @@ function Review({
 			{selection && (
 				<p>
 					Sending shares the text below with the model provider, which may retain it. Adda uses a new private bot
-					chat and tries to remove it afterward. If interrupted, the chat may remain visible to you. No follow-up
-					access.
+					chat and tries to remove it afterward. Only DM members may have access at send time. An interrupted chat
+					may remain in Pi. No follow-up access.
 				</p>
 			)}
 			<div className={s.preview}>

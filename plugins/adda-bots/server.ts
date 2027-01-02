@@ -18,7 +18,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { admitOwner, RolePersons, ServerRuntime, Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Channel, Log } from "../adda/contract.ts";
 import { ExternalReplies } from "../adda/external.ts";
 import type { PrivateSelection } from "../adda/private-selection.ts";
@@ -86,16 +86,23 @@ async function prepare(workspace: WorkspaceId, ctx: Context) {
 }
 // A private workspace can still admit inherited admins. Include group/thing roles
 // anywhere on Pi and ask for effective rights on the exact fresh session.
-async function audience(workspace: WorkspaceId, thing: ThingId, { person, selection }: Scope, c: Context) {
+async function audience(workspace: WorkspaceId, thing: ThingId, { person, selection, bot }: Scope, c: Context) {
 	if (!selection) return;
 	const things = await c.get(Things, {});
+	const session = await c.get(Workspace, { workspace });
+	const info = session.info.value;
+	if (!info.present || !info.private || info.showsThings || info.kind !== SessionWorkspace.name || info.parent !== bot)
+		throw denied();
 	const people = (await c.get(RolePersons, { workspace: PI_WORKSPACE })).persons.value;
 	if (!people.includes(person)) throw denied();
 	for (const id of people) {
 		if (id === person || id === selection.peer) continue;
 		const callerKey = callerKeyOf({ kind: "person", person: id });
-		const answer = await things.answerOf({ workspace, thing, callerKey }, c);
-		if (answer?.ticks.includes("read")) throw denied();
+		const [place, answer] = await Promise.all([
+			things.answerOf({ workspace, thing: workspace, callerKey }, c),
+			things.answerOf({ workspace, thing, callerKey }, c),
+		]);
+		if (place?.ticks.includes("present") || answer?.ticks.includes("read")) throw denied();
 	}
 }
 export default defineFacet((host) => {
@@ -120,9 +127,12 @@ export default defineFacet((host) => {
 					const scope = { channel, thing, root, person, bot, selection };
 					if ((await check(scope, ctx)) !== name) throw denied();
 					if (!selection) await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
-					for (const [id, g] of grants) if (g.expires <= Date.now()) grants.delete(id);
+
 					const grant = randomUUID();
-					grants.set(grant, { ...scope, name, expires: Date.now() + 300000 });
+					const lifetime = 300000;
+					grants.set(grant, { ...scope, name, expires: Date.now() + lifetime });
+					// Evict checked DM text even when this is the last grant on a quiet Pi.
+					setTimeout(() => grants.delete(grant), lifetime).unref();
 					return { grant };
 				},
 				revoke: async ({ grant }) => {
@@ -135,7 +145,12 @@ export default defineFacet((host) => {
 				invoke: async ({ grant }, ctx) => {
 					const scope = get(grant);
 					const { thing, root, selection } = scope;
-					if ((await check(scope, ctx)) !== scope.name) throw denied();
+					try {
+						if ((await check(scope, ctx)) !== scope.name) throw denied();
+					} catch (error) {
+						grants.delete(grant);
+						throw error;
+					}
 					get(grant);
 					if (scope.reply) return scope.reply;
 					if (scope.running) throw denied();
@@ -220,7 +235,7 @@ export default defineFacet((host) => {
 						// look up a chat by name. Removal also checks parent at commit time.
 						if (selection) {
 							const info = (await ctx.get(Workspace, { workspace: child })).info.value;
-							if (info.present && info.parent === bot && info.private)
+							if (info.present && info.parent === bot && info.private && info.kind === SessionWorkspace.name)
 								await (await ctx.get(Workspace, { workspace: bot })).removeWorkspace!(
 									{ workspace: child },
 									ctx,
