@@ -278,14 +278,13 @@ function count(n: number) {
 	return `${n} ${n === 1 ? "reply" : "replies"}`;
 }
 function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode }) {
-	const author = "bot" in p ? p.bot : p.person;
 	return (
 		<article data-id={p.id}>
 			<span aria-hidden="true" className={s.avatar}>
 				{Array.from(p.name)[0]}
 			</span>
 			<div>
-				<b title={author}>{p.name}</b>
+				<b title={`${p.name} · ${"bot" in p ? "Bot" : "Person"}`}>{p.name}</b>
 				{"bot" in p && <small> Bot</small>}{" "}
 				<time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
 				<div className={s.text}>

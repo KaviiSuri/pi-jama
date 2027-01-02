@@ -99,7 +99,7 @@ function reply({
 	bot,
 }: Omit<Post, "replies"> & { root: number; position: number; bot?: WorkspaceId | undefined }): Reply {
 	const common = { id, root, name, text, at, position };
-	return bot ? { ...common, bot } : { ...common, person, ...(mentions ? { mentions } : {}) };
+	return bot ? { ...common, bot: true } : { ...common, person, ...(mentions ? { mentions } : {}) };
 }
 function recent(thing: ThingId) {
 	return query(Replies)

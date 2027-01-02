@@ -144,7 +144,7 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 			id,
 			root,
 			name: "Echo",
-			bot,
+			bot: true,
 			text: "Restricted answer",
 			position: 1,
 			at: replies[0]!.at,
@@ -174,12 +174,17 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
 		return { bot, channel, thing, root, child, primary, stale };
 	}, context);
-	const peer = await person(server, { name: "Ann", in: [channel], role: "participant" }, context);
+	const peer = await person(server, { name: "Echo", in: [channel], role: "participant" }, context);
 	await (await server.client(peer, context)).root(async (c) => {
 		await assert.rejects(c.get(Access, { bot }));
 		await assert.rejects(c.get(Workspace, { workspace: child }));
 		const log = await c.get(Log.contract, { workspace: channel, thing });
-		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
+		const [publicReply] = await log.thread!({ root, before: 100 }, c);
+		assert.ok(publicReply && "bot" in publicReply && publicReply.bot === true);
+		assert.equal(publicReply.name, peer.name);
+		assert.ok(!JSON.stringify(publicReply).includes(bot) && !("person" in publicReply));
+		await log.react!({ kind: "reply", id: publicReply.id, emoji: "👍", active: true }, c);
+		await log.reply!({ root, request: "person", text: "Human answer" }, c);
 	}, context);
 	await client.root(async (c) => {
 		const dm = await (await c.get(Direct, {})).open({ scope: channel, peer: peer.person }, c);
@@ -204,7 +209,13 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		const access = await c.get(Access, { bot });
 		await assert.rejects(access.invoke(stale, c));
 		const log = await c.get(Log.contract, { workspace: channel, thing });
-		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
+		const thread = await log.thread!({ root, before: 100 }, c);
+		assert.equal(thread.length, 2);
+		assert.ok("bot" in thread[0]! && "person" in thread[1]! && thread[1].person === peer.person);
+		assert.deepEqual(
+			await log.reactions!({ targets: thread.map((r) => ({ kind: "reply" as const, id: r.id })) }, c),
+			[{ kind: "reply", id: thread[0]!.id, emoji: "👍", active: false, count: 1 }],
+		);
 		const seen = await requests();
 		assert.equal(seen.length, 2);
 		for (const input of seen) {
