@@ -1,21 +1,18 @@
 import type { ManagedRow, ThingId, ViewId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 
-// The built-in Markdown kind and its one view have the same public name.
-// Never choose a view from user text, or load an optional plugin's contract.
-const documentKind = "pi.markdown-documents.document";
-export const documentView = documentKind as ViewId;
+// Each of these native kinds has a same-named view. A pasted query may
+// name a supported view, but only the live row decides what can open.
+export const documentView = "pi.markdown-documents.document" as ViewId;
+export const boardView = "pi.canvas.board" as ViewId;
+export const widgetView = "pi.html-widgets.widget" as ViewId;
+const views = [documentView, boardView, widgetView];
 export type Reference = { kind: "thing"; workspace: WorkspaceId; thing: ThingId };
-export function readableDocument(row: ManagedRow | undefined, target: Reference) {
-	return row?.thing === target.thing &&
-		row.kind === documentKind &&
-		row.letIn &&
-		row.available &&
-		!row.hidden &&
-		row.ticks.includes("read")
-		? row.name
-		: undefined;
+export function preview(row: ManagedRow | undefined, target: Reference) {
+	if (!row || row.thing !== target.thing || !row.letIn || !row.available || row.hidden || !row.ticks.includes("read"))
+		return;
+	const view = views.find((id) => String(id) === row.kind);
+	if (view) return { view, name: row.name };
 }
-
 // Native copy links (/at/w/…), resolved paths (/w/…) and Coding's session
 // thing tab. Neither an external URL nor an invite is ever followed.
 function reference(raw: string, origin: string, base: string | null): Reference | undefined {
@@ -32,7 +29,7 @@ function reference(raw: string, origin: string, base: string | null): Reference 
 		choices.some(
 			([key, value]) =>
 				!(
-					(key === "view" && value === documentView) ||
+					(key === "view" && views.some((id) => id === value)) ||
 					((key === "app" || key === "from") && /^[a-z][a-z0-9.-]*$/.test(value))
 				),
 		)

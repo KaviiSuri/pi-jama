@@ -18,3 +18,26 @@
 	min-block-size: 0;
 	overflow: auto;
 }
+.review {
+	padding: var(--semantic-dimension-space-padding-large);
+	max-block-size: 70dvh;
+	overflow: auto;
+	font: var(--semantic-typography-ui-primary);
+	overflow-wrap: anywhere;
+}
+.actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-medium);
+	flex-wrap: wrap;
+	margin-block-start: var(--semantic-dimension-space-gap-large);
+}
+.selection {
+	margin: var(--semantic-dimension-space-gap-large) 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	border-inline-start: 2px solid var(--semantic-color-border-secondary);
+	white-space: pre-wrap;
+	max-block-size: 36dvh;
+	overflow: auto;
+}
