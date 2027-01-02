@@ -2,11 +2,12 @@ import type { ManagedRow, ThingId, ViewId, WorkspaceId } from "@earendil-works/p
 
 // The built-in Markdown kind and its one view have the same public name.
 // Never choose a view from user text, or load an optional plugin's contract.
-export const documentView = "pi.markdown-documents.document" as ViewId;
+const documentKind = "pi.markdown-documents.document";
+export const documentView = documentKind as ViewId;
 export type Reference = { kind: "thing"; workspace: WorkspaceId; thing: ThingId };
 export function readableDocument(row: ManagedRow | undefined, target: Reference) {
 	return row?.thing === target.thing &&
-		String(row.kind) === documentView &&
+		row.kind === documentKind &&
 		row.letIn &&
 		row.available &&
 		!row.hidden &&
@@ -52,6 +53,7 @@ export function documentLinks(text: string, origin: string, base: string | null)
 	for (const match of text.matchAll(/(?:^|[\s(<])(https?:\/\/[^\s<>]+|\/(?:at\/)?w\/[^\s<>]+)/gi)) {
 		const target = reference(match[1]!.replace(/[.,;:!?)]+$/, ""), origin, base);
 		if (target) links.set(`${target.workspace}:${target.thing}`, target);
+		// Limit live viewer holds per message. Additional links stay plain text.
 		if (links.size === 3) break;
 	}
 	return links;

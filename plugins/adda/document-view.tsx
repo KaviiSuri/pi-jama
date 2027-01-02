@@ -27,14 +27,18 @@ export function DocumentLinks({ text }: { text: string }) {
 	);
 }
 function DocumentLink({ target }: { target: Reference }) {
-	const sheet = useSheet();
 	const online = useRegistry(PageConnection) === "connected";
 	const located = useLocate(target);
-	const [piece, setPiece] = useState<readonly string[]>([]);
 	// The reader's live Locate is the only title source. Dropping this gate
 	// unmounts the native view and its text, including while the sheet is open.
 	const name = online ? readableDocument(locatedThing(located), target) : undefined;
+	if (located.kind === "loading") return null;
 	if (name === undefined) return <small>Pi link unavailable</small>;
+	return <OpenDocument target={target} name={name} />;
+}
+function OpenDocument({ target, name }: { target: Reference; name: string }) {
+	const sheet = useSheet();
+	const [piece, setPiece] = useState<readonly string[]>([]);
 	return (
 		<>
 			<Button hierarchy="secondary" iconStart={<DraftIcon />} onClick={() => sheet.open("document")}>
