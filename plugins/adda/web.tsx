@@ -561,6 +561,7 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 				</ReactionFeed>
 			</div>
 			<MessageComposer
+				root={root.id}
 				label="Reply in thread"
 				roots={[root]}
 				answered={end}

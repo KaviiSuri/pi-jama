@@ -32,6 +32,7 @@ import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
 import { serveSearch } from "./search-server.ts";
+import { serveTyping } from "./typing-server.ts";
 import { batch, Cursor, Notice, Root, Seen } from "./unread.ts";
 import { Cursors, Follows, followerCheck, notify, Pending, seen } from "./unread-store.ts";
 
@@ -129,6 +130,7 @@ function newest(thing: ThingId, before?: number) {
 export default defineFacet((host) => {
 	serveDM(host);
 	servePresence(host);
+	serveTyping(host);
 	serveSearch(host, (self) => self.get(History, {}));
 	host.serve(ExternalReplies, (_, self) => {
 		const history = self.get(History, {});
