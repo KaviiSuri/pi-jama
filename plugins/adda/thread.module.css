@@ -18,9 +18,7 @@
 	background: var(--semantic-color-background-canvas);
 }
 .split .link {
-	font-size: 13px;
-	font-weight: 600;
-	margin-left: -8px;
+	font: var(--semantic-typography-ui-secondary);
 	color: var(--semantic-color-text-secondary);
 }
 .link[aria-expanded="true"] {

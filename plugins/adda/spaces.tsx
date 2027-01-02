@@ -1,15 +1,38 @@
+import {
+	Button,
+	Drawer,
+	EmptyState,
+	IconButton,
+	Input,
+	Menu,
+	SideNavigation as Nav,
+	ProjectSwitcher,
+	Sidebar,
+} from "@earendil-works/elanor-react";
 import { PI_WORKSPACE, RolePlaces, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
+	AddIcon,
+	ChatBubbleIcon,
+	CheckIcon,
+	CloseIcon,
 	ErrorLine,
+	FolderIcon,
 	ManageDialog,
 	NotAvailable,
+	PersonAddIcon,
+	PersonIcon,
+	SheetFrame,
 	useAction,
 	useHeld,
+	useLinks,
+	useNarrowViewport,
+	usePopup,
+	useSheet,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import s from "./adda.module.css";
-import { Channel, Space } from "./contract.ts";
+import { app, Channel, Space } from "./contract.ts";
 
 import { Direct } from "./dm.ts";
 import { StartDM } from "./dm-picker.tsx";
@@ -35,12 +58,10 @@ function remember(key: string, id: WorkspaceId) {
 	}
 }
 export function Spaces({
-	person,
 	storageKey,
 	target,
 	room,
 }: {
-	person: string;
 	storageKey: string;
 	target: WorkspaceId | undefined;
 	room: (channel: Place & { direct?: boolean }, open: () => void) => ReactNode;
@@ -52,21 +73,23 @@ export function Spaces({
 	const channels = useHeld(RolePlaces, channelFilter, ["list"]);
 	const pi = useWorkspace(PI_WORKSPACE, ["makes"]);
 	const [selected, select] = useState(() => (target && target !== PI_WORKSPACE ? target : recall(storageKey)));
-	const [drawer, show] = useState(false);
-	const [adding, add] = useState(false);
-	if (spaces.kind === "failed") return <ErrorLine text={spaces.error} />;
-	if (channels.kind === "failed") return <ErrorLine text={channels.error} />;
-	if (spaces.kind === "unavailable" || channels.kind === "unavailable") return <NotAvailable />;
-	if (spaces.kind !== "ready" || channels.kind !== "ready") return null;
-	if (direct.kind === "loading") return null;
+	const narrow = useNarrowViewport();
+	const drawer = useSheet();
+	const create = useSheet();
+	const [sharing, share] = useState(false);
+	useEffect(() => {
+		if (!narrow) drawer.close();
+	}, [narrow, drawer]);
+	const available = spaces.kind === "ready" ? spaces.held.data.list.rows : [];
+	const listed = channels.kind === "ready" ? channels.held.data.list.rows : [];
 	const rooms = direct.kind === "ready" ? direct.held.data.rooms : [];
 	const dm = rooms.find((r) => r.workspace === selected);
 	const groups = new Map<WorkspaceId, Place & { channels: Place[] }>(
-		spaces.held.data.list.rows.map((space) => [space.workspace, { ...space, channels: [] as Place[] }]),
+		available.map((space) => [space.workspace, { ...space, channels: [] as Place[] }]),
 	);
 	// Direct channel grants and pre-space channels need no role on a parent.
 	const loose = { workspace: PI_WORKSPACE, name: "Shared channels", channels: [] as Place[] };
-	for (const channel of channels.held.data.list.rows) {
+	for (const channel of listed) {
 		const parent = channel.path.findLast((p) => groups.has(p.workspace));
 		(parent ? groups.get(parent.workspace) : loose)?.channels.push(channel);
 	}
@@ -81,6 +104,13 @@ export function Spaces({
 			? undefined
 			: (current?.channels.find((c) => c.workspace === selected) ?? current?.channels[0]);
 	const scope = (!dm && channel?.workspace) || current?.workspace || current?.channels[0]?.workspace;
+	const space = useWorkspace(current?.workspace ?? PI_WORKSPACE, ["makes"]);
+	if (spaces.kind === "failed") return <ErrorLine text={spaces.error} />;
+	if (channels.kind === "failed") return <ErrorLine text={channels.error} />;
+	if (spaces.kind === "unavailable" || channels.kind === "unavailable") return <NotAvailable />;
+	if (spaces.kind !== "ready" || channels.kind !== "ready" || direct.kind === "loading") return null;
+	const held = current?.workspace && space.kind === "ready" ? space.held : undefined;
+	const canChannel = held?.data.makes?.includes(Channel.name) && held.can.make;
 	const canCreate = pi.kind === "ready" && pi.held.data.makes?.includes(Space.name) && pi.held.can.make;
 	function message(id: WorkspaceId) {
 		setContext(current?.workspace);
@@ -90,175 +120,288 @@ export function Spaces({
 		setOpenedDM(isDM);
 		select(id);
 		remember(storageKey, id);
-		add(false);
-		show(false);
+		create.close();
+		drawer.close();
+		share(false);
 	}
-	return (
-		<div className={s.app} data-open={drawer || !channel}>
-			<nav aria-label="Workspace navigation">
-				<div className={s.rail}>
-					{all.map((group) => (
-						<button
-							key={group.workspace}
-							type="button"
-							aria-label={group.name}
-							title={group.name}
-							aria-current={group === current}
-							onClick={() => {
-								const last = recall(`${storageKey}:${group.workspace}`);
-								go(group.channels.find((c) => c.workspace === last)?.workspace ?? group.workspace);
-							}}
-						>
-							{Array.from(group.name)[0]}
-						</button>
-					))}
-					{canCreate && (
-						<button
-							type="button"
-							aria-label="New space"
-							title="New space"
-							aria-expanded={adding || !current}
-							onClick={() => add(!adding)}
-						>
-							+
-						</button>
-					)}
-					<span title={person}>{Array.from(person)[0]}</span>
-				</div>
-				<div className={s.side}>
-					<header>
-						<h1 title={current?.name}>{current?.name ?? "Adda"}</h1>
-					</header>
-					<div className={s.links}>
-						{denied && <p>This destination is unavailable. Choose another channel.</p>}
-						{canCreate && (adding || !current) && <Create parent={PI_WORKSPACE} space onCreate={go} />}
-						{current ? (
-							<Sidebar
-								key={current.workspace}
-								group={current}
-								active={channel?.workspace}
-								choose={(id) => {
-									remember(`${storageKey}:${current.workspace}`, id);
-									go(id);
-								}}
-							/>
-						) : (
-							!canCreate && !rooms.length && <p>No channels shared with you.</p>
-						)}
-						{(current || rooms.length > 0) && <h2>Direct messages</h2>}
-						{rooms.map((r) => (
-							<button
-								key={r.workspace}
-								type="button"
-								title={r.peer}
-								aria-current={r === dm}
-								onClick={() => message(r.workspace)}
-							>
-								@ {r.name}
-							</button>
-						))}
-						{scope && <StartDM key={scope} scope={scope} choose={message} />}
-						{direct.kind === "failed" && <ErrorLine text={direct.error} />}
-					</div>
-					<footer>{person}</footer>
-				</div>
-			</nav>
-			{drawer && channel && (
-				<button type="button" className={s.shade} aria-label="Close channels" onClick={() => show(false)} />
-			)}
-			<main>
-				{channel ? (
-					room(channel, () => show(true))
+	function choose(id: WorkspaceId) {
+		remember(`${storageKey}:${current?.workspace}`, id);
+		go(id);
+	}
+	const newSpace = () => create.open("space");
+	const newChannel = () => create.open("channel");
+	const navigation = (
+		<Nav.Root className={s.navigation} aria-label="Workspace navigation">
+			<div className={s.top}>
+				{current ? (
+					<Switcher
+						spaces={all}
+						active={current}
+						add={canCreate ? newSpace : undefined}
+						select={(id) => {
+							const last = recall(`${storageKey}:${id}`);
+							go(groups.get(id)?.channels.find((c) => c.workspace === last)?.workspace ?? id);
+						}}
+					/>
 				) : (
-					<div className={s.empty}>Choose a channel to start talking.</div>
+					<strong>Adda</strong>
 				)}
-			</main>
+				{held?.can.share && (
+					<IconButton
+						density="compact"
+						hierarchy="tertiary"
+						aria-label="Invite & manage access"
+						title="Invite & manage access"
+						onClick={() => share(true)}
+					>
+						<PersonAddIcon />
+					</IconButton>
+				)}
+				{narrow && channel && (
+					<IconButton hierarchy="tertiary" aria-label="Close channels" onClick={drawer.close}>
+						<CloseIcon />
+					</IconButton>
+				)}
+			</div>
+			{denied && <p className={s.note}>This destination is unavailable. Choose another conversation.</p>}
+			{!current && canCreate && (
+				<Button hierarchy="secondary" iconStart={<AddIcon />} onClick={newSpace}>
+					New space
+				</Button>
+			)}
+			{current && (
+				<Nav.Group>
+					<div className={s.label}>
+						<Nav.GroupLabel>Channels</Nav.GroupLabel>
+						{canChannel && (
+							<IconButton
+								hierarchy="tertiary"
+								density="compact"
+								aria-label="New channel"
+								title="New channel"
+								onClick={newChannel}
+							>
+								<AddIcon />
+							</IconButton>
+						)}
+					</div>
+					<Links places={current.channels} selected={channel?.workspace} direct={false} choose={choose} />
+					{!current.channels.length && <p className={s.note}>No channels yet.</p>}
+				</Nav.Group>
+			)}
+			{(current || rooms.length > 0) && (
+				<Nav.Group>
+					<div className={s.label}>
+						<Nav.GroupLabel>Direct messages</Nav.GroupLabel>
+						{scope && <StartDM key={scope} scope={scope} choose={message} />}
+					</div>
+					<Links places={rooms} selected={dm?.workspace} direct choose={message} />
+					{!rooms.length && <p className={s.note}>Start a private conversation with someone here.</p>}
+				</Nav.Group>
+			)}
+			{direct.kind === "failed" && <ErrorLine text={direct.error} />}
+		</Nav.Root>
+	);
+	const empty = (
+		<EmptyState.Root className={s.welcome}>
+			<EmptyState.Illustration>
+				<ChatBubbleIcon />
+			</EmptyState.Illustration>
+			<EmptyState.Body>
+				<EmptyState.Copy>
+					<EmptyState.Title level={2}>
+						{denied ? "Conversation unavailable" : current ? current.name : "Welcome to Adda"}
+					</EmptyState.Title>
+					<EmptyState.Description>
+						{denied
+							? "Choose a conversation you have access to."
+							: canChannel
+								? "Create a channel to start talking with your space."
+								: canCreate && !current
+									? "Create a space to bring people and channels together."
+									: current
+										? "No channels have been shared here yet."
+										: "Ask someone to invite you to a space or channel."}
+					</EmptyState.Description>
+				</EmptyState.Copy>
+				{!denied && (canChannel || (!current && canCreate)) && (
+					<EmptyState.Actions>
+						<Button iconStart={<AddIcon />} onClick={canChannel ? newChannel : newSpace}>
+							{canChannel ? "New channel" : "New space"}
+						</Button>
+					</EmptyState.Actions>
+				)}
+			</EmptyState.Body>
+		</EmptyState.Root>
+	);
+	return (
+		<div className={s.app}>
+			{!narrow && (
+				<Sidebar.Root className={s.sidebar} render={<aside />}>
+					<Sidebar.Content>{navigation}</Sidebar.Content>
+				</Sidebar.Root>
+			)}
+			<main>{channel ? room(channel, () => drawer.open("channels")) : narrow && current ? navigation : empty}</main>
+			{narrow && channel && (
+				<Drawer.Root
+					open={drawer.isOpen("channels")}
+					onOpenChange={(open) => {
+						if (!open) drawer.close();
+					}}
+					swipeDirection="left"
+				>
+					<Drawer.Portal>
+						<Drawer.Backdrop />
+						<Drawer.Viewport>
+							<Drawer.Popup className={s.drawer}>
+								<Drawer.Title className={s.sr}>Channels</Drawer.Title>
+								{navigation}
+							</Drawer.Popup>
+						</Drawer.Viewport>
+					</Drawer.Portal>
+				</Drawer.Root>
+			)}
+			{sharing && current && held?.can.share && (
+				<ManageDialog workspace={current.workspace} onClose={() => share(false)} />
+			)}
+			{create.isOpen("space") && canCreate && (
+				<Create parent={PI_WORKSPACE} space onCreate={(id) => go(id)} close={create.close} />
+			)}
+			{create.isOpen("channel") && current && canChannel && (
+				<Create parent={current.workspace} space={false} onCreate={choose} close={create.close} />
+			)}
 		</div>
 	);
 }
-function Sidebar({
-	group,
-	active,
+function Links({
+	places,
+	selected,
+	direct,
 	choose,
 }: {
-	group: Place & { channels: Place[] };
-	active: WorkspaceId | undefined;
+	places: Place[];
+	selected: WorkspaceId | undefined;
+	direct: boolean;
 	choose: (id: WorkspaceId) => void;
 }) {
-	const space = useWorkspace(group.workspace, ["makes"]);
-	const [sharing, share] = useState(false);
-	const held = group.workspace !== PI_WORKSPACE && space.kind === "ready" ? space.held : undefined;
+	const links = useLinks();
+	if (!places.length) return null;
 	return (
-		<>
-			{held?.can.share && (
-				<>
-					<button type="button" onClick={() => share(true)}>
-						Invite & manage access
-					</button>
-					{sharing && <ManageDialog workspace={group.workspace} onClose={() => share(false)} />}
-				</>
-			)}
-			<h2>Channels</h2>
-			{group.channels.map((c) => (
-				<button
-					key={c.workspace}
-					type="button"
-					aria-current={active === c.workspace}
-					onClick={() => choose(c.workspace)}
-				>
-					# {c.name}
-				</button>
+		<Nav.List>
+			{places.map(({ workspace, name }) => (
+				<Nav.Item key={workspace}>
+					<Nav.Link
+						active={selected === workspace}
+						href={links.href({ kind: "workspace", workspace }, { kind: "app", app })}
+						iconStart={
+							direct ? (
+								<PersonIcon />
+							) : (
+								<span aria-hidden="true" className={s.hash}>
+									#
+								</span>
+							)
+						}
+						onClick={(event) => {
+							if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+							event.preventDefault();
+							choose(workspace);
+						}}
+					>
+						{name}
+					</Nav.Link>
+				</Nav.Item>
 			))}
-			{!group.channels.length && <p>No channels yet.</p>}
-			{held?.data.makes?.includes(Channel.name) && held.can.make && (
-				<Create parent={group.workspace} space={false} onCreate={choose} />
-			)}
-		</>
+		</Nav.List>
+	);
+}
+function Switcher({
+	spaces,
+	active,
+	add,
+	select,
+}: {
+	spaces: Place[];
+	active: Place;
+	add: (() => void) | undefined;
+	select: (id: WorkspaceId) => void;
+}) {
+	const popup = usePopup();
+	return (
+		<ProjectSwitcher.Root {...popup}>
+			<ProjectSwitcher.Trigger className={s.switcher} title="Switch space">
+				{active.name}
+			</ProjectSwitcher.Trigger>
+			<Menu.Portal>
+				<Menu.Positioner align="start" sideOffset={4}>
+					<Menu.Popup>
+						<Menu.Group>
+							<Menu.GroupLabel>Spaces</Menu.GroupLabel>
+							{spaces.map((place) => (
+								<Menu.Item
+									key={place.workspace}
+									icon={place === active ? <CheckIcon /> : <FolderIcon />}
+									onClick={() => select(place.workspace)}
+									closeOnClick
+								>
+									{place.name}
+								</Menu.Item>
+							))}
+						</Menu.Group>
+						{add && (
+							<>
+								<Menu.Separator />
+								<Menu.Item icon={<AddIcon />} onClick={add} closeOnClick>
+									New space
+								</Menu.Item>
+							</>
+						)}
+					</Menu.Popup>
+				</Menu.Positioner>
+			</Menu.Portal>
+		</ProjectSwitcher.Root>
 	);
 }
 function Create({
 	parent,
 	space,
 	onCreate,
+	close,
 }: {
 	parent: WorkspaceId;
 	space: boolean;
 	onCreate: (id: WorkspaceId) => void;
+	close: () => void;
 }) {
 	const [name, rename] = useState("");
 	const action = useAction();
 	const place = useWorkspace(parent, []);
 	const make = place.kind === "ready" && place.held.can.make;
-	if (!make) return null;
 	return (
-		<form
-			onSubmit={async (e) => {
-				e.preventDefault();
-				if (!name.trim() || action.pending) return;
-				const result = await action.run((ctx) =>
-					make.makeWorkspace({ kind: space ? Space.name : Channel.name, name: name.trim(), input: {} }, ctx),
-				);
-				if (result.kind === "done") {
-					rename("");
-					onCreate(result.value.workspace);
-				}
-			}}
-		>
-			<input
-				aria-label={space ? "Space name" : "Channel name"}
-				placeholder={space ? "New space" : "New channel"}
-				value={name}
-				maxLength={60}
-				onChange={(e) => rename(e.target.value)}
-			/>
-			<button
-				type="submit"
-				disabled={!name.trim() || action.pending}
-				aria-label={space ? "Create space" : "Create channel"}
+		<SheetFrame title={space ? "New space" : "New channel"} onClose={close}>
+			<form
+				className={s.create}
+				onSubmit={async (e) => {
+					e.preventDefault();
+					if (!name.trim() || action.pending || !make) return;
+					const result = await action.run((ctx) =>
+						make.makeWorkspace({ kind: space ? Space.name : Channel.name, name: name.trim(), input: {} }, ctx),
+					);
+					if (result.kind === "done") onCreate(result.value.workspace);
+				}}
 			>
-				+
-			</button>
-			<ErrorLine text={action.error} />
-		</form>
+				<Input
+					aria-label={space ? "Space name" : "Channel name"}
+					placeholder={space ? "Space name" : "Channel name"}
+					value={name}
+					maxLength={60}
+					onChange={(e) => rename(e.target.value)}
+				/>
+				<ErrorLine text={action.error} />
+				<Button type="submit" disabled={!make || !name.trim()} pending={action.pending}>
+					{space ? "Create space" : "Create channel"}
+				</Button>
+			</form>
+		</SheetFrame>
 	);
 }
