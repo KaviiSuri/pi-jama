@@ -1,5 +1,5 @@
 import { collect, defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, InboxIcon, pageHold, requestForm } from "@earendil-works/pi-roam/v1/web";
+import { ChatBubbleIcon, CheckRow, InboxIcon, pageHold, requestForm } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { homePart } from "@earendil-works/pi-roam/v1/web/home";
@@ -53,7 +53,7 @@ export default defineFacet((_host, self) => {
 		{ slot: "body", part: inboxPlugin.id("snoozed"), order: 80, component: SnoozedRail },
 	]);
 	homePart(self, { slot: "tile", part: inboxPlugin.id("tile"), component: InboxTile });
-	requestForm(self, Ask, AskForm, { icon: InboxIcon });
+	requestForm(self, Ask, AskForm, { icon: ChatBubbleIcon });
 	switchesPage(self, AskTools, {
 		title: messages.message("toolsTitle"),
 		icon: InboxIcon,

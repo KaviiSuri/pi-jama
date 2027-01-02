@@ -2,7 +2,7 @@ import type { SelectionRow, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { createPortal, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { markOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AgentName, RequestPath } from "./agent-name.tsx";
+import { RequestPath } from "./agent-name.tsx";
 import { answer, canUndo, group, reminder, type SnoozeUndo, status, wakeOrder } from "./attention.ts";
 import styles from "./inbox.module.css";
 import { type Action, snoozeEvent, useClock, useMarks } from "./marks.ts";
@@ -12,6 +12,7 @@ import { useRequests } from "./requests.ts";
 import { useSessions } from "./sessions.ts";
 import { Shelf } from "./shelf.tsx";
 import { useInboxTarget } from "./target.ts";
+import { Views } from "./views.tsx";
 
 type Row = SelectionRow<WorkspaceId>;
 
@@ -179,12 +180,18 @@ export function FeedHold() {
 			{target &&
 				requests &&
 				createPortal(
-					<>
-						<Section title={t("failures")} rows={feed.failed} />
-						<Section title={t("unread")} rows={feed.unread} action="read" />
-						<Section title={t("snoozed")} rows={feed.snoozed} action="unread" />
-					</>,
-					target,
+					<Views
+						surface={target}
+						requests={requests}
+						feed={feed}
+						chat={(row, category) => (
+							<Chat
+								row={row}
+								action={category === "waiting" ? undefined : category === "unread" ? "read" : "unread"}
+							/>
+						)}
+					/>,
+					target.host,
 				)}
 		</>
 	);
@@ -194,47 +201,33 @@ export function SnoozedRail() {
 	const feed = useFeed();
 	return feed?.snoozed.length ? <Shelf rows={feed.snoozed} /> : null;
 }
-function Section({ title, rows, action }: { title: string; rows: Row[]; action?: Action }) {
+function Chat({ row, action }: { row: Row; action?: Action }) {
 	const links = useLinks();
-	const write = useFeed()?.change;
 	const { t } = useMessages(messages);
-	if (!rows.length || !write) return null;
 	return (
-		<section className={styles.section} aria-label={title}>
-			<div className={styles.heading}>
-				<strong>
-					{title} · {rows.length}
-				</strong>
-				{action === "read" && (
-					<button
-						type="button"
-						onClick={async () => {
-							for (const row of rows) await write(row, "read");
-						}}
-					>
-						{t("allRead")}
-					</button>
-				)}
-			</div>
-			{rows.map((row) => (
-				<div className={styles.chat} key={row.row} data-inbox-chat={row.row}>
-					<a href={links.href({ kind: "workspace", workspace: row.row })}>
-						<AgentName session={row.row} name={row.name} />
-						<small>{action === "unread" ? wakeLabel(reminder(row) ?? 0) : <TimeAgo at={row.touchedAt} />}</small>
-					</a>
-					{action && (
-						<button type="button" onClick={() => void change(row.row, action)}>
-							{action === "read" ? t("read") : t("wake")}
-						</button>
+		<div className={styles.chat} key={row.row} data-inbox-chat={row.row}>
+			<a href={links.href({ kind: "workspace", workspace: row.row })}>
+				<span>{row.name}</span>
+				{!action && <strong>{t("failures")}</strong>}
+				<small>
+					{action === "unread" ? (
+						`${t("snoozed")} · ${wakeLabel(reminder(row) ?? 0)}`
+					) : (
+						<TimeAgo at={row.touchedAt} />
 					)}
-					{action && (
-						<button type="button" onClick={(e) => void change(row.row, "snooze", e.currentTarget)}>
-							{t(action === "read" ? "snooze" : "reschedule")}
-						</button>
-					)}
-				</div>
-			))}
-		</section>
+				</small>
+			</a>
+			{action && (
+				<button type="button" onClick={() => void change(row.row, action)}>
+					{action === "read" ? t("read") : t("wake")}
+				</button>
+			)}
+			{action && (
+				<button type="button" onClick={(e) => void change(row.row, "snooze", e.currentTarget)}>
+					{t(action === "read" ? "snooze" : "reschedule")}
+				</button>
+			)}
+		</div>
 	);
 }
 

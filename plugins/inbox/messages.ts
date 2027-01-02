@@ -3,6 +3,17 @@ import { inboxPlugin } from "./plugin.ts";
 export const messages = inboxPlugin.messages({
 	en: {
 		inbox: "Inbox",
+		waiting: "Waiting for me",
+		projects: "Projects",
+		history: "History",
+		all: "All",
+		otherPlaces: "Other workspaces",
+		waitingCount: (n: number) => `${n} waiting`,
+		unreadCount: (n: number) => `${n} unread`,
+		snoozedCount: (n: number) => `${n} snoozed`,
+		remaining: (n: number) => `Load ${n} more below to include them in groups.`,
+		caughtUp: "Nothing waiting for you.",
+		noActivity: "Nothing here yet.",
 		read: "Mark read",
 		markUnread: "Mark unread",
 		snooze: "Snooze…",

@@ -10,16 +10,6 @@ export function useAgentPrefix(workspace?: WorkspaceId, legacyAsker?: string) {
 	return location.kind === "ready" ? agentPrefix(location.path, legacyAsker) : "";
 }
 
-export function AgentName({ session, name }: { session: WorkspaceId; name: string }) {
-	const prefix = useAgentPrefix(session);
-	return (
-		<span>
-			<span data-inbox-prefix="">{prefix}</span>
-			<strong>{name}</strong>
-		</span>
-	);
-}
-
 export function RequestPath({
 	request,
 	titles,
