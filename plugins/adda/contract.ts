@@ -16,6 +16,7 @@ import {
 	viewer,
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
+import { Origin } from "./continuation.ts";
 import { Mentions } from "./mention.ts";
 import { Changed, SetReaction, Summary, targets } from "./reaction.ts";
 import { Cursor, Follow, Notice, Root, Seen } from "./unread.ts";
@@ -38,7 +39,7 @@ export const fields = { id: int(), person: PersonId, name: str(), text: str({ mi
 export const Post = obj({ ...fields, mentions: opt(Mentions), replies: int() });
 const replyFields = { ...fields, mentions: opt(Mentions), root: int(), position: int() };
 const { person: _person, ...botReply } = replyFields;
-export const Reply = union([obj(replyFields), obj({ ...botReply, bot: lit(true) })]);
+export const Reply = union([obj(replyFields), obj({ ...botReply, bot: lit(true), origin: opt(Origin) })]);
 export type Reply = Static<typeof Reply>;
 export type Post = Static<typeof Post>;
 export const request = str({ min: 1, max: 100 });
