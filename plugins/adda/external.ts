@@ -1,6 +1,6 @@
 import { int, method, obj, opt, type Static, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Continuation } from "./continuation.ts";
 import { adda, fields, request } from "./contract.ts";
-
 import { PrivateSelection } from "./private-selection.ts";
 
 // Local server adapters only. The sponsoring person is retained for audit/retry,
@@ -13,10 +13,14 @@ export const PrivateTarget = obj({
 	selection: PrivateSelection,
 });
 export type PrivateTarget = Static<typeof PrivateTarget>;
+export const Replay = obj({ ...discussion, bot: WorkspaceId, continuation: Continuation });
+export type Replay = Static<typeof Replay>;
+export const Source = obj({ bot: WorkspaceId, position: int(), latest: int() });
 export const ExternalReplies = adda.local("external-replies", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
+		source: method(Replay, Source),
 		verify: method(PrivateTarget),
 		root: method(obj(discussion), fields.text),
 		publish: method(
@@ -25,6 +29,7 @@ export const ExternalReplies = adda.local("external-replies", {
 				workspace: WorkspaceId,
 				request,
 				selection: opt(PrivateSelection),
+				continuation: opt(Continuation),
 				bot: WorkspaceId,
 				person: fields.person,
 				name: fields.name,

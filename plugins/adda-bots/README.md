@@ -37,3 +37,15 @@ node --import @earendil-works/pi-roam/v1/testing/register --test plugins/adda-bo
 ```
 
 The test instruments Pi's scripted provider in a temporary plugin copy. It verifies the actual worker requests, a revoked in-flight answer, an independent primary chat as positive control, isolation after restart, and separate DM selections including a reply without its root. It also checks outsider denial, peer access loss in flight and preservation of unrelated bot children. No external model or real credentials are needed.
+
+## Continue a channel reply
+
+In a live channel thread, use **Follow up** on a bot reply to resume that bot or **Hand off** to ask another. Optionally include one later posted human reply. The provider preview contains the original post, attributed source answer and any selected question. Review, invite once, then send or revoke. Public replies show which bot the owner continued or handed off from. One handoff per lineage: a recipient can answer follow-ups but cannot forward that answer again. This does not apply to DMs.
+
+Continuity comes from replaying checked public messages, not reopening an agent. Native bot children can be edited after a turn and may contain private probes, failed runs or unpublished answers. A fresh restricted worker can prove empty history. It costs a new session per turn and remembers only the published context in the preview, even across restarts. Display tags only narrow choices. The server checks the actual source and destination workspaces, the channel log, thread, content and handoff ancestry, including at publication. No model output triggers the next step.
+
+## Watch for a bot
+
+Choose **Follow up → @bot → Watch thread**. This saves the current reply position for just this owner, bot and channel thread. Close the dialog without inviting. Nothing reaches a bot or provider. Unlike the human Follow button, this marker creates no notifications or background subscription.
+
+To resume, choose **Follow up** on that answer again. Optionally include one loaded human reply newer than both the marker and the source answer. Load earlier replies first if needed. The marker survives restart and does not advance when the bot replies. Only explicit confirmation sends the preview. **Unwatch thread** clears the marker and invalidates pending watched invitations, including replies still at the provider. Watching again starts at a new position and cannot reactivate an old ticket.

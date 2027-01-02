@@ -19,13 +19,16 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { admitOwner, RolePersons, ServerRuntime, Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import type { Continuation } from "../adda/continuation.ts";
 import { Channel, Log } from "../adda/contract.ts";
 import { ExternalReplies } from "../adda/external.ts";
 import type { PrivateSelection } from "../adda/private-selection.ts";
 import { Bot, BotProfile } from "../bots/contract.ts";
 import { ExternalChats } from "../bots/external.ts";
 import { Access, bridge, Restrict } from "./contract.ts";
-import { privatePrompt, prompt, tag } from "./identity.ts";
+import { continuationPrompt, privatePrompt, prompt, tag } from "./identity.ts";
+import { Watch } from "./watch.ts";
+import { Bookmarks, serveBookmarks } from "./watch-server.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 type Scope = {
@@ -35,9 +38,11 @@ type Scope = {
 	thing: ThingId;
 	root: number;
 	selection?: PrivateSelection;
+	continuation?: Continuation;
+	watch?: string;
 };
 const denied = () => forbidden("Discussion unavailable");
-async function check({ bot, person, channel, thing, root, selection }: Scope, ctx: Context) {
+async function check({ bot, person, channel, thing, root, selection, continuation, watch }: Scope, ctx: Context) {
 	const things = await ctx.get(Things, {});
 	const callerKey = callerKeyOf({ kind: "person", person });
 	const [home, room, log, states] = await Promise.all([
@@ -60,8 +65,19 @@ async function check({ bot, person, channel, thing, root, selection }: Scope, ct
 		states.some((r) => r.archived)
 	)
 		throw denied();
+	if (watch !== undefined && continuation?.kind !== "follow") throw denied();
 	if (selection)
 		await (await ctx.get(ExternalReplies, {})).verify({ workspace: channel, thing, person, root, selection }, ctx);
+	if (continuation) {
+		if (selection) throw denied();
+		const source = await (await ctx.get(ExternalReplies, {})).source({ thing, root, bot, continuation }, ctx);
+		if (continuation.kind === "follow") {
+			const cursor = await (await ctx.get(Bookmarks, {})).get({ channel, thing, root, bot, person }, ctx);
+			if (cursor?.generation !== watch || (cursor && continuation.question && source.position <= cursor.after))
+				throw denied();
+		}
+		if (source.bot !== bot) await check({ channel, thing, root, person, bot: source.bot }, ctx);
+	}
 	const profile = await ctx.get(BotProfile, { workspace: bot });
 	if ((await until(profile.profile, () => true, ctx)).paused) throw denied();
 	return home.name;
@@ -111,6 +127,42 @@ export default defineFacet((host) => {
 		string,
 		Scope & { name: string; expires: number; running?: boolean; reply?: number; publishing?: Promise<number> }
 	>();
+	serveBookmarks(host);
+	host.serve(
+		Watch,
+		(location, principal, _, self) => {
+			if (principal.kind !== "person") throw denied();
+			const key = { ...location, person: principal.person };
+			const bookmarks = self.get(Bookmarks, {});
+			const found = self.liveQuery(bookmarks.one.at, key, { first: 1 });
+			return {
+				current: self.derive([found], ([page]) => [...page.rows]),
+				start: async ({ name, continuation }, ctx) => {
+					if (continuation.kind !== "follow" || continuation.question || (await check(key, ctx)) !== name)
+						throw denied();
+					const { bot, thing, root } = key;
+					const source = await (await ctx.get(ExternalReplies, {})).source(
+						{ thing, root, bot, continuation },
+						ctx,
+					);
+					return bookmarks.start({ ...key, after: source.latest }, ctx);
+				},
+				// Removing one's own marker must still work if the bot was paused.
+				stop: async ({ generation }, ctx) => {
+					await bookmarks.stop({ ...key, generation }, ctx);
+					const pending = [];
+					for (const [id, scope] of grants) {
+						if (scope.watch !== generation || scope.person !== key.person || scope.bot !== key.bot) continue;
+						grants.delete(id);
+						if (scope.publishing) pending.push(scope.publishing);
+					}
+					await Promise.allSettled(pending);
+					return null;
+				},
+			};
+		},
+		{ admit: admitOwner },
+	);
 	host.serve(
 		Access,
 		({ bot }, principal, _, self) => {
@@ -123,10 +175,10 @@ export default defineFacet((host) => {
 				return scope;
 			}
 			return {
-				grant: async ({ channel, thing, root, name, selection }, ctx) => {
-					const scope = { channel, thing, root, person, bot, selection };
+				grant: async ({ channel, thing, root, name, selection, continuation, watch }, ctx) => {
+					const scope = { channel, thing, root, person, bot, selection, continuation, watch };
 					if ((await check(scope, ctx)) !== name) throw denied();
-					if (!selection) await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
+					if (!selection && !continuation) await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
 
 					const grant = randomUUID();
 					const lifetime = 300000;
@@ -144,7 +196,7 @@ export default defineFacet((host) => {
 				},
 				invoke: async ({ grant }, ctx) => {
 					const scope = get(grant);
-					const { thing, root, selection } = scope;
+					const { thing, root, selection, continuation } = scope;
 					try {
 						if ((await check(scope, ctx)) !== scope.name) throw denied();
 					} catch (error) {
@@ -178,9 +230,11 @@ export default defineFacet((host) => {
 							)
 								throw denied();
 							const replies = await ctx.get(ExternalReplies, {});
-							const text = selection
-								? privatePrompt(scope.name, selection)
-								: prompt(scope.name, await replies.root({ thing, root }, ctx));
+							const text = continuation
+								? continuationPrompt(scope.name, continuation)
+								: selection
+									? privatePrompt(scope.name, selection)
+									: prompt(scope.name, await replies.root({ thing, root }, ctx));
 							const label = `${scope.name} · ${await tag(thing, root, bot)}`;
 							await audience(child, agentThing, scope, ctx);
 							const name = await check(scope, ctx);
@@ -214,6 +268,7 @@ export default defineFacet((host) => {
 										{
 											workspace: scope.channel,
 											...(selection ? { selection } : {}),
+											...(continuation ? { continuation } : {}),
 											thing,
 											root,
 											bot,

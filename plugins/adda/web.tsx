@@ -17,6 +17,7 @@ import {
 	thingPage,
 	useAction,
 	useMe,
+	useRegistry,
 	useThing,
 	useThings,
 	useWorkspace,
@@ -28,13 +29,13 @@ import s from "./adda.module.css";
 import { AskBot } from "./ask.ts";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
-import { ConversationPanel } from "./contract.web.ts";
+import { ConversationPanel, ThreadAction } from "./contract.web.ts";
 import { ConversationPicker } from "./conversation-panel.tsx";
 import { DM } from "./dm.ts";
 import { DocumentLinks } from "./document-view.tsx";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
-import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
+import { ContinueBot, MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { type MessageWindow, messageRoute, seek, type WindowReader } from "./message-route.ts";
 import { PinAction, PinScope, PinsButton } from "./pin-view.tsx";
 import { Online } from "./presence-view.tsx";
@@ -46,6 +47,7 @@ import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./
 import { ConversationShown } from "./typing-view.tsx";
 import type { Address } from "./unread.ts";
 export default defineFacet((host, self) => {
+	host.serve(ThreadAction, { compose: (table) => table[0]?.value });
 	host.serve(AskBot, { compose: (table) => table[0]?.value });
 	self.contribute(Components, [componentOf(ConversationPanel, Compact)]);
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
@@ -195,6 +197,7 @@ function Room({
 							}}
 						>
 							<Destination
+								workspace={workspace}
 								address={address}
 								live={live}
 								latest={log.held.data.latest}
@@ -217,6 +220,7 @@ function Room({
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 type TimelineProps = WindowReader & {
+	workspace: WorkspaceId;
 	latest: readonly Post[];
 	recent: readonly Reply[];
 	reply: ThreadProps["reply"];
@@ -256,6 +260,7 @@ function Destination({ address, live, ...props }: TimelineProps & { address: Add
 	);
 }
 function Timeline({
+	workspace,
 	latest,
 	recent,
 	thread,
@@ -429,6 +434,8 @@ function Timeline({
 			</div>
 			{root && (
 				<Thread
+					workspace={workspace}
+					name={name}
 					linked={linked?.post.id === root.id && linked.replies.length ? linked.replies : undefined}
 					resume={resume}
 					firstUnread={linked ? undefined : notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
@@ -461,6 +468,13 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 				<b title={`${p.name} · ${"bot" in p ? "Bot" : "Person"}`}>{p.name}</b>
 				{"bot" in p && <small> Bot</small>}{" "}
 				<time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
+				{"bot" in p && p.origin && (
+					<div>
+						<small>
+							{p.origin.kind === "handoff" ? "Handed off from" : "Follow-up to"} @{p.origin.name}
+						</small>
+					</div>
+				)}
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>
@@ -471,6 +485,8 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 	);
 }
 type ThreadProps = {
+	workspace: WorkspaceId;
+	name: string;
 	linked?: readonly Reply[];
 	firstUnread: number | undefined;
 	resume: Address | undefined;
@@ -480,8 +496,9 @@ type ThreadProps = {
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
 	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
-function Thread({ linked, resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
+function Thread({ workspace, name, linked, resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
+	const Action = useRegistry(ThreadAction);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
 	const [rows, setRows] = useState<readonly Reply[]>(linked ?? []);
@@ -566,6 +583,14 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 					<ArrowBackIcon />
 				</IconButton>
 				Thread <FollowButton root={root.id} />
+				{Action && (
+					<Action
+						workspace={workspace}
+						name={name}
+						root={root.id}
+						reply={reply ? (args, c) => reply({ ...args, root: root.id }, c) : undefined}
+					/>
+				)}
 			</header>
 			<div
 				ref={feed}
@@ -597,7 +622,9 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 					)}
 					<ErrorLine text={load.error} />
 					{rows.map((r) => (
-						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id} />
+						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id}>
+							{reply && "bot" in r ? <ContinueBot root={root} source={r} replies={rows} answered={end} /> : null}
+						</Message>
 					))}
 				</ReactionFeed>
 			</div>

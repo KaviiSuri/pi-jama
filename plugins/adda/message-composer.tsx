@@ -3,6 +3,7 @@ import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, useContext, useRef, useState } from "react";
 import { AskBot, type AskProps } from "./ask.ts";
+import type { Post, Reply } from "./contract.ts";
 import { type Draft, limit, type Mention } from "./mention.ts";
 import { MentionButton, MentionScope, type PersonChip, PersonPicker } from "./mention-picker.tsx";
 import s from "./message-composer.module.css";
@@ -154,5 +155,48 @@ export function MessageComposer({
 				/>
 			)}
 		</div>
+	);
+}
+
+export function ContinueBot({
+	root,
+	source,
+	replies,
+	answered,
+}: {
+	root: Post;
+	source: Extract<Reply, { bot: true }>;
+	replies: readonly Reply[];
+	answered: () => void;
+}) {
+	const scope = useContext(MentionScope),
+		Picker = useRegistry(AskBot),
+		me = useMe();
+	const [kind, set] = useState<"follow" | "handoff">();
+	if (!scope || scope.peer || !Picker || me?.kind !== "person" || !me.owner) return null;
+	return (
+		<>
+			<button type="button" onClick={() => set("follow")}>
+				Follow up
+			</button>
+			{!source.origin?.handedOff && (
+				<button type="button" onClick={() => set("handoff")}>
+					Hand off
+				</button>
+			)}
+			{kind && (
+				<Picker
+					{...scope}
+					roots={[root]}
+					replies={replies}
+					continuation={{ kind, reply: source.id, name: source.name, text: source.text, original: root.text }}
+					close={() => set(undefined)}
+					answered={() => {
+						set(undefined);
+						answered();
+					}}
+				/>
+			)}
+		</>
 	);
 }

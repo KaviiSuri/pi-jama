@@ -7,13 +7,14 @@ import type { Post } from "../adda/contract.ts";
 import { type PrivateSelection, selectionLimit } from "../adda/private-selection.ts";
 import { Bot } from "../bots/contract.ts";
 import { Access } from "./contract.ts";
-import { privatePrompt, prompt, tag } from "./identity.ts";
+import { continuationPrompt, privatePrompt, prompt, tag } from "./identity.ts";
 import s from "./invite.module.css";
+import { type Cursor, Watch } from "./watch.ts";
 
 export default defineFacet((_, self) => self.contribute(AskBot, Invite));
 type Choice = { bot: WorkspaceId; name: string; hint: string };
 function Invite(props: AskProps) {
-	const { roots, name, close, peer } = props;
+	const { roots, name, close, peer, continuation } = props;
 	const [root, choose] = useState<Post | undefined>(() => (roots.length === 1 ? roots[0] : undefined));
 	const [bot, pick] = useState<Choice>();
 	const [selection, select] = useState<PrivateSelection>();
@@ -28,7 +29,7 @@ function Invite(props: AskProps) {
 				<Modal.Backdrop variant="blur" />
 				<Modal.Viewport>
 					<Modal.Popup className={s.popup} aria-label="Ask a bot">
-						<h2>Ask a bot</h2>
+						<h2>{continuation ? (continuation.kind === "follow" ? "Follow up" : "Hand off") : "Ask a bot"}</h2>
 						{root && bot && peer && !selection ? (
 							<ChooseMessages
 								{...props}
@@ -49,11 +50,15 @@ function Invite(props: AskProps) {
 						) : (
 							<>
 								<p>
-									{root
-										? "Choose a bot for this thread"
-										: roots.length
-											? "Choose a posted message"
-											: "Post a message first"}{" "}
+									{continuation
+										? continuation.kind === "follow"
+											? `Resume @${continuation.name}`
+											: `Choose another bot to take over from @${continuation.name}`
+										: root
+											? "Choose a bot for this thread"
+											: roots.length
+												? "Choose a posted message"
+												: "Post a message first"}{" "}
 									in {peer ? `your DM with ${name}` : `#${name}`}.{" "}
 									{peer ? "No messages selected." : "Your draft stays here."}
 								</p>
@@ -89,7 +94,7 @@ function Invite(props: AskProps) {
 	);
 }
 const filter = { under: PI_WORKSPACE, kind: Bot.name, containers: false, makes: "", activity: false };
-function Choices({ thing, root, pick }: AskProps & { root: Post; pick: (bot: Choice) => void }) {
+function Choices({ thing, root, pick, continuation }: AskProps & { root: Post; pick: (bot: Choice) => void }) {
 	// Only open the owner's existing native places after an explicit request.
 	const places = useHeld(RolePlaces, filter, ["list"]);
 	if (places.kind === "failed") return <ErrorLine text={places.error} />;
@@ -100,6 +105,7 @@ function Choices({ thing, root, pick }: AskProps & { root: Post; pick: (bot: Cho
 		<div className={s.list}>
 			{rows.map((row) => (
 				<Option
+					continuation={continuation}
 					key={row.workspace}
 					bot={row.workspace}
 					name={row.name}
@@ -113,6 +119,7 @@ function Choices({ thing, root, pick }: AskProps & { root: Post; pick: (bot: Cho
 	);
 }
 function Option({
+	continuation,
 	bot,
 	name,
 	home,
@@ -120,6 +127,7 @@ function Option({
 	root,
 	pick,
 }: {
+	continuation?: AskProps["continuation"];
 	bot: WorkspaceId;
 	name: string;
 	home: string | undefined;
@@ -142,6 +150,9 @@ function Option({
 			active = false;
 		};
 	}, [thing, root, bot]);
+	// The tag filters choices for display only. The server compares actual workspace IDs.
+	if (continuation && hint && (continuation.kind === "follow") !== continuation.name.endsWith(` · ${hint}`))
+		return null;
 	return (
 		<Button
 			iconStart={<SmartToyIcon />}
@@ -229,7 +240,59 @@ function ChooseMessages({
 		</>
 	);
 }
-function Review({
+type ReviewProps = AskProps & { choice: Choice; selection?: PrivateSelection; root: Post; back: () => void };
+function Review(props: ReviewProps) {
+	if (props.continuation?.kind === "follow") return <Watched {...props} continuation={props.continuation} />;
+	return <Confirm {...props} />;
+}
+function Watched(props: ReviewProps & { continuation: NonNullable<AskProps["continuation"]> }) {
+	const { channel, thing, root, choice, continuation } = props;
+	const watch = useHeld(Watch, { channel, thing, root: root.id, bot: choice.bot }, ["current"]);
+	const toggle = useAction();
+	if (watch.kind !== "ready")
+		return (
+			<>
+				<p>{watch.kind === "failed" ? watch.error : "Checking thread watch…"}</p>
+				<Button hierarchy="secondary" onClick={props.close}>
+					Close
+				</Button>
+			</>
+		);
+	const cursor = watch.held.data.current[0];
+	const api = watch.held.plain;
+	return (
+		<Confirm
+			key={cursor?.generation ?? "off"}
+			{...props}
+			marker={{
+				cursor,
+				pending: toggle.pending,
+				control: (
+					<>
+						<Button
+							disabled={toggle.pending}
+							hierarchy="secondary"
+							onClick={() =>
+								toggle.run((ctx) =>
+									cursor
+										? api.stop({ generation: cursor.generation }, ctx)
+										: api.start({ name: choice.name, continuation }, ctx),
+								)
+							}
+						>
+							{cursor ? "Unwatch thread" : "Watch thread"}
+						</Button>
+						<ErrorLine text={toggle.error} />
+					</>
+				),
+			}}
+		/>
+	);
+}
+function Confirm({
+	marker,
+	continuation,
+	replies,
 	selection,
 	choice,
 	root,
@@ -239,12 +302,23 @@ function Review({
 	close,
 	answered,
 	back,
-}: AskProps & { choice: Choice; selection?: PrivateSelection; root: Post; back: () => void }) {
+}: ReviewProps & { marker?: { cursor: Cursor | undefined; pending: boolean; control: React.ReactNode } }) {
 	const access = useHeld(Access, { bot: choice.bot }, []);
 	const invite = useAction(),
 		send = useAction(),
 		revoke = useAction();
 	const [ticket, set] = useState<{ grant: string }>();
+	const [question, choose] = useState<{ reply: number; text: string }>();
+	const replay = continuation ? { ...continuation, ...(question ? { question } : {}) } : undefined;
+	const questions = continuation
+		? replies?.filter(
+				(r) =>
+					r.root === root.id &&
+					r.id > continuation.reply &&
+					r.position > (marker?.cursor?.after ?? 0) &&
+					!("bot" in r),
+			)
+		: undefined;
 	const api = access.kind === "ready" ? access.held.plain : undefined;
 	const revokeNow = async () => {
 		if (!api || !ticket) return;
@@ -257,7 +331,12 @@ function Review({
 				<strong>
 					@{choice.name} · {choice.hint}
 				</strong>{" "}
-				{selection ? (
+				{continuation ? (
+					<>
+						will post one public reply in #{name}. The provider gets only the preview below, not prior chats or
+						your draft.
+					</>
+				) : selection ? (
 					<>
 						will reply once in this thread. You and <strong>{name}</strong> will see the answer.
 					</>
@@ -275,9 +354,47 @@ function Review({
 					may remain in Pi. No follow-up access.
 				</p>
 			)}
+			{marker && !ticket && (
+				<div className={s.watch}>
+					<span>
+						{marker.cursor
+							? `Watching for @${choice.name}. New human replies loaded: ${questions?.length ?? 0}.`
+							: "Mark this point to pick later human replies for this bot."}{" "}
+						Nothing sends automatically.
+					</span>
+					{!invite.pending && marker.control}
+				</div>
+			)}
+			{!!questions?.length && (
+				<label>
+					{marker?.cursor ? "Include a human reply since watching" : "Include a later human reply"}
+					<select
+						className={s.question}
+						disabled={invite.pending || !!ticket}
+						value={question?.reply ?? 0}
+						onChange={(e) => {
+							const row = questions.find((r) => r.id === Number(e.target.value));
+							choose(row ? { reply: row.id, text: row.text } : undefined);
+						}}
+					>
+						<option value={0}>None</option>
+						{questions.map((r) => (
+							<option key={r.id} value={r.id}>
+								{r.name}: {r.text}
+							</option>
+						))}
+					</select>
+				</label>
+			)}
 			<div className={s.preview}>
 				<strong>What Adda will send</strong>
-				<pre>{selection ? privatePrompt(choice.name, selection) : prompt(choice.name, root.text)}</pre>
+				<pre>
+					{replay
+						? continuationPrompt(choice.name, replay)
+						: selection
+							? privatePrompt(choice.name, selection)
+							: prompt(choice.name, root.text)}
+				</pre>
 			</div>
 			<output>
 				{send.pending
@@ -299,12 +416,20 @@ function Review({
 							Cancel
 						</Button>
 						<Button
-							disabled={!api || invite.pending}
+							disabled={!api || invite.pending || marker?.pending}
 							onClick={async () => {
 								if (!api) return;
 								const result = await invite.run((ctx) =>
 									api.grant(
-										{ channel, thing, root: root.id, name: choice.name, ...(selection ? { selection } : {}) },
+										{
+											channel,
+											thing,
+											root: root.id,
+											name: choice.name,
+											...(replay ? { continuation: replay } : {}),
+											...(marker?.cursor ? { watch: marker.cursor.generation } : {}),
+											...(selection ? { selection } : {}),
+										},
 										ctx,
 									),
 								);

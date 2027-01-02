@@ -23,9 +23,10 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
+import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkPair, logAccess, serveDM } from "./dm-server.ts";
-import { ExternalReplies, PrivateTarget } from "./external.ts";
+import { ExternalReplies, PrivateTarget, Replay, Source } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { pinMembers, pinStore, servePins } from "./pin-server.ts";
@@ -57,14 +58,16 @@ const RepliesV1 = adda.table("replies", {
 const mentionColumn = opt(json(Mentions, { version: 1 }));
 const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
-const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
+const RepliesV3 = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
+const Replies = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
 const History = adda.local("history", {
-	version: 2,
+	version: 4,
 	params: {},
 	members: {
 		...pinMembers,
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),
 		verify: method(PrivateTarget),
+		source: method(Replay, Source),
 		cursors: queries(Cursor, { mine: obj(reader) }),
 		following: queries(Root, { mine: obj(reader) }),
 		unread: queries(Notice, { mine: obj(reader) }),
@@ -81,6 +84,7 @@ const History = adda.local("history", {
 				root: int(),
 				bot: opt(WorkspaceId),
 				selection: opt(PrivateSelection),
+				continuation: opt(Continuation),
 				request,
 				person: fields.person,
 				name: fields.name,
@@ -119,9 +123,17 @@ function reply({
 	position,
 	mentions,
 	bot,
-}: Omit<Post, "replies"> & { root: number; position: number; bot?: WorkspaceId | undefined }): Reply {
+	origin,
+}: Omit<Post, "replies"> & {
+	root: number;
+	position: number;
+	bot?: WorkspaceId | undefined;
+	origin?: Origin | undefined;
+}): Reply {
 	const common = { id, root, name, text, at, position };
-	return bot ? { ...common, bot: true } : { ...common, person, ...(mentions ? { mentions } : {}) };
+	return bot
+		? { ...common, bot: true, ...(origin ? { origin } : {}) }
+		: { ...common, person, ...(mentions ? { mentions } : {}) };
 }
 function recent(thing: ThingId) {
 	return query(Replies)
@@ -142,6 +154,7 @@ export default defineFacet((host) => {
 	host.serve(ExternalReplies, (_, self) => {
 		const history = self.get(History, {});
 		return {
+			source: (args, ctx) => history.source(args, ctx),
 			verify: (args, ctx) => history.verify(args, ctx),
 			root: (args, ctx) => history.root(args, ctx),
 			publish: (args, ctx) => history.reply(args, ctx),
@@ -165,6 +178,37 @@ export default defineFacet((host) => {
 			}
 			return null;
 		};
+		// Derive the public attribution from committed rows, never the caller's label or tag.
+		const replay = async (tx: Tx, { thing, root, bot, continuation: c }: Replay) => {
+			const parent = await tx.get(rows, { thing, id: root });
+			const from = await tx.get(replies, { thing, id: c.reply });
+			const handoff = c.kind === "handoff";
+			if (
+				!parent ||
+				parent.text !== c.original ||
+				!from?.bot ||
+				from.root !== root ||
+				from.text !== c.text ||
+				from.name !== c.name ||
+				(handoff ? bot === from.bot || from.origin?.handedOff : bot !== from.bot)
+			)
+				throw forbidden("Bot reply unavailable");
+			let position = 0;
+			if (c.question) {
+				const q = await tx.get(replies, { thing, id: c.question.reply });
+				if (!q || q.root !== root || q.bot || q.position <= from.position || q.text !== c.question.text)
+					throw forbidden("Question unavailable");
+				position = q.position;
+			}
+			const origin: Origin = {
+				kind: c.kind,
+				reply: from.id,
+				name: from.name,
+				handedOff: handoff || !!from.origin?.handedOff,
+				...(c.question ? { question: c.question.reply } : {}),
+			};
+			return { origin, source: { bot: from.bot, position, latest: parent.replies } };
+		};
 		const inbox = {
 			follows: self.table(Follows),
 			pending: self.table(Pending),
@@ -174,6 +218,7 @@ export default defineFacet((host) => {
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
 			...pins.members,
+			source: (args, ctx) => self.tx(async (tx) => (await replay(tx, args)).source, ctx),
 			verify: async (target, ctx) => {
 				await checkPair(target, ctx);
 				return self.tx((tx) => verify(tx, target), ctx);
@@ -253,16 +298,24 @@ export default defineFacet((host) => {
 			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),
 			recent: self.queries(
 				replies,
-				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot"] },
+				{
+					map: reply,
+					reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot", "origin"],
+				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: async ({ workspace, selection, ...args }, ctx) => {
+			reply: async ({ workspace, selection, continuation, ...args }, ctx) => {
 				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
 				const target = selection ? { ...args, workspace, selection } : undefined;
 				if (target) await checkPair(target, ctx);
 				return self.tx(async (tx) => {
 					if (target) await verify(tx, target);
 					const { thing, root, person, request } = args;
+					let origin: Origin | undefined;
+					if (continuation) {
+						if (!args.bot || selection) throw forbidden("Invalid continuation");
+						origin = (await replay(tx, { thing, root, bot: args.bot, continuation })).origin;
+					}
 					const parent = await tx.get(rows, { thing, id: root });
 					if (!parent) throw invalid("args", "Unknown message");
 					const retry = query(Replies).where((r) =>
@@ -272,6 +325,9 @@ export default defineFacet((host) => {
 					if (previous) {
 						if (
 							previous.bot !== args.bot ||
+							previous.origin?.kind !== origin?.kind ||
+							previous.origin?.reply !== origin?.reply ||
+							previous.origin?.question !== origin?.question ||
 							previous.root !== root ||
 							previous.text !== args.text ||
 							!sameMentions(previous.mentions, args.mentions)
@@ -282,7 +338,7 @@ export default defineFacet((host) => {
 					const id = ((await tx.page(replies, recent(thing), 1)).items[0]?.id ?? 0) + 1;
 					const position = parent.replies + 1;
 					tx.put(rows, { ...parent, replies: position });
-					tx.put(replies, { ...args, id, position, at: epochNow() });
+					tx.put(replies, { ...args, ...(origin ? { origin } : {}), id, position, at: epochNow() });
 					await notify(tx, inbox, args.bot ? { thing } : args, root, { id, followers });
 					return id;
 				}, ctx);
