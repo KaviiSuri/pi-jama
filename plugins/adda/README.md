@@ -2,6 +2,12 @@
 
 Chat with people in Pi Roam without a model provider, repository or other pi-jama plugins. Install the unpacked plugin directory (the one containing `plugin.json`) in a disposable Pi Roam 1.12 plugin directory. Open Adda from Home, create a channel and use Share to invite a participant. Viewers can read but cannot post. Native workspace inheritance applies.
 
+## Typing indicators
+
+In channels, readers see who is typing above the message box. Replies show only in the matching thread. Viewers can see the indicator but cannot publish one. **Direct messages do not show or send typing indicators.**
+
+Adda signals only the channel and thread, never draft text. Pi identifies the writer from their signed-in connection. Nothing is stored. The indicator clears after four seconds without edits, or sooner when you erase the draft, send, leave the box, switch rooms or background the page. Disconnecting or losing write access also removes it. Multiple tabs count once.
+
 ## Direct messages
 
 In the sidebar, choose **Direct messages → + New message** and select someone listed by Pi in the current channel or space. On a phone, open Channels first. The server checks both people have a role there. Opening the same pair from another space reuses the conversation. The sidebar shows the other person's name as it was when the DM was created. There is no session, agent or second transcript.

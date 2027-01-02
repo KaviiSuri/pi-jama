@@ -42,6 +42,7 @@ import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
+import { ConversationShown } from "./typing-view.tsx";
 import type { Address } from "./unread.ts";
 export default defineFacet((host, self) => {
 	host.serve(AskBot, { compose: (table) => table[0]?.value });
@@ -91,22 +92,24 @@ function Adda({ path, route }: AppProps<Address | null>) {
 		/>
 	);
 }
-function Compact() {
+function Compact({ shown }: { shown: boolean }) {
 	return (
-		<ConversationPicker
-			room={({ workspace, name, direct }, open) => (
-				<Room
-					key={workspace}
-					workspace={workspace}
-					name={name}
-					direct={direct}
-					open={open}
-					compact
-					address={null}
-					live={() => {}}
-				/>
-			)}
-		/>
+		<ConversationShown.Provider value={shown}>
+			<ConversationPicker
+				room={({ workspace, name, direct }, open) => (
+					<Room
+						key={workspace}
+						workspace={workspace}
+						name={name}
+						direct={direct}
+						open={open}
+						compact
+						address={null}
+						live={() => {}}
+					/>
+				)}
+			/>
+		</ConversationShown.Provider>
 	);
 }
 function Room({
@@ -596,6 +599,7 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 				</ReactionFeed>
 			</div>
 			<MessageComposer
+				root={root.id}
 				label="Reply in thread"
 				roots={[root]}
 				replies={rows}
