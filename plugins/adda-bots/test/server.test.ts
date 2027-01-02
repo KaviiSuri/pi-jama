@@ -21,6 +21,7 @@ import { Direct } from "../../adda/dm.ts";
 import { Bot, BotProfile } from "../../bots/contract.ts";
 import { OwnMemory } from "../../memory/own.ts";
 import { Access, bridge, Restrict } from "../contract.ts";
+import { prompt, tag } from "../identity.ts";
 
 it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
@@ -125,9 +126,26 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		const thing = idOf(Log, logRow!)!;
 		const log = await c.get(Log.contract, { workspace: channel, thing });
 		const root = await log.send!({ text: "SCOPED_TOPIC", request: "topic" }, c);
-		await log.send!({ text: "PRIVATE_OTHER", request: "other" }, c);
+		const other = await log.send!({ text: "@Echo PRIVATE_OTHER", request: "other" }, c);
+		await log.reply!({ root: other, request: "plain", text: "@Echo PRIVATE_REPLY" }, c);
 		const access = await c.get(Access, { bot });
-		const scope = { channel, thing, root };
+		const scope = { channel, thing, root, name: "Echo" };
+		const { workspace: twin } = await home.makeWorkspace!(
+			{
+				kind: Bot.name,
+				name: "Echo",
+				input: { job: "PRIVATE_TWIN", appearance: { shape: "round", color: "pink", face: "happy" } },
+			},
+			c,
+		);
+		const hint = await tag(thing, root, bot);
+		assert.notEqual(hint, await tag(thing, root, twin));
+		assert.notEqual(hint, await tag(thing, other, bot));
+		const twinAccess = await c.get(Access, { bot: twin });
+		const beforeRename = await twinAccess.grant(scope, c);
+		await (await c.get(Workspace, { workspace: twin })).setName!({ name: "Changed" }, c);
+		await assert.rejects(twinAccess.invoke(beforeRename, c));
+		await assert.rejects(access.grant({ ...scope, name: "Impostor" }, c));
 		await assert.rejects(access.invoke({ grant: "missing" }, c));
 		await assert.rejects(access.grant({ ...scope, root: 999 }, c));
 		await assert.rejects(access.grant({ ...scope, channel: pi }, c));
@@ -137,6 +155,9 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		await log.follow!({ root, active: true }, c);
 		const ticket = await access.grant(scope, c);
 		await assert.rejects((await c.get(Access, { bot: pi })).invoke(ticket, c));
+		await assert.rejects(twinAccess.invoke(ticket, c));
+		// Neither typed @Echo nor an invitation or a revoked grant starts a model request.
+		await assert.rejects(readFile(capture), { code: "ENOENT" });
 		const id = await access.invoke(ticket, c);
 		// The sponsoring owner follows this thread. Treating them as author loses this notice.
 		assert.deepEqual(await until(log.unread!, (r) => !!r.length, c), [{ root, reply: id, mention: false }]);
@@ -146,7 +167,7 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		assert.deepEqual(replies[0], {
 			id,
 			root,
-			name: "Echo",
+			name: `Echo · ${await tag(thing, root, bot)}`,
 			bot: true,
 			text: "Restricted answer",
 			position: 1,
@@ -184,7 +205,7 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		const log = await c.get(Log.contract, { workspace: channel, thing });
 		const [publicReply] = await log.thread!({ root, before: 100 }, c);
 		assert.ok(publicReply && "bot" in publicReply && publicReply.bot === true);
-		assert.equal(publicReply.name, peer.name);
+		assert.equal(publicReply.name, `${peer.name} · ${await tag(thing, root, bot)}`);
 		assert.ok(!JSON.stringify(publicReply).includes(bot) && !("person" in publicReply));
 		await log.react!({ kind: "reply", id: publicReply.id, emoji: "👍", active: true }, c);
 		await log.reply!({ root, request: "person", text: "Human answer" }, c);
@@ -205,7 +226,9 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 			{ text: "PRIVATE_DM", request: "dm" },
 			c,
 		);
-		await assert.rejects((await c.get(Access, { bot })).grant({ channel: dm, thing: privateLog, root: dmRoot }, c));
+		await assert.rejects(
+			(await c.get(Access, { bot })).grant({ name: "Echo", channel: dm, thing: privateLog, root: dmRoot }, c),
+		);
 	}, context);
 	server = await server.restart(context);
 	await (await server.client(me, context)).root(async (c) => {
@@ -226,7 +249,7 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 			const request = JSON.parse(input);
 			assert.deepEqual(Object.keys(request), ["messages"]);
 			assert.equal(request.messages.length, 1);
-			assert.match(request.messages[0].content[1].text, /SCOPED_TOPIC/);
+			assert.equal(request.messages[0].content[1].text, prompt("Echo", "SCOPED_TOPIC"));
 		}
 	}, context);
 	// Independent server probes on restart: the persisted child stays restricted,

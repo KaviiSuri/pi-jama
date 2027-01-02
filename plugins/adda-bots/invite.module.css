@@ -1,0 +1,66 @@
+.popup {
+	width: min(440px, calc(100vw - 24px));
+	max-height: calc(100dvh - 32px);
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 20px;
+	box-sizing: border-box;
+	overflow-wrap: anywhere;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+.popup h2,
+.popup p,
+.popup pre {
+	margin: 0;
+}
+.popup h2 {
+	font-size: 1.125rem;
+}
+.popup p {
+	line-height: 1.45;
+}
+.popup footer {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+.popup button {
+	max-width: 100%;
+}
+.list,
+.preview {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	overflow-y: auto;
+	min-height: 60px;
+}
+.list button {
+	justify-content: flex-start;
+	flex-shrink: 0;
+}
+.clip {
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
+	min-width: 0;
+}
+.preview {
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 10px;
+	padding: 12px;
+}
+.preview strong,
+.popup output {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.preview pre {
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
