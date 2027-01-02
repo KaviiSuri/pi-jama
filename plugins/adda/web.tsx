@@ -1,5 +1,5 @@
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import type { Context, PersonId } from "@earendil-works/pi-roam/v1";
 import { defineFacet, idOf, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type AppProps,
@@ -77,6 +77,7 @@ function Adda({ path, route }: AppProps<Address | null>) {
 					live={() => route.replace(null)}
 					workspace={channel.workspace}
 					direct={!!channel.direct}
+					peer={channel.peer}
 					name={channel.name}
 					open={open}
 				/>
@@ -91,10 +92,12 @@ function Room({
 	name,
 	open,
 	direct,
+	peer,
 }: {
 	address: Address | null;
 	live: () => void;
 	direct: boolean;
+	peer?: PersonId;
 	workspace: WorkspaceId;
 	name: string;
 	open: () => void;
@@ -132,8 +135,10 @@ function Room({
 			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
 				<MentionScope.Provider
 					value={
-						!direct && place.kind === "ready" && place.held.data.info.kind === Channel.name && row
-							? { channel: workspace, thing: row.thing, name }
+						place.kind === "ready" &&
+						row &&
+						(direct ? peer && place.held.data.info.kind === DM.name : place.held.data.info.kind === Channel.name)
+							? { channel: workspace, thing: row.thing, name, peer }
 							: null
 					}
 				>
@@ -561,6 +566,7 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 			<MessageComposer
 				label="Reply in thread"
 				roots={[root]}
+				replies={rows}
 				answered={end}
 				send={reply ? (args, ctx) => reply({ ...args, root: root.id }, ctx) : undefined}
 				sent={end}

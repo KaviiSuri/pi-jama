@@ -8,6 +8,7 @@ import {
 	idOf,
 	NO_KIND,
 	type PersonId,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	sessionOf,
 	type ThingId,
@@ -16,19 +17,27 @@ import {
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { admitOwner, ServerRuntime, Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, RolePersons, ServerRuntime, Things, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { Channel, Log } from "../adda/contract.ts";
 import { ExternalReplies } from "../adda/external.ts";
+import type { PrivateSelection } from "../adda/private-selection.ts";
 import { Bot, BotProfile } from "../bots/contract.ts";
 import { ExternalChats } from "../bots/external.ts";
 import { Access, bridge, Restrict } from "./contract.ts";
-import { prompt, tag } from "./identity.ts";
+import { privatePrompt, prompt, tag } from "./identity.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
-type Scope = { bot: WorkspaceId; person: PersonId; channel: WorkspaceId; thing: ThingId; root: number };
+type Scope = {
+	bot: WorkspaceId;
+	person: PersonId;
+	channel: WorkspaceId;
+	thing: ThingId;
+	root: number;
+	selection?: PrivateSelection;
+};
 const denied = () => forbidden("Discussion unavailable");
-async function check({ bot, person, channel, thing }: Scope, ctx: Context) {
+async function check({ bot, person, channel, thing, root, selection }: Scope, ctx: Context) {
 	const things = await ctx.get(Things, {});
 	const callerKey = callerKeyOf({ kind: "person", person });
 	const [home, room, log, states] = await Promise.all([
@@ -41,7 +50,7 @@ async function check({ bot, person, channel, thing }: Scope, ctx: Context) {
 		(await ctx.get(WorkspaceKindOf, { workspace: bot })).kind.value !== Bot.name ||
 		!home ||
 		!home.ticks.includes("rename") ||
-		(await ctx.get(WorkspaceKindOf, { workspace: channel })).kind.value !== Channel.name ||
+		(!selection && (await ctx.get(WorkspaceKindOf, { workspace: channel })).kind.value !== Channel.name) ||
 		!room ||
 		!room.ticks.includes("present") ||
 		log?.kind !== Log.name ||
@@ -51,6 +60,8 @@ async function check({ bot, person, channel, thing }: Scope, ctx: Context) {
 		states.some((r) => r.archived)
 	)
 		throw denied();
+	if (selection)
+		await (await ctx.get(ExternalReplies, {})).verify({ workspace: channel, thing, person, root, selection }, ctx);
 	const profile = await ctx.get(BotProfile, { workspace: bot });
 	if ((await until(profile.profile, () => true, ctx)).paused) throw denied();
 	return home.name;
@@ -71,7 +82,21 @@ async function prepare(workspace: WorkspaceId, ctx: Context) {
 		if (r.thing === model.provider || !r.hidden || r.kind === "pi.agent-to-agent.messages")
 			await things.hideThing!({ thing: r.thing, shown: r.thing === model.provider }, ctx);
 	}
-	return model;
+	return { model, agentThing: thing };
+}
+// A private workspace can still admit inherited admins. Include group/thing roles
+// anywhere on Pi and ask for effective rights on the exact fresh session.
+async function audience(workspace: WorkspaceId, thing: ThingId, { person, selection }: Scope, c: Context) {
+	if (!selection) return;
+	const things = await c.get(Things, {});
+	const people = (await c.get(RolePersons, { workspace: PI_WORKSPACE })).persons.value;
+	if (!people.includes(person)) throw denied();
+	for (const id of people) {
+		if (id === person || id === selection.peer) continue;
+		const callerKey = callerKeyOf({ kind: "person", person: id });
+		const answer = await things.answerOf({ workspace, thing, callerKey }, c);
+		if (answer?.ticks.includes("read")) throw denied();
+	}
 }
 export default defineFacet((host) => {
 	// Short-lived, one answer per grant. Restart discards all authority.
@@ -91,10 +116,10 @@ export default defineFacet((host) => {
 				return scope;
 			}
 			return {
-				grant: async ({ channel, thing, root, name }, ctx) => {
-					const scope = { channel, thing, root, person, bot };
+				grant: async ({ channel, thing, root, name, selection }, ctx) => {
+					const scope = { channel, thing, root, person, bot, selection };
 					if ((await check(scope, ctx)) !== name) throw denied();
-					await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
+					if (!selection) await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
 					for (const [id, g] of grants) if (g.expires <= Date.now()) grants.delete(id);
 					const grant = randomUUID();
 					grants.set(grant, { ...scope, name, expires: Date.now() + 300000 });
@@ -109,7 +134,7 @@ export default defineFacet((host) => {
 				},
 				invoke: async ({ grant }, ctx) => {
 					const scope = get(grant);
-					const { thing, root } = scope;
+					const { thing, root, selection } = scope;
 					if ((await check(scope, ctx)) !== scope.name) throw denied();
 					get(grant);
 					if (scope.reply) return scope.reply;
@@ -119,71 +144,89 @@ export default defineFacet((host) => {
 						{ workspace: bot, person, name: "Adda discussion" },
 						ctx,
 					);
-					const model = await prepare(child, ctx);
-					return runtime.value.host.root(async (server) => {
-						const session = sessionOf(child);
-						const conversation = await (await server.get(Restrict, { session })).prepare(model, server);
-						const control = await server.get(SessionControl, { session });
-						const info = (await ctx.get(Workspace, { workspace: child })).info.value;
-						const inherited = await ctx.get(ThingsList, { workspace: child, kind: NO_KIND, from: "above" });
-						if (
-							!info.present ||
-							!info.private ||
-							info.parent !== bot ||
-							info.showsThings ||
-							(await until(inherited.list, () => true, ctx)).rows.some(
-								(r) => !r.hidden && r.thing !== model.provider,
-							)
-						)
-							throw denied();
-						const replies = await ctx.get(ExternalReplies, {});
-						const text = await replies.root({ thing, root }, ctx);
-						const label = `${scope.name} · ${await tag(thing, root, bot)}`;
-						const name = await check(scope, ctx);
-						if (name !== scope.name) throw denied();
-						get(grant);
-						await control.send(
-							{
-								conversation,
-								requestId: grant,
-								author: { kind: "plugin", plugin: bridge.name, name: "Adda" },
-								text: prompt(name, text),
-							},
-							server,
-						);
-						for (;;) {
-							get(grant);
-							const result = await control.answer({ conversation, entries: 20 }, server);
-							if (result.state === "idle") {
-								const answer = result.answers[0];
-								if (
-									result.answers.length !== 1 ||
-									answer?.author?.kind !== "plugin" ||
-									answer.author.plugin !== bridge.name ||
-									!answer.text.trim()
+					try {
+						const { model, agentThing } = await prepare(child, ctx);
+						return await runtime.value.host.root(async (server) => {
+							const session = sessionOf(child);
+							const conversation = await (await server.get(Restrict, { session })).prepare(model, server);
+							const control = await server.get(SessionControl, { session });
+							const info = (await ctx.get(Workspace, { workspace: child })).info.value;
+							const inherited = await ctx.get(ThingsList, { workspace: child, kind: NO_KIND, from: "above" });
+							if (
+								!info.present ||
+								!info.private ||
+								info.parent !== bot ||
+								info.showsThings ||
+								(await until(inherited.list, () => true, ctx)).rows.some(
+									(r) => !r.hidden && r.thing !== model.provider,
 								)
-									throw denied();
-								if ((await check(scope, ctx)) !== name) throw denied();
+							)
+								throw denied();
+							const replies = await ctx.get(ExternalReplies, {});
+							const text = selection
+								? privatePrompt(scope.name, selection)
+								: prompt(scope.name, await replies.root({ thing, root }, ctx));
+							const label = `${scope.name} · ${await tag(thing, root, bot)}`;
+							await audience(child, agentThing, scope, ctx);
+							const name = await check(scope, ctx);
+							if (name !== scope.name) throw denied();
+							get(grant);
+							await control.send(
+								{
+									conversation,
+									requestId: grant,
+									author: { kind: "plugin", plugin: bridge.name, name: "Adda" },
+									text,
+								},
+								server,
+							);
+							for (;;) {
 								get(grant);
-								scope.publishing = replies.publish(
-									{
-										workspace: scope.channel,
-										thing,
-										root,
-										bot,
-										person,
-										name: label,
-										text: answer.text,
-										request: `bot:${grant}`,
-									},
+								const result = await control.answer({ conversation, entries: 20 }, server);
+								if (result.state === "idle") {
+									const answer = result.answers[0];
+									if (
+										result.answers.length !== 1 ||
+										answer?.author?.kind !== "plugin" ||
+										answer.author.plugin !== bridge.name ||
+										!answer.text.trim()
+									)
+										throw denied();
+									await audience(child, agentThing, scope, ctx);
+									if ((await check(scope, ctx)) !== name) throw denied();
+									get(grant);
+									scope.publishing = replies.publish(
+										{
+											workspace: scope.channel,
+											...(selection ? { selection } : {}),
+											thing,
+											root,
+											bot,
+											person,
+											name: label,
+											text: answer.text,
+											request: `bot:${grant}`,
+										},
+										ctx,
+									);
+									scope.reply = await scope.publishing;
+									return scope.reply;
+								}
+								await wait(60, undefined, { signal: ctx.abortSignal });
+							}
+						}, ctx);
+					} finally {
+						// Only the fresh, non-primary session returned by this invocation. Never
+						// look up a chat by name. Removal also checks parent at commit time.
+						if (selection) {
+							const info = (await ctx.get(Workspace, { workspace: child })).info.value;
+							if (info.present && info.parent === bot && info.private)
+								await (await ctx.get(Workspace, { workspace: bot })).removeWorkspace!(
+									{ workspace: child },
 									ctx,
 								);
-								scope.reply = await scope.publishing;
-								return scope.reply;
-							}
-							await wait(60, undefined, { signal: ctx.abortSignal });
 						}
-					}, ctx);
+					}
 				},
 			};
 		},

@@ -4,7 +4,7 @@ import { usePeople } from "@earendil-works/pi-roam/v1/web";
 import { createContext, type RefObject, useMemo } from "react";
 
 import type { AskProps } from "./ask.ts";
-export const MentionScope = createContext<Pick<AskProps, "channel" | "thing" | "name"> | null>(null);
+export const MentionScope = createContext<Pick<AskProps, "channel" | "thing" | "name" | "peer"> | null>(null);
 export type PersonChip = { person: PersonId; name: string; id: string; label: string };
 const triggers = [{ character: "@", spaces: 1 }];
 type Trigger = { prefix: RefObject<ComposerValue<PersonChip> | undefined> };

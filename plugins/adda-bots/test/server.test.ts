@@ -21,9 +21,9 @@ import { Direct } from "../../adda/dm.ts";
 import { Bot, BotProfile } from "../../bots/contract.ts";
 import { OwnMemory } from "../../memory/own.ts";
 import { Access, bridge, Restrict } from "../contract.ts";
-import { prompt, tag } from "../identity.ts";
+import { privatePrompt, prompt, tag } from "../identity.ts";
 
-it("one restricted channel answer", { timeout: 30000 }, async (t) => {
+it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const repo = join(import.meta.dirname, "../../..");
@@ -273,5 +273,136 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		assert.doesNotMatch(seen[2]!, /PRIVATE_|codemode|tools/);
 		for (const marker of ["PRIVATE_JOB", "PRIVATE_MEMORY", "PRIVATE_FILE", "codemode"])
 			assert.ok(seen[3]!.includes(marker), marker);
+	}, context);
+
+	const outsider = await person(server, { name: "Outside", in: [channel], role: "participant" }, context);
+	const sponsor = await server.client(me, context);
+	const member = await server.client(peer, context);
+	const otherDM = await member.root(
+		async (c) => (await c.get(Direct, {})).open({ scope: channel, peer: outsider.person }, c),
+		context,
+	);
+	const { dm, dmLog, dmRoot, expired } = await sponsor.root(async (c) => {
+		const messages = async (workspace: typeof channel) =>
+			idOf(
+				Log,
+				(
+					await until(
+						(
+							await c.get(ThingsList, { workspace, kind: Log.name, from: "here" })
+						).list,
+						(list) => list.rows.length > 0,
+						c,
+					)
+				).rows[0]!,
+			)!;
+		const dm = await (await c.get(Direct, {})).open({ scope: channel, peer: peer.person }, c);
+		const dmLog = await messages(dm);
+		const log = await c.get(Log.contract, { workspace: dm, thing: dmLog });
+		const dmRoot = await log.send!({ text: "DO_NOT_SHARE", request: "private-root" }, c);
+		const another = await log.send!({ text: "SECOND_TOPIC", request: "side" }, c);
+		const elsewhere = await log.reply!({ root: another, text: "CROSS_THREAD", request: "another" }, c);
+		const reply = await member.root(
+			async (h) =>
+				(await h.get(Log.contract, { workspace: dm, thing: dmLog })).reply!(
+					{ root: dmRoot, text: "SELECTED_REPLY", request: "selected" },
+					h,
+				),
+			context,
+		);
+		const item = { reply, text: "SELECTED_REPLY" };
+		const selection = { peer: peer.person, items: [item] };
+		const scope = { name: "Echo", channel: dm, thing: dmLog, root: dmRoot, selection };
+		const access = await c.get(Access, { bot });
+		const foreign = await messages(otherDM);
+		await member.root(
+			async (h) =>
+				(await h.get(Log.contract, { workspace: otherDM, thing: foreign })).send!(
+					{ text: "OTHER_DM", request: "outside" },
+					h,
+				),
+			context,
+		);
+		await assert.rejects(
+			access.grant(
+				{
+					...scope,
+					channel: otherDM,
+					thing: foreign,
+					root: 1,
+					selection: { peer: peer.person, items: [{ reply: 0, text: "OTHER_DM" }] },
+				},
+				c,
+			),
+		);
+		await assert.rejects(access.grant({ ...scope, thing }, c));
+		await assert.rejects(access.grant({ ...scope, selection: { ...selection, peer: outsider.person } }, c));
+		for (const items of [
+			[],
+			[item, item],
+			[{ reply: elsewhere, text: "CROSS_THREAD" }],
+			[{ reply, text: "changed" }],
+		])
+			await assert.rejects(access.grant({ ...scope, selection: { ...selection, items } }, c));
+		const cancel = await access.grant(scope, c);
+		await access.revoke(cancel, c);
+		await assert.rejects(access.invoke(cancel, c));
+		const home = await c.get(Workspace, { workspace: bot });
+		const children = async () =>
+			(await until(home.children, (v) => v.rows.length >= 2, c)).rows.map((r) => r.workspace).sort();
+		const before = await children();
+		assert.ok(before.includes(child) && before.includes(primary));
+		const party = { kind: "person" as const, person: outsider.person };
+		await home.setRole!({ party, role: "admin" }, c);
+		const unsafe = await access.grant(scope, c);
+		await assert.rejects(access.invoke(unsafe, c));
+		await home.unsetRole!({ party }, c);
+		assert.equal((await requests()).length, 4);
+		const ticket = await access.grant(scope, c);
+		await log.reply!({ root: dmRoot, text: "LATER", request: "later" }, c);
+		const id = await access.invoke(ticket, c);
+		assert.equal(await access.invoke(ticket, c), id);
+		const thread = await member.root(
+			async (h) =>
+				(await h.get(Log.contract, { workspace: dm, thing: dmLog })).thread!({ root: dmRoot, before: 100 }, h),
+			context,
+		);
+		assert.ok(thread.some((r) => r.id === id && "bot" in r && r.text === "Restricted answer"));
+		await assert.rejects(
+			access.grant({ ...scope, selection: { ...selection, items: [{ reply: id, text: "Restricted answer" }] } }, c),
+		);
+		const second = { ...selection, items: [{ reply: 0, text: "DO_NOT_SHARE" }] };
+		await access.invoke(await access.grant({ ...scope, selection: second }, c), c);
+		const seen = await requests();
+		assert.equal(seen.length, 6);
+		for (const [index, chosen] of [selection, second].entries()) {
+			const input = seen[4 + index]!;
+			assert.doesNotMatch(input, /PRIVATE_|LATER|CROSS_THREAD|codemode|tools/);
+			const { messages } = JSON.parse(input);
+			assert.equal(messages.length, 1);
+			assert.deepEqual(
+				messages[0].content.map((v: { text: string }) => v.text),
+				['<sender kind="plugin" plugin="kavii.adda-bots" name="Adda"/>', privatePrompt("Echo", chosen)],
+			);
+		}
+		assert.deepEqual(await children(), before);
+		const expired = await access.grant(scope, c);
+		const revoked = await access.grant(scope, c);
+		const place = await c.get(Workspace, { workspace: dm });
+		const participant = { kind: "person" as const, person: peer.person };
+		await place.unsetRole!({ party: participant }, c);
+		await assert.rejects(access.invoke(revoked, c));
+		await place.setRole!({ party: participant, role: "participant" }, c);
+		return { dm, dmLog, dmRoot, expired };
+	}, context);
+	server = await server.restart(context);
+	await (await server.client(me, context)).root(async (c) => {
+		await assert.rejects((await c.get(Access, { bot })).invoke(expired, c));
+		const replies = await (await c.get(Log.contract, { workspace: dm, thing: dmLog })).thread!(
+			{ root: dmRoot, before: 100 },
+			c,
+		);
+		assert.equal(replies.filter((r) => "bot" in r).length, 2);
+		assert.equal((await requests()).length, 6);
 	}, context);
 });
