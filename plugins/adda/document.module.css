@@ -1,0 +1,20 @@
+.links {
+	display: grid;
+	justify-items: start;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.links button {
+	max-inline-size: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.frame {
+	display: flex;
+	flex-direction: column;
+	block-size: 70dvh;
+	min-block-size: 0;
+	overflow: auto;
+}

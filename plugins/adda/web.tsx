@@ -27,6 +27,7 @@ import { AskBot } from "./ask.ts";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
 import { DM } from "./dm.ts";
+import { DocumentLinks } from "./document-view.tsx";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
@@ -427,6 +428,7 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>
+				<DocumentLinks text={p.text} />
 				<Reactions message={p}>{children}</Reactions>
 			</div>
 		</article>
