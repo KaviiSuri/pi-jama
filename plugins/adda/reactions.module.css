@@ -12,7 +12,7 @@
 .actions .add {
 	padding: 2px 6px;
 	border-radius: 10px;
-	font-size: 13px;
+	font: var(--semantic-typography-ui-secondary);
 }
 .actions .chip {
 	border: 1px solid var(--line);
@@ -38,7 +38,7 @@
 	max-width: calc(100% - 24px);
 }
 .picker::backdrop {
-	background: #10222966;
+	background: var(--semantic-color-background-scrim);
 }
 .picker > div {
 	justify-content: space-between;
@@ -49,6 +49,6 @@
 	min-width: 42px;
 }
 .actions button[aria-pressed="true"] {
-	background: color-mix(in srgb, #179b91 17%, transparent);
-	border-color: #179b91;
+	background: var(--semantic-color-background-fill-ghost-active);
+	border-color: var(--semantic-color-border-primary);
 }
