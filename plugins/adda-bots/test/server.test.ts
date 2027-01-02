@@ -43,23 +43,21 @@ it("restricted channel and DM answers, handoffs, watches and delivery recovery",
 ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(clock)})?301000:0))`)}`,
 	);
 	const core = join(dir, "plugins/adda/server.ts");
-	const publish = "publish: (args, ctx) => history.reply(args, ctx),";
+	const publish = "return history.reply(args, ctx);";
 	const code = await readFile(core, "utf8");
-	assert.ok(code.includes(publish));
+	assert.equal(code.split(publish).length, 2, "one publication site after the room check");
 	await writeFile(
 		core,
 		`import {existsSync,readFileSync,unlinkSync} from 'node:fs';\n` +
 			code.replace(
 				publish,
-				`publish:async (args,ctx)=>{
- const file=${JSON.stringify(fault)};
+				`const file=${JSON.stringify(fault)};
  const mode=existsSync(file)?readFileSync(file,'utf8'):'';
  if(mode)unlinkSync(file);
  if(mode==='before')throw new Error('fixture: offline before commit');
  const id=await history.reply(args,ctx);
  if(mode==='after')throw new Error('fixture: lost publication acknowledgement');
- return id;
- },`,
+ return id;`,
 			),
 	);
 

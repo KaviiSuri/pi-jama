@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import s from "./adda.module.css";
 import { Channel, Space } from "./contract.ts";
 import panel from "./conversation-panel.module.css";
-import { Direct } from "./dm.ts";
+import { useDirectRooms } from "./direct-rooms.ts";
 
 const filter = { under: PI_WORKSPACE, kind: Channel.name, containers: false, makes: "", activity: false };
 type Place = { workspace: WorkspaceId; name: string; direct: boolean; label: string };
@@ -17,12 +17,12 @@ export function ConversationPicker({ room }: Props) {
 function Picker({ room }: Props) {
 	const channels = useHeld(RolePlaces, filter, ["list"]);
 	const spaces = useHeld(RolePlaces, { ...filter, kind: Space.name }, ["list"]);
-	const direct = useHeld(Direct, {}, ["rooms"]);
+	const direct = useDirectRooms();
 	const [selected, select] = useState<WorkspaceId>();
 	const [query, search] = useState("");
 	if (channels.kind === "failed") return <ErrorLine text={channels.error} />;
-	if (direct.kind === "failed") return <ErrorLine text={direct.error} />;
-	if (channels.kind === "loading" || direct.kind === "loading") return null;
+	if (direct.error) return <ErrorLine text={direct.error} />;
+	if (channels.kind === "loading" || direct.loading) return null;
 	const parents = new Map(spaces.kind === "ready" ? spaces.held.data.list.rows.map((s) => [s.workspace, s.name]) : []);
 	const places: Place[] = [];
 	if (channels.kind === "ready")
@@ -31,9 +31,7 @@ function Picker({ room }: Props) {
 			const space = parent && parents.get(parent.workspace);
 			places.push({ workspace, name, direct: false, label: `${space ? `${space} / ` : ""}#${name}` });
 		}
-	if (direct.kind === "ready")
-		for (const { workspace, name } of direct.held.data.rooms)
-			places.push({ workspace, name, direct: true, label: `@${name}` });
+	for (const { workspace, name } of direct.rooms) places.push({ workspace, name, direct: true, label: `@${name}` });
 	// Never fall back to a different conversation after a revocation.
 	const current = places.find((p) => p.workspace === selected);
 	const matches = places.filter((p) => p.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));

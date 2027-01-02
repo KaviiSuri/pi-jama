@@ -25,7 +25,7 @@ import {
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
-import { checkPair, logAccess, serveDM } from "./dm-server.ts";
+import { checkBotRoom, checkPair, logAccess, serveDM } from "./dm-server.ts";
 import { ExternalReplies, PrivateTarget, Receipt, Replay, Source } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
@@ -159,7 +159,10 @@ export default defineFacet((host) => {
 			source: (args, ctx) => history.source(args, ctx),
 			verify: (args, ctx) => history.verify(args, ctx),
 			root: (args, ctx) => history.root(args, ctx),
-			publish: (args, ctx) => history.reply(args, ctx),
+			publish: async (args, ctx) => {
+				await checkBotRoom(args, ctx);
+				return history.reply(args, ctx);
+			},
 		};
 	});
 	host.serve(History, (_, self) => {
