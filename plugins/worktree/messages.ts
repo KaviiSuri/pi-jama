@@ -6,7 +6,10 @@ const size = (kb: number) =>
 export const messages = chatWorktreePlugin.messages({
 	en: {
 		label: "Worktree",
-		hint: "Work in a new worktree instead of the project folder",
+		from: "Worktree from",
+		checkout: "Work in current checkout",
+		local: "local",
+		detached: "Detached HEAD",
 		cleanup: "Clean up",
 		open: "Clean up worktrees…",
 		intro: "Worktrees that Pi Roam made for chats and subtasks. Nothing here is ever removed by itself, and a branch always stays.",

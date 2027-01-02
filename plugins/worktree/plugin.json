@@ -3,7 +3,7 @@
 	"name": "kavii.worktree",
 	"version": "0.1.0",
 	"title": "Worktree option",
-	"description": "“Worktree” beside the start composer: the new chat works in a git worktree and branch of its own. Its branch shows in the title bar.",
+	"description": "Start Git project chats in a new worktree from a branch, or work in the current checkout. See the active branch beside the model.",
 	"icon": "call_split",
 	"requires": ["beowulf.worktree", "pi.sessions", "pi.coding"]
 }

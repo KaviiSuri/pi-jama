@@ -22,7 +22,7 @@ It sets up the app's own Pi (`default`, port 8799); sessions and settings that a
 
 ## How work goes
 
-- **Everything starts in Pi's own composer**, as a plain chat. Beside it are two options: *Worktree* (the chat gets a git worktree and branch of its own) and *Save to Backlog* (kept as a task nobody starts, no model is asked).
+- **Everything starts in Pi's own composer**, as a plain chat. Beside it are two options: *Worktree from* (default for Git projects: origin’s default branch when known, another local or remote branch, or *Work in current checkout*) and *Save to Backlog* (kept as a task nobody starts, no model is asked).
 - **A chat grows into a task** when I ask for its spec to be saved, run `/to-spec` or `/to-tickets` in it, or use its ⋯ › *Turn into a task*. It stays the same chat. One agent owns the task and its checklist. Ask for delegation (`start({split:true})`) to use separate workers.
 - **Nothing starts until I say so**: *Start* on the task's page, or saying "start", "go" or the like in its chat: both are the same action. The chat's turn ends there, and its work comes back to it once it has a worktree.
 - **A task can wait for other tasks**, a subtask for subtasks. What was told to start and waits starts by itself once those are done.
@@ -58,7 +58,7 @@ Agents can report setup problems with `kavii__complaints__triage__complain` with
 | [`plugins/bots`](plugins/bots/README.md) | Personal bots with plush characters, a shared job and separate chats |
 | [`plugins/voice`](plugins/voice/README.md) | Voice, Dictate and Read aloud (`badlogic.voice`) |
 | `plugins/tasks` | Tasks: their page and row, the project's board and lead, the agents' tools, *Save to Backlog* |
-| `plugins/worktree` | The *Worktree* option, the branch in the title bar, and the *Clean up* page |
+| `plugins/worktree` | The *Worktree from* picker, the branch beside the model and in the title bar, and the *Clean up* page |
 | `plugins/pulls` | The outside Pull requests plugin, in chats and not in tasks |
 | `lib/` | What a composer option needs, for both |
 | `plugins/inbox` | The Inbox row and Home tile, short questions, and bringing answers back to the agent |
