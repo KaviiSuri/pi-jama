@@ -30,9 +30,11 @@ import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
+import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./reading.tsx";
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
+import type { Address } from "./unread.ts";
 export default defineFacet((_, self) => {
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
@@ -82,7 +84,14 @@ function Room({
 }) {
 	const list = useThings(workspace, { kind: Log, from: "here" });
 	const row = list.kind === "ready" ? list.rows.find((r) => r.fixed) : undefined;
-	const log = useThing(Log, workspace, row && idOf(Log, row), ["latest", "recent", "reactionChange"]);
+	const log = useThing(Log, workspace, row && idOf(Log, row), [
+		"latest",
+		"recent",
+		"reactionChange",
+		"following",
+		"cursor",
+		"unread",
+	]);
 	const place = useWorkspace(workspace, ["info"]);
 	const [sharing, share] = useState(false);
 	const canShare = !direct && place.kind === "ready" && place.held.can.share;
@@ -115,15 +124,25 @@ function Room({
 							write: log.held.can.write?.react,
 						}}
 					>
-						<Timeline
-							latest={log.held.data.latest}
-							recent={log.held.data.recent}
-							thread={log.held.can.read.thread}
-							reply={log.held.can.write?.reply}
-							name={`${direct ? "@" : "#"}${name}`}
-							older={log.held.can.read.older}
-							send={log.held.can.write?.send}
-						/>
+						<Reading.Provider
+							value={{
+								through: log.held.data.cursor?.[0]?.through ?? 0,
+								notices: log.held.data.unread?.toReversed() ?? [],
+								following: log.held.data.following ?? [],
+								follow: log.held.can.read.follow,
+								seen: log.held.can.read.seen,
+							}}
+						>
+							<Timeline
+								latest={log.held.data.latest}
+								recent={log.held.data.recent}
+								thread={log.held.can.read.thread}
+								reply={log.held.can.write?.reply}
+								name={`${direct ? "@" : "#"}${name}`}
+								older={log.held.can.read.older}
+								send={log.held.can.write?.send}
+							/>
+						</Reading.Provider>
 					</ReactionSource.Provider>
 				</MentionScope.Provider>
 			) : log.kind === "loading" && (!row ? list.kind === "loading" : true) ? null : (
@@ -180,11 +199,47 @@ function Timeline({
 		}
 		last.current = recent.at(-1)?.id ?? 0;
 	}, [recent]);
+	const { notices } = useReading();
+	const jumpLoad = useAction();
+	const destination = useRef<Address | null>(null);
+	const [resume, setResume] = useState<Address>();
+	const error = useReadVisible(feed, posts, jumpLoad.pending);
+	async function jump(address: Address) {
+		const result = await jumpLoad.run(async (ctx) => {
+			let before = posts[0]?.id;
+			const pages: (readonly Post[])[] = [];
+			while (before && before > address.root) {
+				const page = await older({ before }, ctx);
+				if (!page.length) break;
+				pages.push(page);
+				before = page[0]?.id;
+			}
+			return pages.reverse().flat();
+		});
+		if (result.kind !== "done") return;
+		destination.current = address;
+		bottom.current = false;
+		setPosts((current) => [...prepend(current, result.value)]);
+	}
+	useLayoutEffect(() => {
+		const address = destination.current;
+		if (!address) return;
+		destination.current = null;
+		const post = posts.find((p) => p.id === address.root);
+		const node = feed.current?.querySelector<HTMLElement>(`article[data-post="${address.root}"]`);
+		node?.scrollIntoView({ block: "center" });
+		if (address.reply && post) {
+			trigger.current = node?.querySelector("button[aria-expanded]") ?? null;
+			setResume(address);
+			select(post);
+		}
+	}, [posts]);
 	const root = selected && (posts.find((p) => p.id === selected.id) ?? selected);
 	function toggle(button?: HTMLButtonElement, post?: Post) {
 		const target = button ?? trigger.current;
 		if (target) anchor.current = { node: target, top: target.getBoundingClientRect().top };
 		trigger.current = target;
+		setResume(undefined);
 		select(post);
 	}
 	const first = posts[0]?.id;
@@ -217,6 +272,9 @@ function Timeline({
 	return (
 		<div className={t.split}>
 			<div className={t.channel}>
+				<UnreadBar latest={posts.at(-1)?.id ?? 0} pending={jumpLoad.pending} jump={jump} />
+				{error}
+				<ErrorLine text={jumpLoad.error} />
 				<div
 					ref={feed}
 					className={s.feed}
@@ -252,6 +310,7 @@ function Timeline({
 											onClick={(e) => toggle(e.currentTarget, p)}
 										>
 											{p.replies ? count(p.replies) : "Reply"}
+											{notices.some((n) => n.root === p.id && n.reply > 0) ? " · Unread" : ""}
 										</button>
 									)}
 								</Message>
@@ -269,7 +328,16 @@ function Timeline({
 				/>
 			</div>
 			{root && (
-				<Thread key={root.id} root={root} thread={thread} reply={reply} recent={recent} close={() => toggle()} />
+				<Thread
+					resume={resume}
+					firstUnread={notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
+					key={root.id}
+					root={root}
+					thread={thread}
+					reply={reply}
+					recent={recent}
+					close={() => toggle()}
+				/>
 			)}
 		</div>
 	);
@@ -279,7 +347,7 @@ function count(n: number) {
 }
 function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode }) {
 	return (
-		<article data-id={p.id}>
+		<article data-id={p.id} data-post={"root" in p ? p.root : p.id} data-reply={"root" in p ? p.id : 0}>
 			<span aria-hidden="true" className={s.avatar}>
 				{Array.from(p.name)[0]}
 			</span>
@@ -294,21 +362,35 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 	);
 }
 type ThreadProps = {
+	firstUnread: number | undefined;
+	resume: Address | undefined;
 	root: Post;
 	recent: readonly Reply[];
 	close: () => void;
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
 	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
-function Thread({ root, recent, thread, reply, close }: ThreadProps) {
+function Thread({ resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
 	const [rows, setRows] = useState<readonly Reply[]>([]);
 	const load = useAction();
+	const [target, setTarget] = useState(firstUnread);
+	const error = useReadVisible(feed, rows, !!target);
 	const anchor = useRef<{ node: Element; top: number } | null>(null);
 	async function earlier(before: number) {
-		const result = await load.overlap((ctx) => thread({ root: root.id, before }, ctx));
+		const result = await load.overlap(async (ctx) => {
+			let page = await thread({ root: root.id, before }, ctx);
+			const pages = [page];
+			while (target && page[0] && page[0].position > 1 && page[0].id > target) {
+				const older = await thread({ root: root.id, before: page[0].id }, ctx);
+				if (!older.length) break;
+				page = older;
+				pages.push(page);
+			}
+			return pages.reverse().flat();
+		});
 		if (result.kind !== "done") return;
 		if (before !== Number.MAX_SAFE_INTEGER) {
 			const node = feed.current?.querySelectorAll("article")[1];
@@ -322,6 +404,10 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 			preventScroll: true,
 		});
 	}, []);
+	// A desktop notification can target the thread already open. Keep its draft.
+	useLayoutEffect(() => {
+		if (resume) setTarget(resume.reply);
+	}, [resume]);
 	const last = useRef<number | undefined>(undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: load once on open and resync after missed live replies.
 	useLayoutEffect(() => {
@@ -340,12 +426,21 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 	}
 	// biome-ignore lint/correctness/useExhaustiveDependencies: follow live replies only at the end
 	useLayoutEffect(() => {
+		if (target) {
+			const node = feed.current?.querySelector<HTMLElement>(`article[data-reply="${target}"]`);
+			if (node) {
+				bottom.current = false;
+				node.scrollIntoView({ block: "start" });
+				setTarget(undefined);
+			}
+			return;
+		}
 		const saved = anchor.current;
 		anchor.current = null;
 		if (saved?.node.isConnected && feed.current)
 			feed.current.scrollTop += saved.node.getBoundingClientRect().top - saved.top;
 		else if (bottom.current) end();
-	}, [rows]);
+	}, [rows, target]);
 	return (
 		<section
 			ref={panel}
@@ -359,7 +454,7 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 				<IconButton hierarchy="tertiary" aria-label="Back to conversation" onClick={close}>
 					<ArrowBackIcon />
 				</IconButton>
-				Thread
+				Thread <FollowButton root={root.id} />
 			</header>
 			<div
 				ref={feed}
@@ -371,6 +466,7 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 					bottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
 				}}
 			>
+				{error}
 				<ReactionFeed items={[root, ...rows]}>
 					<Message p={root} />
 					<div className={s.day}>
