@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction } from "@earendil-works/pi-roam/v1/web";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { Post, Reply } from "./contract.ts";
 import { batchSize, type Changed, emojis, type SetReaction, type Summary, type Target } from "./reaction.ts";
 import s from "./reactions.module.css";
@@ -24,8 +24,7 @@ function key({ kind, id }: Target) {
 export function ReactionFeed({ items, children }: { items: readonly (Post | Reply)[]; children: ReactNode }) {
 	const source = useContext(ReactionSource)!;
 	const { overlap, error } = useAction();
-	const [counts, setCounts] = useState(new Map<string, Summary[]>());
-	const version = useRef(-1);
+	const [{ counts, version }, setSnapshot] = useState({ counts: new Map<string, Summary[]>(), version: -1 });
 	const [retry, reload] = useState(0);
 	const revision = source.change?.version ?? 0;
 	const ids = items.map((m) => key(target(m))).join(",");
@@ -39,8 +38,7 @@ export function ReactionFeed({ items, children }: { items: readonly (Post | Repl
 			const item = target(message),
 				id = key(item);
 			const previous = counts.get(id);
-			if (previous && (revision === version.current || (revision === version.current + 1 && id !== changed)))
-				next.set(id, previous);
+			if (previous && (revision === version || (revision === version + 1 && id !== changed))) next.set(id, previous);
 			else {
 				needed.push(item);
 				next.set(id, []);
@@ -53,8 +51,7 @@ export function ReactionFeed({ items, children }: { items: readonly (Post | Repl
 				if (stale || page.kind !== "done") return;
 				for (const row of page.value) next.get(key(row))?.push(row);
 			}
-			version.current = revision;
-			setCounts(next);
+			setSnapshot({ version: revision, counts: next });
 		}
 		void load();
 		return () => {
@@ -76,16 +73,19 @@ export function ReactionFeed({ items, children }: { items: readonly (Post | Repl
 	);
 }
 
+function openPicker(dialog: HTMLDialogElement | null) {
+	dialog?.showModal();
+}
 export function Reactions({ message, children }: { message: Post | Reply; children?: ReactNode }) {
 	const { write } = useContext(ReactionSource)!;
 	const item = target(message);
 	const counts = useContext(Counts).get(key(item));
-	const dialog = useRef<HTMLDialogElement>(null);
+	const [open, show] = useState(false);
 	const save = useAction();
 	if (!write && !counts?.length && !children) return null;
 	function toggle(emoji: Summary["emoji"]) {
 		if (!write || !counts || save.pending) return;
-		dialog.current?.close();
+		show(false);
 		const active = !counts.some((r) => r.emoji === emoji && r.active);
 		void save.run((ctx) => write({ ...item, emoji, active }, ctx));
 	}
@@ -111,30 +111,32 @@ export function Reactions({ message, children }: { message: Post | Reply; childr
 						title="Add reaction"
 						disabled={!counts || save.pending}
 						className={s.add}
-						onClick={() => dialog.current?.showModal()}
+						onClick={() => show(true)}
 					>
 						☺<sup>+</sup>
 					</button>
-					<dialog ref={dialog} aria-label="Add reaction" className={s.picker}>
-						<div>
-							<strong>Add reaction</strong>
-							<button type="button" aria-label="Close" onClick={() => dialog.current?.close()}>
-								×
-							</button>
-						</div>
-						<div>
-							{emojis.map((emoji) => (
-								<button
-									type="button"
-									key={emoji}
-									aria-pressed={!!counts?.some((r) => r.emoji === emoji && r.active)}
-									onClick={() => toggle(emoji)}
-								>
-									{emoji}
+					{open && (
+						<dialog ref={openPicker} onClose={() => show(false)} aria-label="Add reaction" className={s.picker}>
+							<div>
+								<strong>Add reaction</strong>
+								<button type="button" aria-label="Close" onClick={() => show(false)}>
+									×
 								</button>
-							))}
-						</div>
-					</dialog>
+							</div>
+							<div>
+								{emojis.map((emoji) => (
+									<button
+										type="button"
+										key={emoji}
+										aria-pressed={!!counts?.some((r) => r.emoji === emoji && r.active)}
+										onClick={() => toggle(emoji)}
+									>
+										{emoji}
+									</button>
+								))}
+							</div>
+						</dialog>
+					)}
 				</>
 			)}
 			{children}
