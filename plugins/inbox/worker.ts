@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { checkArtifact } from "./check-artifact.ts";
 import { Ask, AskFields, AskTools, faultOf, SWITCHES } from "./contract.ts";
-import { AskDesk } from "./own.ts";
+import { AskDesk, ExplanationFields, PublishExplanation } from "./own.ts";
 import { inboxPlugin } from "./plugin.ts";
 import { serveVoice } from "./voice.ts";
 
@@ -20,7 +20,7 @@ const PIS_ASK = agentTool(Workspace.name, "ask");
 
 export default defineFacet((host, self) => {
 	serveVoice(host);
-	switchedTools(self, AskTools, [ask()]);
+	switchedTools(self, AskTools, [ask(), clarify()]);
 	switchesTools(self, AskTools, {
 		description: `Inbox: \`${ASK}\` asks for a necessary decision, permission or physical action. Never duplicate a board request.`,
 		names: SWITCHES,
@@ -84,6 +84,26 @@ function ask() {
 				);
 			}, context);
 			return answered(receipt);
+		},
+	});
+}
+function clarify() {
+	return defineTool({
+		name: agentTool(AskTools.name, "clarify"),
+		description:
+			"Respond to an Inbox Wait, what? token with a clearer version of the same question and short context in plain text. Do not reply in chat or open a new request.",
+		parameters: obj(ExplanationFields),
+		structuredOutputSchema: obj({}),
+		execute: async (input, api, context) => {
+			await chord(async (ctx) => {
+				const who = ctx.principal;
+				if (who?.kind !== "worker") throw new Error("Worker only");
+				await (await ctx.get(PublishExplanation, { session: who.session })).publish(
+					{ ...input, conversation: conversationKey(api.conversationId) },
+					ctx,
+				);
+			}, context);
+			return answered({});
 		},
 	});
 }

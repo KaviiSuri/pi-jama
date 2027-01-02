@@ -53,3 +53,20 @@ export const Voice = inboxPlugin.remote("voice", {
 	admission: obj({}),
 	methods: { say: method(obj({ conversation: opt(ConversationKey), author: InputAuthor, text: str(), id: str() })) },
 });
+
+export const Explanation = inboxPlugin.remote("explanation", {
+	version: 1,
+	params: { request: Request },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { revision: str() },
+	methods: { access: method(obj({ token: opt(str({ min: 36, max: 36 })) }), obj({ text: str() })) },
+});
+export const ExplanationFields = { token: str({ min: 1, max: 100 }), text: str({ min: 1, max: 1600 }) };
+export const PublishExplanation = inboxPlugin.remote("publish-explanation", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: { publish: method(obj({ ...ExplanationFields, conversation: ConversationKey })) },
+});

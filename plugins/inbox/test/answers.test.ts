@@ -41,9 +41,8 @@ import {
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-
+import { Explanation, QuestionOrigin } from "../own.ts";
 import { clarification, destination } from "../wait-what.ts";
-import { QuestionOrigin } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 type Root = Ctx<PiRoamPrincipal>;
@@ -177,6 +176,7 @@ for (const upgrade of [false, true])
 	);
 
 it("keeps clarification separate from the answer across a restart and rejects long questions", async () => {
+	const token = crypto.randomUUID();
 	await start(ROOT);
 	const session = await asOwner(async (ctx) => {
 		const script = [
@@ -191,7 +191,10 @@ it("keeps clarification separate from the answer across a restart and rejects lo
  return await tools.kavii__inbox__tools__ask({question:"Which color?",artifact:{document,evidence:"The offline check passed.",test:{steps:["Reconnect the cable.","Check the indicator."],expected:"A steady blue light."}}});`,
 			}),
 			"Waiting.",
-			"A simpler explanation.",
+			callAnswer("codemode", {
+				code: `return await tools.kavii__inbox__tools__clarify({token:"${token}",text:"Which color should the light show?"})`,
+			}),
+			"",
 			"Thanks.",
 		];
 		const provider = await testModelProvider(t, { workspace: place, by: owner, script }, ctx);
@@ -229,20 +232,30 @@ it("keeps clarification separate from the answer across a restart and rejects lo
 		const target = destination(row);
 		assert.ok(target);
 		assert.equal(target.session, session);
-		await withTicks(await ctx.get(AgentConversation, target), "send")!.submit(clarification(row.description), ctx);
-		for (let i = 0; i < 100 && !(await said(session, ctx)).includes("A simpler explanation."); i++)
+		const desk = await ctx.get(Explanation, { request: row.request });
+		await desk.access({ token }, ctx);
+		await withTicks(await ctx.get(AgentConversation, target), "send")!.submit(
+			clarification(row.description, token),
+			ctx,
+		);
+		for (let i = 0; i < 100 && !(await desk.access({}, ctx)).text; i++)
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		const clarified = await said(session, ctx);
 		assert.match(clarified, /pi.prompt.skill/);
-		assert.match(clarified, /@wait-what Re-explain this Inbox request here: .*Which color/);
-		assert.match(clarified, /A simpler explanation/);
-		assert.equal((await waiting(ctx))[0]?.request, row.request);
+		assert.match(clarified, /@wait-what Inbox clarification.*Which color/);
+		assert.equal((await desk.access({}, ctx)).text, "Which color should the light show?");
+		assert.deepEqual(
+			(await waiting(ctx)).map((r) => r.request),
+			[row.request],
+		);
+		assert.match(clarified, /Do not create another request or reply in chat/);
 		await withTicks(await ctx.get(Request, { request: row!.request }), "respond")!.answer(
 			{ answer: { text: "Blue" } },
 			ctx,
 		);
 		for (let i = 0; i < 100 && !(await said(session, ctx)).includes("Thanks."); i++)
 			await new Promise((resolve) => setTimeout(resolve, 100));
+		await assert.rejects(desk.access({ token: crypto.randomUUID() }, ctx));
 		const all = await said(session, ctx);
 		assert.equal(all.match(/Answer to “Which color\?”: Blue/g)?.length, 1);
 		assert.ok(all.includes("Thanks."), "the answer starts a turn");

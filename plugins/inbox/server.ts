@@ -5,6 +5,7 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { serveAnswers } from "./answers.ts";
 import { Attention, Sessions } from "./attention.ts";
 import { Ask, AskTools, SWITCHES } from "./contract.ts";
+import { serveExplanations } from "./explanations.ts";
 import { inboxPlugin } from "./plugin.ts";
 
 /** The switches off, per tools thing. */
@@ -16,4 +17,5 @@ export default defineFacet((host, self) => {
 	serveToolSwitches(host, AskTools, SWITCHES, Switches);
 	serveRequestTypes(self, [Ask]);
 	serveAnswers(host);
+	serveExplanations(host);
 });

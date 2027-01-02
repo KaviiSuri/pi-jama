@@ -96,7 +96,7 @@ export const Ask = inboxPlugin.request("ask", {
 	describe: ({ question }) => question,
 });
 
-export const SWITCHES = ["ask"] as const;
+export const SWITCHES = ["ask", "clarify"] as const;
 
 /** The tool set: one in Pi, which a place can switch off. */
 export const AskTools = inboxPlugin.thing("tools", toolSwitches(SWITCHES, "Asking people"));

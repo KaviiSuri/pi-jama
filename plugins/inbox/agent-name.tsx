@@ -41,5 +41,6 @@ export function RequestPath({
 		};
 	}, [titles, prefix, same]);
 	if (!view || !destination(view)) return null;
-	return actions ? createPortal(<Clarify row={view} />, actions) : null;
+	const detail = actions?.closest("[data-coding-inbox-detail]");
+	return actions && detail ? createPortal(<Clarify row={view} detail={detail} />, actions) : null;
 }
