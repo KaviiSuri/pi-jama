@@ -202,18 +202,19 @@ function Timeline({
 	const { notices } = useReading();
 	const jumpLoad = useAction();
 	const destination = useRef<Address | null>(null);
+	const [resume, setResume] = useState<Address>();
 	const error = useReadVisible(feed, posts, jumpLoad.pending);
 	async function jump(address: Address) {
 		const result = await jumpLoad.run(async (ctx) => {
 			let before = posts[0]?.id;
-			let pages: readonly Post[] = [];
+			const pages: (readonly Post[])[] = [];
 			while (before && before > address.root) {
 				const page = await older({ before }, ctx);
 				if (!page.length) break;
-				pages = [...page, ...pages];
+				pages.push(page);
 				before = page[0]?.id;
 			}
-			return pages;
+			return pages.reverse().flat();
 		});
 		if (result.kind !== "done") return;
 		destination.current = address;
@@ -229,6 +230,7 @@ function Timeline({
 		node?.scrollIntoView({ block: "center" });
 		if (address.reply && post) {
 			trigger.current = node?.querySelector("button[aria-expanded]") ?? null;
+			setResume(address);
 			select(post);
 		}
 	}, [posts]);
@@ -237,6 +239,7 @@ function Timeline({
 		const target = button ?? trigger.current;
 		if (target) anchor.current = { node: target, top: target.getBoundingClientRect().top };
 		trigger.current = target;
+		setResume(undefined);
 		select(post);
 	}
 	const first = posts[0]?.id;
@@ -326,6 +329,7 @@ function Timeline({
 			</div>
 			{root && (
 				<Thread
+					resume={resume}
 					firstUnread={notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
 					key={root.id}
 					root={root}
@@ -359,13 +363,14 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 }
 type ThreadProps = {
 	firstUnread: number | undefined;
+	resume: Address | undefined;
 	root: Post;
 	recent: readonly Reply[];
 	close: () => void;
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
 	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
-function Thread({ firstUnread, root, recent, thread, reply, close }: ThreadProps) {
+function Thread({ resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
@@ -377,12 +382,14 @@ function Thread({ firstUnread, root, recent, thread, reply, close }: ThreadProps
 	async function earlier(before: number) {
 		const result = await load.overlap(async (ctx) => {
 			let page = await thread({ root: root.id, before }, ctx);
+			const pages = [page];
 			while (target && page[0] && page[0].position > 1 && page[0].id > target) {
 				const older = await thread({ root: root.id, before: page[0].id }, ctx);
 				if (!older.length) break;
-				page = [...older, ...page];
+				page = older;
+				pages.push(page);
 			}
-			return page;
+			return pages.reverse().flat();
 		});
 		if (result.kind !== "done") return;
 		if (before !== Number.MAX_SAFE_INTEGER) {
@@ -397,6 +404,10 @@ function Thread({ firstUnread, root, recent, thread, reply, close }: ThreadProps
 			preventScroll: true,
 		});
 	}, []);
+	// A desktop notification can target the thread already open. Keep its draft.
+	useLayoutEffect(() => {
+		if (resume) setTarget(resume.reply);
+	}, [resume]);
 	const last = useRef<number | undefined>(undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: load once on open and resync after missed live replies.
 	useLayoutEffect(() => {
@@ -429,7 +440,7 @@ function Thread({ firstUnread, root, recent, thread, reply, close }: ThreadProps
 		if (saved?.node.isConnected && feed.current)
 			feed.current.scrollTop += saved.node.getBoundingClientRect().top - saved.top;
 		else if (bottom.current) end();
-	}, [rows]);
+	}, [rows, target]);
 	return (
 		<section
 			ref={panel}
