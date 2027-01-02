@@ -30,6 +30,7 @@ import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { type MessageWindow, messageRoute, seek, type WindowReader } from "./message-route.ts";
+import { Online } from "./presence-view.tsx";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
 import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./reading.tsx";
 import { Spaces } from "./spaces.tsx";
@@ -118,6 +119,7 @@ function Room({
 				<h1>
 					{direct ? "@" : "#"} {name}
 				</h1>
+				{!direct && log.kind === "ready" && log.held.can.read && <Online workspace={workspace} />}
 				{canShare && (
 					<Button hierarchy="tertiary" iconStart={<GroupIcon />} onClick={() => share(true)}>
 						Share

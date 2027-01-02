@@ -27,6 +27,7 @@ import { logAccess, serveDM } from "./dm-server.ts";
 import { ExternalReplies } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
+import { servePresence } from "./presence-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
@@ -127,6 +128,7 @@ function newest(thing: ThingId, before?: number) {
 }
 export default defineFacet((host) => {
 	serveDM(host);
+	servePresence(host);
 	serveSearch(host, (self) => self.get(History, {}));
 	host.serve(ExternalReplies, (_, self) => {
 		const history = self.get(History, {});

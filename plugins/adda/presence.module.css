@@ -1,0 +1,18 @@
+.dot {
+	display: inline-block;
+	inline-size: var(--semantic-dimension-size-xx-small);
+	aspect-ratio: 1;
+	border-radius: 50%;
+	background: var(--semantic-color-icon-information);
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+}
+.people {
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-large);
+	list-style: none;
+	font: var(--semantic-typography-ui-primary);
+	overflow-wrap: anywhere;
+}
+.people li {
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
