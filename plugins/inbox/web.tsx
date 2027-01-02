@@ -12,8 +12,10 @@ import { can, change, FeedHold, HeaderActions, SnoozedRail } from "./feed.tsx";
 import { messages } from "./messages.ts";
 import { SnoozeMenu, SnoozeSettings } from "./picker.tsx";
 import { inboxPlugin } from "./plugin.ts";
+import { QuietSections } from "./quiet.ts";
 import { InboxRow, InboxTile } from "./row.tsx";
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	host.serve(QuietSections, { compose: (table) => table.map((row) => row.value) });
 	pageHold(self, FeedHold);
 	pageHold(self, SnoozeMenu);
 	pageHold(self, ArchiveUndo);
