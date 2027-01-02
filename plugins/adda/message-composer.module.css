@@ -1,0 +1,18 @@
+.frame {
+	flex: none;
+	min-width: 0;
+	padding: var(--semantic-dimension-space-3, 12px);
+}
+.controls {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	justify-content: flex-end;
+}
+.mention {
+	font-weight: 600;
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+	border-radius: 4px;
+	padding-inline: 2px;
+}

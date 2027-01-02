@@ -11,13 +11,13 @@
 	font-size: 15px;
 	line-height: 1.42;
 }
-.app :is(input, textarea, button) {
+.app :is(input, textarea, button):not(:where([data-adda-composer] *)) {
 	color: inherit;
 	font: inherit;
 	background: none;
 	border: none;
 }
-.app button {
+.app button:not(:where([data-adda-composer] *)) {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -26,11 +26,11 @@
 	padding: 4px 10px;
 	border-radius: 6px;
 }
-.app button:disabled {
+.app button:not(:where([data-adda-composer] *)):disabled {
 	opacity: 0.5;
 	cursor: default;
 }
-.app button:enabled:hover {
+.app button:not(:where([data-adda-composer] *)):enabled:hover {
 	background: #80808029;
 }
 .app nav {
@@ -225,36 +225,6 @@
 .text {
 	white-space: pre-wrap;
 }
-.compose {
-	margin: 10px 17px 16px;
-	border: 1px solid var(--semantic-color-border-primary);
-	border-radius: 10px;
-	overflow: hidden;
-	flex: none;
-}
-.compose:focus-within {
-	border-color: var(--semantic-color-focus-ring);
-}
-.compose textarea {
-	resize: none;
-	width: 100%;
-	outline: none;
-	padding: 11px 13px 0;
-	display: block;
-	height: 58px;
-}
-.compose footer {
-	padding: 4px 7px 7px;
-}
-.compose button {
-	background: #126665;
-	color: white;
-	width: 41px;
-	margin-left: auto;
-}
-.compose button:enabled:hover {
-	background: #0c5254;
-}
 .app .menu,
 .app .shade {
 	display: none;
@@ -279,12 +249,6 @@
 	}
 	.feed article {
 		padding: 9px 12px;
-	}
-	.compose {
-		margin: 8px;
-	}
-	.compose textarea {
-		font-size: 16px;
 	}
 	.app header {
 		padding: 0 12px;

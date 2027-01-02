@@ -5,6 +5,7 @@ import {
 	int,
 	method,
 	obj,
+	opt,
 	PersonId,
 	participant,
 	plugin,
@@ -12,6 +13,7 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { Mentions } from "./mention.ts";
 import { Changed, SetReaction, Summary, targets } from "./reaction.ts";
 export const adda = plugin("kavii.adda");
 export const app = adda.app("app");
@@ -28,8 +30,8 @@ export const messages = adda.messages({
 export const Space = adda.workspace("space", { leaf: false, make: { atLeast: editor }, input: obj({}) });
 export const Channel = adda.workspace("channel", { leaf: true, make: { atLeast: editor }, input: obj({}) });
 export const fields = { id: int(), person: PersonId, name: str(), text: str({ min: 1, max: 4000 }), at: EpochMs };
-export const Post = obj({ ...fields, replies: int() });
-export const Reply = obj({ ...fields, root: int(), position: int() });
+export const Post = obj({ ...fields, mentions: opt(Mentions), replies: int() });
+export const Reply = obj({ ...fields, mentions: opt(Mentions), root: int(), position: int() });
 export type Reply = Static<typeof Reply>;
 export type Post = Static<typeof Post>;
 export const request = str({ min: 1, max: 100 });
@@ -40,8 +42,8 @@ export const Log = adda.thing("messages", {
 	methods: {
 		react: method(SetReaction),
 		reactions: method(obj({ targets }), arr(Summary)),
-		send: method(obj({ text: fields.text, request }), int()),
-		reply: method(obj({ root: int(), text: fields.text, request }), int()),
+		send: method(obj({ text: fields.text, mentions: opt(Mentions), request }), int()),
+		reply: method(obj({ root: int(), text: fields.text, mentions: opt(Mentions), request }), int()),
 		thread: method(obj({ root: int(), before: int() }), arr(Reply)),
 		older: method(obj({ before: int() }), arr(Post)),
 	},
