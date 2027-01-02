@@ -1,10 +1,10 @@
 // The tools of a board's orchestrator: runs, and judging what comes back.
 
-import { arr, int, obj, opt, str, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { arr, int, obj, opt, str, until, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { CardId } from "../contract.ts";
-import { board, CARD_FROM, FROM, LEADS, oneCard, shortLine, work, write } from "./access.ts";
+import { board, CARD_FROM, FROM, LEADS, oneCard, read, shortLine, work, write } from "./access.ts";
 
 export function run() {
 	return defineTool({
@@ -22,6 +22,24 @@ export function run() {
 		structuredOutputSchema: obj({ run: str() }),
 		execute: async ({ board: id, ...args }, _api, context) =>
 			answered({ run: await chord(async (ctx) => (await work(id, ctx)).startRun(args, ctx), context) }),
+	});
+}
+
+export function stopRun() {
+	return defineTool({
+		name: "stop-run",
+		description: `Stops a run (${FROM}; \`run\` is its id, from run or your active runs): nothing more of it starts. Agents at work finish their subtasks. ${LEADS}`,
+		parameters: obj({ ...board, run: str({ min: 1 }) }),
+		structuredOutputSchema: obj({}),
+		execute: async ({ board: id, run: which }, _api, context) => {
+			await chord(async (ctx) => {
+				const runs = await until((await read(id, ctx)).runs, () => true, ctx);
+				if (!runs.some((each) => each.id === which && each.state === "active"))
+					throw new Error("No active run has that id.");
+				await (await write(id, ctx)).stopRun({ run: which }, ctx);
+			}, context);
+			return answered({});
+		},
 	});
 }
 

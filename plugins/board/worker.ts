@@ -33,7 +33,7 @@ import {
 	start,
 	waitFor,
 } from "./worker/card-tools.ts";
-import { handOver, landFor, note, retry, run, sendBack } from "./worker/orchestrator-tools.ts";
+import { handOver, landFor, note, retry, run, sendBack, stopRun } from "./worker/orchestrator-tools.ts";
 
 export default defineFacet((host, self) => {
 	serveCardAgent(host);
@@ -113,7 +113,7 @@ export default defineFacet((host, self) => {
 							)
 								return { block: "Omit toAgent on your own card." };
 							if (
-								/^kavii__tasks__tools__(claim|close|start|save)$|^kavii__board__board__(run|send_back|land_card|hand_over)$/.test(
+								/^kavii__tasks__tools__(claim|close|start|save)$|^kavii__board__board__(run|stop_run|send_back|land_card|hand_over)$/.test(
 									call.name,
 								)
 							)
@@ -159,6 +159,7 @@ export default defineFacet((host, self) => {
 			followUp(),
 			land(),
 			run(),
+			stopRun(),
 			sendBack(),
 			landFor(),
 			handOver(),
