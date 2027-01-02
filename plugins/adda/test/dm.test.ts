@@ -66,7 +66,10 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		reply = { request: "two", root: 1, text: "private thread" };
 	await run(ann, async (c) => {
 		const held = withTicks(await log(c), "write")!;
+		const forged = { request: "tag", text: "@Bob", mentions: [{ name: bob.name, person: bob.person, start: 0 }] };
+		await assert.rejects(held.send(forged, c));
 		await held.send(post, c);
+		await assert.rejects(held.reply({ ...forged, root: 1 }, c));
 		await held.reply(reply, c);
 		await held.react(like, c);
 	});

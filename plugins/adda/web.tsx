@@ -1,8 +1,7 @@
 import type { Context } from "@earendil-works/pi-roam/v1";
-import { defineFacet, idOf, Translations, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { defineFacet, idOf, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type AppProps,
-	ArrowUpwardIcon,
 	appView,
 	ChatBubbleIcon,
 	ErrorLine,
@@ -24,6 +23,9 @@ import s from "./adda.module.css";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
 import { DM } from "./dm.ts";
+import type { Draft } from "./mention.ts";
+import { MentionScope } from "./mention-picker.tsx";
+import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
@@ -79,7 +81,7 @@ function Room({
 	const list = useThings(workspace, { kind: Log, from: "here" });
 	const row = list.kind === "ready" ? list.rows.find((r) => r.fixed) : undefined;
 	const log = useThing(Log, workspace, row && idOf(Log, row), ["latest", "recent", "reactionChange"]);
-	const place = useWorkspace(workspace, []);
+	const place = useWorkspace(workspace, ["info"]);
 	const [sharing, share] = useState(false);
 	const canShare = !direct && place.kind === "ready" && place.held.can.share;
 	return (
@@ -99,23 +101,29 @@ function Room({
 			</header>
 			{sharing && canShare && <ManageDialog workspace={workspace} onClose={() => share(false)} />}
 			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
-				<ReactionSource.Provider
-					value={{
-						change: log.held.data.reactionChange?.[0] ?? null,
-						read: log.held.can.read.reactions,
-						write: log.held.can.write?.react,
-					}}
+				<MentionScope.Provider
+					value={
+						!direct && place.kind === "ready" && place.held.data.info.kind === Channel.name ? workspace : null
+					}
 				>
-					<Timeline
-						latest={log.held.data.latest}
-						recent={log.held.data.recent}
-						thread={log.held.can.read.thread}
-						reply={log.held.can.write?.reply}
-						name={`${direct ? "@" : "#"}${name}`}
-						older={log.held.can.read.older}
-						send={log.held.can.write?.send}
-					/>
-				</ReactionSource.Provider>
+					<ReactionSource.Provider
+						value={{
+							change: log.held.data.reactionChange?.[0] ?? null,
+							read: log.held.can.read.reactions,
+							write: log.held.can.write?.react,
+						}}
+					>
+						<Timeline
+							latest={log.held.data.latest}
+							recent={log.held.data.recent}
+							thread={log.held.can.read.thread}
+							reply={log.held.can.write?.reply}
+							name={`${direct ? "@" : "#"}${name}`}
+							older={log.held.can.read.older}
+							send={log.held.can.write?.send}
+						/>
+					</ReactionSource.Provider>
+				</MentionScope.Provider>
 			) : log.kind === "loading" && (!row ? list.kind === "loading" : true) ? null : (
 				<NotAvailable />
 			)}
@@ -138,7 +146,7 @@ function Timeline({
 	thread: ThreadProps["thread"];
 	reply: ThreadProps["reply"];
 	older: (args: { before: number }, ctx: Context) => Promise<readonly Post[]>;
-	send: ((args: { request: string; text: string }, ctx: Context) => Promise<number>) | undefined;
+	send: Send | undefined;
 	name: string;
 }) {
 	const [selected, select] = useState<Post>();
@@ -249,7 +257,7 @@ function Timeline({
 						))}
 					</ReactionFeed>
 				</div>
-				<Composer
+				<MessageComposer
 					label={`Message ${name}`}
 					send={send}
 					sent={() => {
@@ -275,79 +283,20 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 			</span>
 			<div>
 				<b title={p.person}>{p.name}</b> <time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
-				<div className={s.text}>{p.text}</div>
+				<div className={s.text}>
+					<MessageText text={p.text} mentions={p.mentions} />
+				</div>
 				<Reactions message={p}>{children}</Reactions>
 			</div>
 		</article>
 	);
 }
-type Send = (args: { text: string; request: string }, ctx: Context) => Promise<number>;
-function Composer({ label, send, sent }: { label: string; send: Send | undefined; sent: () => void }) {
-	const submit = useAction();
-	const [draft, edit] = useState("");
-	const request = useRef("");
-
-	async function post() {
-		if (submit.pending || !send || !draft.trim()) return;
-		request.current ||= uuidv7();
-		const result = await submit.run((ctx) => send({ text: draft, request: request.current }, ctx));
-		if (result.kind === "done") {
-			request.current = "";
-			edit("");
-			sent();
-		}
-	}
-	return (
-		<>
-			{send ? (
-				<form
-					className={s.compose}
-					onSubmit={(e) => {
-						e.preventDefault();
-						void post();
-					}}
-				>
-					<textarea
-						aria-label={label}
-						placeholder={label}
-						maxLength={4000}
-						value={draft}
-						readOnly={submit.pending}
-						onChange={(e) => {
-							request.current = "";
-							edit(e.target.value);
-						}}
-						onKeyDown={(e) => {
-							if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-								e.preventDefault();
-								if (!e.repeat) void post();
-							}
-						}}
-					/>
-					<footer>
-						<ErrorLine text={submit.error} />
-						<button
-							type="submit"
-							aria-label={label === "Reply in thread" ? "Send reply" : "Send"}
-							disabled={!draft.trim() || submit.pending}
-						>
-							<ArrowUpwardIcon />
-						</button>
-					</footer>
-				</form>
-			) : (
-				<footer>Read only</footer>
-			)}
-		</>
-	);
-}
-
 type ThreadProps = {
 	root: Post;
 	recent: readonly Reply[];
 	close: () => void;
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
-	reply: ((args: { root: number; text: string; request: string }, ctx: Context) => Promise<number>) | undefined;
+	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
 function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
@@ -367,7 +316,9 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 	}
 	useLayoutEffect(() => {
 		const el = panel.current;
-		(el?.querySelector("textarea") ?? el?.querySelector("button"))?.focus({ preventScroll: true });
+		(el?.querySelector<HTMLElement>('[contenteditable="true"]') ?? el?.querySelector("button"))?.focus({
+			preventScroll: true,
+		});
 	}, []);
 	const last = useRef<number | undefined>(undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: load once on open and resync after missed live replies.
@@ -441,7 +392,7 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 					))}
 				</ReactionFeed>
 			</div>
-			<Composer
+			<MessageComposer
 				label="Reply in thread"
 				send={reply ? (args, ctx) => reply({ ...args, root: root.id }, ctx) : undefined}
 				sent={end}

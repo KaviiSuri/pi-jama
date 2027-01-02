@@ -8,9 +8,11 @@ import {
 	forbidden,
 	int,
 	invalid,
+	json,
 	lt,
 	method,
 	obj,
+	opt,
 	queries,
 	query,
 	str,
@@ -19,6 +21,9 @@ import {
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 
+import { logAccess, serveDM } from "./dm-server.ts";
+import { Mentions, sameMentions } from "./mention.ts";
+import { mentionCheck } from "./mention-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
@@ -28,16 +33,16 @@ const RowsV1 = adda.table("posts", {
 	key: ["thing", "id"],
 	indexes: { retry: ["person", "request", "thing", "id"] },
 });
-
-import { logAccess, serveDM } from "./dm-server.ts";
-
-const Rows = evolveTable(RowsV1, (t) => t.add("replies", int({ default: 0 })));
-const Replies = adda.table("replies", {
+const RowsV2 = evolveTable(RowsV1, (t) => t.add("replies", int({ default: 0 })));
+const RepliesV1 = adda.table("replies", {
 	version: 1,
 	columns: { thing: ThingId, ...fields, request: str(), text: str(), root: int(), position: int() },
 	key: ["thing", "id"],
 	indexes: { retry: ["person", "request", "thing", "id"], thread: ["root", "thing", "id"] },
 });
+const mentionColumn = opt(json(Mentions, { version: 1 }));
+const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
+const Replies = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const History = adda.local("history", {
 	version: 1,
 	params: {},
@@ -47,24 +52,39 @@ const History = adda.local("history", {
 		reactions: method(obj({ thing: ThingId, person: fields.person, targets }), arr(Summary)),
 		recent: queries(Reply, { inChannel: obj({ thing: ThingId }) }),
 		reply: method(
-			obj({ thing: ThingId, root: int(), request, person: fields.person, name: fields.name, text: fields.text }),
+			obj({
+				thing: ThingId,
+				root: int(),
+				request,
+				person: fields.person,
+				name: fields.name,
+				text: fields.text,
+				mentions: opt(Mentions),
+			}),
 			int(),
 		),
 		thread: method(obj({ thing: ThingId, root: int(), before: int() }), arr(Reply)),
 		posts: queries(Post, { inChannel: obj({ thing: ThingId }) }),
 		append: method(
-			obj({ thing: ThingId, request, person: fields.person, name: fields.name, text: fields.text }),
+			obj({
+				thing: ThingId,
+				request,
+				person: fields.person,
+				name: fields.name,
+				text: fields.text,
+				mentions: opt(Mentions),
+			}),
 			int(),
 		),
 		older: method(obj({ thing: ThingId, before: int() }), arr(Post)),
 		clear: method(obj({ thing: ThingId })),
 	},
 });
-function post({ id, person, name, text, at, replies }: Post) {
-	return { id, person, name, text, at, replies };
+function post({ id, person, name, text, at, replies, mentions }: Post) {
+	return { id, person, name, text, at, replies, ...(mentions ? { mentions } : {}) };
 }
-function reply({ id, root, person, name, text, at, position }: Reply) {
-	return { id, root, person, name, text, at, position };
+function reply({ id, root, person, name, text, at, position, mentions }: Reply) {
+	return { id, root, person, name, text, at, position, ...(mentions ? { mentions } : {}) };
 }
 function recent(thing: ThingId) {
 	return query(Replies)
@@ -106,7 +126,7 @@ export default defineFacet((host) => {
 			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),
 			recent: self.queries(
 				replies,
-				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position"] },
+				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
 			reply: (args, ctx) =>
@@ -119,7 +139,11 @@ export default defineFacet((host) => {
 					);
 					const previous = (await tx.page(replies, retry, 1)).items[0];
 					if (previous) {
-						if (previous.root !== root || previous.text !== args.text)
+						if (
+							previous.root !== root ||
+							previous.text !== args.text ||
+							!sameMentions(previous.mentions, args.mentions)
+						)
 							throw invalid("args", "Request already used");
 						return previous.id;
 					}
@@ -138,7 +162,7 @@ export default defineFacet((host) => {
 				}, ctx),
 			posts: self.queries(
 				rows,
-				{ map: post, reads: ["id", "person", "name", "text", "at", "replies"] },
+				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => newest(thing) },
 			),
 			append: (args, ctx) =>
@@ -149,7 +173,8 @@ export default defineFacet((host) => {
 					);
 					const previous = (await tx.page(rows, retry, 1)).items[0];
 					if (previous) {
-						if (previous.text !== args.text) throw invalid("args", "Request already used");
+						if (previous.text !== args.text || !sameMentions(previous.mentions, args.mentions))
+							throw invalid("args", "Request already used");
 						return previous.id;
 					}
 					const id = ((await tx.page(rows, newest(thing), 1)).items[0]?.id ?? 0) + 1;
@@ -178,6 +203,7 @@ export default defineFacet((host) => {
 	});
 	thingServer(host, Log, {
 		implement: ({ thing, self, caller, workspace }) => {
+			const checkMentions = mentionCheck(self, workspace, thing);
 			const access = logAccess(self, workspace, caller);
 			const history = self.get(History, {});
 			const people = self.get(People, {});
@@ -206,6 +232,7 @@ export default defineFacet((host) => {
 				reply: async (args, ctx) => {
 					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
+					await checkMentions(args, ctx);
 					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
 				},
 				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
@@ -213,10 +240,11 @@ export default defineFacet((host) => {
 					access.check();
 					return history.older({ thing, before }, ctx);
 				},
-				send: async ({ request, text }, ctx) => {
+				send: async (args, ctx) => {
 					access.check();
-					if (!text.trim()) throw invalid("args", "Empty message");
-					return history.append({ thing, request, text, ...(await author(ctx)) }, ctx);
+					if (!args.text.trim()) throw invalid("args", "Empty message");
+					await checkMentions(args, ctx);
+					return history.append({ thing, ...args, ...(await author(ctx)) }, ctx);
 				},
 			};
 		},
