@@ -24,16 +24,19 @@ import {
 	SearchIcon,
 	SheetFrame,
 	useAction,
+	useComponent,
 	useHeld,
 	useLinks,
 	useNarrowViewport,
 	usePopup,
 	useSheet,
 	useWorkspace,
+	ViewColumn2Icon,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useState } from "react";
 import s from "./adda.module.css";
 import { app, Channel, Space } from "./contract.ts";
+import { DiscussionOverview } from "./contract.web.ts";
 import { Direct } from "./dm.ts";
 import { StartDM } from "./dm-picker.tsx";
 import { SearchSheet } from "./search-view.tsx";
@@ -81,6 +84,8 @@ export function Spaces({
 	);
 	const narrow = useNarrowViewport();
 	const search = useSheet();
+	const Overview = useComponent(DiscussionOverview);
+	const overview = useSheet();
 	const drawer = useSheet();
 	const create = useSheet();
 	const [sharing, share] = useState<WorkspaceId>();
@@ -143,6 +148,10 @@ export function Spaces({
 	}
 	const newSpace = () => create.open("space");
 	const newChannel = () => create.open("channel");
+	const destinations = () => [
+		...listed.map((r) => ({ workspace: r.workspace, name: `#${r.name}` })),
+		...rooms.map((r) => ({ workspace: r.workspace, name: `@${r.name}` })),
+	];
 	const navigation = (
 		<Nav.Root className={s.navigation} aria-label="Workspace navigation">
 			<div className={s.top}>
@@ -186,6 +195,18 @@ export function Spaces({
 					}}
 				>
 					Search messages
+				</Button>
+			)}
+			{Overview && (
+				<Button
+					hierarchy="tertiary"
+					iconStart={<ViewColumn2Icon />}
+					onClick={() => {
+						drawer.close();
+						overview.open("board");
+					}}
+				>
+					Shared board
 				</Button>
 			)}
 			{denied && <p className={s.note}>This destination is unavailable. Choose another conversation.</p>}
@@ -291,15 +312,8 @@ export function Spaces({
 					</Drawer.Portal>
 				</Drawer.Root>
 			)}
-			{search.isOpen("search") && (
-				<SearchSheet
-					close={search.close}
-					rooms={[
-						...listed.map((r) => ({ workspace: r.workspace, name: `#${r.name}` })),
-						...rooms.map((r) => ({ workspace: r.workspace, name: `@${r.name}` })),
-					]}
-				/>
-			)}
+			{search.isOpen("search") && <SearchSheet close={search.close} rooms={destinations()} />}
+			{Overview && overview.isOpen("board") && <Overview close={overview.close} rooms={destinations()} />}
 			{current && sharing === current.workspace && held?.can.share && (
 				<ManageDialog workspace={current.workspace} onClose={() => share(undefined)} />
 			)}
