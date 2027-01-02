@@ -22,6 +22,14 @@ A DM has its own private leaf workspace under Pi, separate from the place where 
 
 Pi's Private setting still lets inherited Admins in. The workspace title is always “Direct message” at creation. Admins may see workspace and role metadata in Pi. Adda separately checks the original pair before returning any messages, replies, reactions or sidebar entries. This protects content in the app, not from someone who controls the server or its storage. It cannot erase messages a participant already received.
 
+## Group messages
+
+Choose **New message → New group message** and select 2–7 other people from the same channel or space. The same people, in any order and from any shared space, reopen the same group. A different set has its own history. No one-to-one messages are copied. The sidebar label lists the other participants as named at creation. Groups do not support bots, mentions, pins or typing indicators.
+
+The group has its own private workspace and a fixed roster. Access requires both roster membership and Pi permission. A native role alone does not add someone to the group. Pi admins can still see generic workspace and role metadata. Removing a member’s Pi role on the group ends access without deleting history for everyone else. Remaining members use the existing sidebar entry. Reopening from the picker cannot recreate the group or restore a missing role.
+
+Adda records each initial grant attempt before asking Pi for the role. This prevents a retry from undoing a revocation. If Pi stops between these two writes, a missing role needs explicit repair by an administrator; the picker will not grant it.
+
 ## Reading and following
 
 The first unread message button jumps to the oldest channel post you have not seen. Adda tracks your own posts as read and keeps out-of-order reads as ranges, so seeing the latest page does not dismiss earlier messages. A row must be visible in the focused tab after scrolling settles to count as read. The other button opens pending mentions and replies to threads you explicitly follow. Both controls are local to the current room. The notification counter shows 50+ above 50. Unfollowing stops future reply notices but keeps existing unread ones.

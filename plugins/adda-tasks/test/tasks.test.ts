@@ -15,6 +15,7 @@ import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner, type PagePerson, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log } from "../../adda/contract.ts";
 import { Direct } from "../../adda/dm.ts";
+import { Groups } from "../../adda/group.ts";
 import { BoardKind } from "../../board/contract.ts";
 import { Task, TaskNotes } from "../../tasks/contract.ts";
 import { DiscussionTasks } from "../contract.ts";
@@ -67,27 +68,32 @@ it("only mutual readers see links; both writers are required, even after restart
 		await held.send({ text: "Discussion", request: "first" }, c);
 	};
 	const target = { task, root: 1 };
-	const dm = await run(ann, async (c) => {
+	const { dm, group } = await run(ann, async (c) => {
 		await post(c, workspace);
 		const dm = await (await c.get(Direct, {})).open({ scope: workspace, peer: bob.person }, c);
 		await post(c, dm);
-		for (const room of [workspace, dm]) {
+		const group = await (await c.get(Groups, {})).open({ scope: workspace, peers: [bob.person, pat.person] }, c);
+		await post(c, group);
+		for (const room of [workspace, dm, group]) {
 			const ref = await c.get(DiscussionTasks, { workspace: room });
 			await assert.rejects(ref.link({ ...target, root: 99 }, c));
 			await ref.link(target, c);
 			await ref.link(target, c);
 			assert.deepEqual(await until(ref.links, (r) => r.length > 0, within("one shared link", c)), [target]);
 		}
-		return dm;
+		return { dm, group };
 	});
 	await run(host, async (c) => {
 		await assert.rejects(c.get(DiscussionTasks, { workspace: dm }));
+		await assert.rejects(c.get(DiscussionTasks, { workspace: group }));
 		const notes = await c.get(TaskNotes, { task });
 		assert.deepEqual((await until(notes.tracked, () => true, c)).comments, []);
 	});
 	assert.deepEqual(await snapshot(), before, "no task, review, owner or board changes");
 	await run(other, async (c) => assert.rejects(c.get(DiscussionTasks, { workspace })));
 	await run(pat, async (c) => {
+		const privateLinks = await c.get(DiscussionTasks, { workspace: group });
+		assert.deepEqual(await until(privateLinks.links, () => true, c), []);
 		const ref = await c.get(DiscussionTasks, { workspace });
 		assert.deepEqual(await until(ref.links, () => true, c), []);
 		await assert.rejects(ref.link(target, c));
@@ -111,11 +117,12 @@ it("only mutual readers see links; both writers are required, even after restart
 	await run(bob, async (c) => {
 		const chat = await c.get(DiscussionTasks, { workspace });
 		const pair = await c.get(DiscussionTasks, { workspace: dm });
-		for (const ref of [chat, pair])
+		const shared = await c.get(DiscussionTasks, { workspace: group });
+		for (const ref of [chat, pair, shared])
 			assert.deepEqual(await until(ref.links, (r) => !!r.length, within("durable", c)), [target]);
 		const party = { kind: "person", person: bob.person } as const;
 		await run(host, async (h) => (await h.get(Workspace, { workspace: task })).unsetRole!({ party }, h));
-		for (const ref of [chat, pair]) {
+		for (const ref of [chat, pair, shared]) {
 			await until(ref.links, (r) => !r.length, within("hidden", c));
 			await assert.rejects(ref.link(target, c));
 		}

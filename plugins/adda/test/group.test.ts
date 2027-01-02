@@ -15,8 +15,9 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { owner, type PagePerson, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { Log, Space } from "../contract.ts";
+import { Channel, Log, Space } from "../contract.ts";
 import { Direct } from "../dm.ts";
+import { ExternalReplies } from "../external.ts";
 import { Groups } from "../group.ts";
 import { Pins } from "../pins.ts";
 import { Find, firstPage } from "../search.ts";
@@ -69,6 +70,9 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 	await assert.rejects(choose(ann, [ann, bob]));
 	await assert.rejects(choose(ann, [bob, other]));
 	await assert.rejects(choose(bob, [ann, pat], pair));
+	const more = await member("Kay");
+	const different = await choose(ann, [bob, more]);
+	assert.notEqual(different, workspace);
 	const thing = await run(ann, (c) => locate(c, workspace));
 	const log = (c: Root) => c.get(Log.contract, { workspace, thing });
 	const text = "GROUP ONLY";
@@ -81,6 +85,39 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 		await assert.rejects(c.get(Typing, { workspace, root: 0 }));
 		await assert.rejects(c.get(Pins, { workspace }));
 	});
+	// A stray native role is never membership of the immutable group.
+	await run(admin, async (c) =>
+		(await c.get(Workspace, { workspace })).setRole!(
+			{ party: { kind: "person", person: more.person }, role: "participant" },
+			c,
+		),
+	);
+	await run(more, async (c) => {
+		const rows = await until((await c.get(Groups, {})).rooms, (r) => !!r.length, within("only own group", c));
+		assert.deepEqual(
+			rows.map((r) => r.workspace),
+			[different],
+		);
+		const held = withTicks(await log(c), "write")!;
+		assert.deepEqual(await until(held.latest, () => true, c), []);
+		await assert.rejects(held.thread({ root: 1, before: 9 }, c));
+		await assert.rejects(held.send(post, c));
+		await assert.rejects(c.get(Find, { workspace }));
+		const own = withTicks(
+			await c.get(Log.contract, { workspace: different, thing: await locate(c, different) }),
+			"read",
+		)!;
+		assert.deepEqual(await own.older({ before: 9 }, c), []);
+	});
+	const channel = await run(
+		admin,
+		async (c) =>
+			(
+				await (
+					await c.get(Workspace, { workspace: a })
+				).makeWorkspace!({ kind: Channel.name, name: "general", input: {} }, c)
+			).workspace,
+	);
 	await run(admin, async (c) => {
 		const held = withTicks(await log(c), "write")!;
 		assert.deepEqual(await until(held.latest, () => true, c), []);
@@ -104,6 +141,7 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 			request: "fake",
 		};
 		await assert.rejects(bridge.publish(forged, c));
+		await assert.rejects(bridge.publish({ ...forged, workspace: channel }, c));
 		await assert.rejects(
 			bridge.publish({ ...forged, selection: { peer: bob.person, items: [{ reply: 0, text }] } }, c),
 		);
@@ -149,5 +187,3 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 		);
 	});
 });
-
-import { ExternalReplies } from "../external.ts";
