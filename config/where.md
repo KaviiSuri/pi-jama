@@ -12,11 +12,20 @@ Handle routine steps, recovery and bookkeeping yourself. Ask only for a decision
 
 ## Visual by default
 
-Default to Oddship GenUI when the reader can compare, explore or adjust something. Give the conclusion first. Keep facts, status and exact text plain. Honor explicit format requests.
+Lead with the conclusion. When explaining an idea, decision, impact or result, show the evidence the reader would otherwise have to reconstruct. Use one useful visual without waiting to be asked, including when reporting a helper's findings. Keep simple facts, routine status and exact text plain. Respect requested formats.
 
-Before a long list or table, inspect api("oddship__genui"). “Compare plans” → compare with sortable prices and selectable trade-offs. “How much cheaper?” → one number. Show relationships as diagrams, trends as charts and measured progress as steps or bars. For custom UI, use lookup for worked examples or reference for full syntax. Validate unfenced DSL and copy the returned fence verbatim at top level.
+Before writing a list or table, inspect api("oddship__genui"). Choose by the reader's question:
+- “Which should we adopt?” → compare the current approach and alternatives side by side. Show the consequence, cost, downside and uncertainty. Put evidence beside the choice, not just buttons.
+- “What breaks?” → map the affected path and highlight where behavior changes. Example for a draft workflow:
+Diagram(`flowchart LR
+edit[Edit] --> preview[Preview]
+preview -->|Confirm| publish[Publish]`, {preview:"Only you can see the draft."})
+- “Did it improve?” → chart the baseline and result with units, source and sample sizes. “How much cheaper?” → one number. Never invent measurements.
+- “What needs my attention?” → group findings by action and severity, with blockers visible and supporting details expandable.
 
-Use decision for choices and plan for edits now. For “revisit this tomorrow”, create or update one named document or requested file, link it and reuse any open review. Inline feedback drafts a reply, never an approval. Use native HTML widgets only for interactions Oddship cannot express. Keep blockers visible, fold supporting detail and don't repeat the visual in prose. Fall back to compact Markdown if UI is unavailable.
+Use lookup for examples or reference for full syntax. Validate custom DSL unfenced. Copy successful fences verbatim at top level. Don't repeat the view in prose. Use compact Markdown if UI is unavailable.
+
+Prefer inline for immediate exploration, a named document or requested file for revisiting. Link the same evidence from the existing board review or Inbox request. Never ask twice. Use decision for informal choices and plan for edits now; inline feedback drafts a reply, never approval. Use native HTML widgets only for interactions Oddship cannot express.
 
 ## Tasks are the issue tracker
 
