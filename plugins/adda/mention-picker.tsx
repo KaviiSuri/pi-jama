@@ -3,10 +3,11 @@ import { type PersonId, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam
 import { usePeople } from "@earendil-works/pi-roam/v1/web";
 import { createContext, useMemo } from "react";
 
-export const MentionScope = createContext<WorkspaceId | null>(null);
+import type { AskProps } from "./ask.ts";
+export const MentionScope = createContext<Pick<AskProps, "channel" | "thing" | "name"> | null>(null);
 export type PersonChip = { person: PersonId; name: string; id: string; label: string };
 const triggers = [{ character: "@", spaces: 1 }];
-export function PersonPicker({ workspace }: { workspace: WorkspaceId }) {
+export function PersonPicker({ workspace, ask }: { workspace: WorkspaceId; ask: (() => void) | undefined }) {
 	const people = usePeople(workspace);
 	const contacts = useMemo(
 		() =>
@@ -24,16 +25,25 @@ export function PersonPicker({ workspace }: { workspace: WorkspaceId }) {
 			match && people.kind === "ready"
 				? {
 						match,
-						items: contacts.filter((c) => c.name.toLocaleLowerCase().includes(match.query.toLocaleLowerCase())),
+						items: [
+							...contacts.filter((c) => c.name.toLocaleLowerCase().includes(match.query.toLocaleLowerCase())),
+							...(ask ? [{ ask }] : []),
+						],
 					}
 				: undefined,
-		[match, contacts, people.kind],
+		[match, contacts, people.kind, ask],
 	);
 	return (
 		<Composer.Suggestions
 			match={match}
 			results={results}
 			onItemPick={(person, match, { event }) => {
+				if ("ask" in person) {
+					// Only consume the empty picker trigger; preserve typed text and chips.
+					if (!match.query) actions.insert("", { at: match.range, reason: "item-press", event });
+					person.ask();
+					return;
+				}
 				actions.insert(
 					{ ...person, id: uuidv7(), label: `@${person.name}` },
 					{ at: match.range, space: true, reason: "item-press", event },
@@ -45,11 +55,17 @@ export function PersonPicker({ workspace }: { workspace: WorkspaceId }) {
 				<Composer.SuggestionPositioner>
 					<Composer.SuggestionPopup>
 						<Composer.SuggestionList aria-label="Channel members">
-							{results?.items.map(({ person, name }, index) => (
-								<Composer.SuggestionItem key={person} index={index} title={person}>
-									{name}
-								</Composer.SuggestionItem>
-							))}
+							{results?.items.map((item, index) =>
+								"ask" in item ? (
+									<Composer.SuggestionItem key="ask" index={index}>
+										Ask a bot…
+									</Composer.SuggestionItem>
+								) : (
+									<Composer.SuggestionItem key={item.person} index={index} title={`${item.name} · Person`}>
+										{item.name} {ask && <small>Person</small>}
+									</Composer.SuggestionItem>
+								),
+							)}
 						</Composer.SuggestionList>
 						<Composer.SuggestionEmpty>No matching channel members</Composer.SuggestionEmpty>
 					</Composer.SuggestionPopup>

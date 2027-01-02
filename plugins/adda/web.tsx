@@ -23,6 +23,7 @@ import {
 import { type HomeTileProps, homePart } from "@earendil-works/pi-roam/v1/web/home";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import s from "./adda.module.css";
+import { AskBot } from "./ask.ts";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
 import { DM } from "./dm.ts";
@@ -35,7 +36,8 @@ import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
 import type { Address } from "./unread.ts";
-export default defineFacet((_, self) => {
+export default defineFacet((host, self) => {
+	host.serve(AskBot, { compose: (table) => table[0]?.value });
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
 	appView(self, { id: app, title: messages.message("app"), icon: ChatBubbleIcon, component: Adda });
@@ -114,7 +116,9 @@ function Room({
 			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
 				<MentionScope.Provider
 					value={
-						!direct && place.kind === "ready" && place.held.data.info.kind === Channel.name ? workspace : null
+						!direct && place.kind === "ready" && place.held.data.info.kind === Channel.name && row
+							? { channel: workspace, thing: row.thing, name }
+							: null
 					}
 				>
 					<ReactionSource.Provider
@@ -320,6 +324,10 @@ function Timeline({
 				</div>
 				<MessageComposer
 					label={`Message ${name}`}
+					roots={posts}
+					answered={(post) => {
+						if (!root) select(post);
+					}}
 					send={send}
 					sent={() => {
 						bottom.current = true;
@@ -449,7 +457,7 @@ function Thread({ resume, firstUnread, root, recent, thread, reply, close }: Thr
 			aria-label="Thread"
 			className={t.panel}
 			onKeyDown={(e) => {
-				if (e.key === "Escape") close();
+				if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) close();
 			}}
 		>
 			<header>
@@ -494,6 +502,8 @@ function Thread({ resume, firstUnread, root, recent, thread, reply, close }: Thr
 			</div>
 			<MessageComposer
 				label="Reply in thread"
+				roots={[root]}
+				answered={end}
 				send={reply ? (args, ctx) => reply({ ...args, root: root.id }, ctx) : undefined}
 				sent={end}
 			/>
