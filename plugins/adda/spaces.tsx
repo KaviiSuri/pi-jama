@@ -11,6 +11,9 @@ import { type ReactNode, useState } from "react";
 import s from "./adda.module.css";
 import { Channel, Space } from "./contract.ts";
 
+import { Direct } from "./dm.ts";
+import { StartDM } from "./dm-picker.tsx";
+
 const places = { under: PI_WORKSPACE, containers: false, makes: "", activity: false };
 const channelFilter = { ...places, kind: Channel.name };
 const spaceFilter = { ...places, kind: Space.name };
@@ -40,8 +43,11 @@ export function Spaces({
 	person: string;
 	storageKey: string;
 	target: WorkspaceId | undefined;
-	room: (channel: Place, open: () => void) => ReactNode;
+	room: (channel: Place & { direct?: boolean }, open: () => void) => ReactNode;
 }) {
+	const direct = useHeld(Direct, {}, ["rooms"]);
+	const [context, setContext] = useState<WorkspaceId>();
+	const [openedDM, setOpenedDM] = useState(false);
 	const spaces = useHeld(RolePlaces, spaceFilter, ["list"]);
 	const channels = useHeld(RolePlaces, channelFilter, ["list"]);
 	const pi = useWorkspace(PI_WORKSPACE, ["makes"]);
@@ -52,6 +58,9 @@ export function Spaces({
 	if (channels.kind === "failed") return <ErrorLine text={channels.error} />;
 	if (spaces.kind === "unavailable" || channels.kind === "unavailable") return <NotAvailable />;
 	if (spaces.kind !== "ready" || channels.kind !== "ready") return null;
+	if (direct.kind === "loading") return null;
+	const rooms = direct.kind === "ready" ? direct.held.data.rooms : [];
+	const dm = rooms.find((r) => r.workspace === selected);
 	const groups = new Map<WorkspaceId, Place & { channels: Place[] }>(
 		spaces.held.data.list.rows.map((space) => [space.workspace, { ...space, channels: [] as Place[] }]),
 	);
@@ -64,13 +73,21 @@ export function Spaces({
 	if (loose.channels.length) groups.set(PI_WORKSPACE, loose);
 	const all = [...groups.values()];
 	const matching = all.find((g) => g.workspace === selected || g.channels.some((c) => c.workspace === selected));
-	const denied = target && target !== PI_WORKSPACE && target === selected && !matching;
-	const current = matching ?? all.find((g) => g.channels.length) ?? all[0];
-	const channel = denied
-		? undefined
-		: (current?.channels.find((c) => c.workspace === selected) ?? current?.channels[0]);
+	const denied = !dm && !matching && (openedDM || (target && target !== PI_WORKSPACE && target === selected));
+	const current = matching ?? all.find((g) => g.workspace === context) ?? all.find((g) => g.channels.length) ?? all[0];
+	const channel = dm
+		? { ...dm, direct: true }
+		: denied
+			? undefined
+			: (current?.channels.find((c) => c.workspace === selected) ?? current?.channels[0]);
+	const scope = (!dm && channel?.workspace) || current?.workspace || current?.channels[0]?.workspace;
 	const canCreate = pi.kind === "ready" && pi.held.data.makes?.includes(Space.name) && pi.held.can.make;
-	function go(id: WorkspaceId) {
+	function message(id: WorkspaceId) {
+		setContext(current?.workspace);
+		go(id, true);
+	}
+	function go(id: WorkspaceId, isDM = false) {
+		setOpenedDM(isDM);
 		select(id);
 		remember(storageKey, id);
 		add(false);
@@ -126,8 +143,22 @@ export function Spaces({
 								}}
 							/>
 						) : (
-							!canCreate && <p>No channels shared with you.</p>
+							!canCreate && !rooms.length && <p>No channels shared with you.</p>
 						)}
+						{(current || rooms.length > 0) && <h2>Direct messages</h2>}
+						{rooms.map((r) => (
+							<button
+								key={r.workspace}
+								type="button"
+								title={r.peer}
+								aria-current={r === dm}
+								onClick={() => message(r.workspace)}
+							>
+								@ {r.name}
+							</button>
+						))}
+						{scope && <StartDM key={scope} scope={scope} choose={message} />}
+						{direct.kind === "failed" && <ErrorLine text={direct.error} />}
 					</div>
 					<footer>{person}</footer>
 				</div>

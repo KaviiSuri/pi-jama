@@ -2,6 +2,14 @@
 
 Chat with people in Pi Roam without a model provider, repository or other pi-jama plugins. Install the unpacked plugin directory (the one containing `plugin.json`) in a disposable Pi Roam 1.12 plugin directory. Open Adda from Home, create a channel and use Share to invite a participant. Viewers can read but cannot post. Native workspace inheritance applies.
 
+## Direct messages
+
+In the sidebar, choose **Direct messages → + New message** and select someone listed by Pi in the current channel or space. On a phone, open Channels first. The server checks both people have a role there. Opening the same pair from another space reuses the conversation. The sidebar shows the other person's name as it was when the DM was created. There is no session, agent or second transcript.
+
+A DM has its own private leaf workspace under Pi, separate from the place where you met. Losing access to that place does not revoke a DM. Pi's native access controls on the DM itself still apply. Revoking a participant's DM access ends their live reads and writes. Opening the pair again cannot grant that access back. Pi retries incomplete initial setup through its durable `made` hook; completed grants are checkpointed. The room stays hidden in Adda until both grants finish.
+
+Pi's Private setting still lets inherited Admins in. The workspace title is always “Direct message” at creation. Admins may see workspace and role metadata in Pi. Adda separately checks the original pair before returning any messages, replies, reactions or sidebar entries. This protects content in the app, not from someone who controls the server or its storage. It cannot erase messages a participant already received.
+
 ## Why a channel log?
 
 A temporary stock Pi probe exchanged people-directed messages with retry deduplication. But adding 100 discussion sessions created 100 agents and 100 extra rows on the children feed used by Coding (101 rows total, 31,022 JSON bytes). Creating them serially with one post each took 20.34 seconds on the test machine. This measured the feed, not rendered sidebar performance.
