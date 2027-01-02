@@ -19,6 +19,9 @@ import {
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 
+import { Changed, reaction, Summary, targets } from "./reaction.ts";
+import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
+
 const RowsV1 = adda.table("posts", {
 	version: 1,
 	columns: { thing: ThingId, ...fields, request: str(), text: str() },
@@ -39,6 +42,9 @@ const History = adda.local("history", {
 	version: 1,
 	params: {},
 	members: {
+		changes: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
+		react: method(obj({ thing: ThingId, person: fields.person, ...reaction })),
+		reactions: method(obj({ thing: ThingId, person: fields.person, targets }), arr(Summary)),
 		recent: queries(Reply, { inChannel: obj({ thing: ThingId }) }),
 		reply: method(
 			obj({ thing: ThingId, root: int(), request, person: fields.person, name: fields.name, text: fields.text }),
@@ -75,7 +81,29 @@ export default defineFacet((host) => {
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
+		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
+			changes: self.queries(
+				store.changes,
+				{
+					map: ({ kind, id, version }) => ({
+						kind: kind === "post" ? ("post" as const) : ("reply" as const),
+						id,
+						version,
+					}),
+					reads: ["kind", "id", "version"],
+				},
+				{ inChannel: ({ thing }: { thing: ThingId }) => query(Changes).where((r) => eq(r.thing, thing)) },
+			),
+			react: (args, ctx) =>
+				self.tx(async (tx) => {
+					const { thing, id, kind } = args;
+					const message =
+						kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
+					if (!message) throw invalid("args", "Unknown message");
+					return setReaction(tx, store, args);
+				}, ctx),
+			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),
 			recent: self.queries(
 				replies,
 				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position"] },
@@ -135,6 +163,9 @@ export default defineFacet((host) => {
 				),
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
+					tx.deleteWhere(store.members, (r) => eq(r.thing, thing));
+					tx.deleteWhere(store.totals, (r) => eq(r.thing, thing));
+					tx.deleteWhere(store.changes, (r) => eq(r.thing, thing));
 					tx.deleteWhere(replies, (r) => eq(r.thing, thing));
 					tx.deleteWhere(rows, (r) => eq(r.thing, thing));
 					return null;
@@ -161,6 +192,16 @@ export default defineFacet((host) => {
 				thread: (args, ctx) => {
 					access.check();
 					return history.thread({ ...args, thing }, ctx);
+				},
+				reactionChange: () => access.page(self.liveQuery(history.changes.inChannel, { thing }, { first: 1 })),
+				reactions: ({ targets }, ctx) => {
+					access.check();
+					if (caller.kind !== "person") throw forbidden("People only");
+					return history.reactions({ thing, targets, person: caller.person }, ctx);
+				},
+				react: async (args, ctx) => {
+					access.check();
+					return history.react({ ...args, thing, person: (await author(ctx)).person }, ctx);
 				},
 				reply: async (args, ctx) => {
 					access.check();
