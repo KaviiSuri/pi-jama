@@ -4,5 +4,5 @@
 	"version": "0.1.0",
 	"title": "Adda in Coding",
 	"description": "Open an Adda conversation beside a Coding session.",
-	"requires": ["kavii.adda", "pi.coding", "pi.transcript"]
+	"requires": ["kavii.adda", "pi.coding", "pi.layout", "pi.transcript"]
 }
