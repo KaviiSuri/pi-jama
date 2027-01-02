@@ -50,6 +50,7 @@ export function pinStore(
 ) {
 	const marks = self.table(Marks);
 	return {
+		remove: (tx: Tx, thing: ThingId, root: number) => tx.delete(marks, { thing, root }),
 		clear: (tx: Tx, thing: ThingId) => tx.deleteWhere(marks, (p) => eq(p.thing, thing)),
 		members: {
 			pins: self.queries(

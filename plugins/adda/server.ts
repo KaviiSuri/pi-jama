@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	and,
 	arr,
@@ -26,8 +27,9 @@ import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkPair, logAccess, serveDM } from "./dm-server.ts";
+import { edit, Patch } from "./edit.ts";
 import { ExternalReplies, PrivateTarget, Receipt, Replay, Source } from "./external.ts";
-import { Mentions, sameMentions } from "./mention.ts";
+import { type Mention, Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { pinMembers, pinStore, servePins } from "./pin-server.ts";
 import { servePresence } from "./presence-server.ts";
@@ -56,15 +58,37 @@ const RepliesV1 = adda.table("replies", {
 	indexes: { retry: ["person", "request", "thing", "id"], thread: ["root", "thing", "id"] },
 });
 const mentionColumn = opt(json(Mentions, { version: 1 }));
-const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
+const RowsV3 = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const RepliesV3 = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
-const Replies = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
+const RepliesV4 = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
+// Original request validation survives replacement without keeping old text or tokens.
+const mutation = opt(json(obj({ version: int(), deleted: bool(), digest: str() }), { version: 1 }));
+const Rows = evolveTable(RowsV3, (t) => t.add("mutation", mutation));
+const Replies = evolveTable(RepliesV4, (t) => t.add("mutation", mutation));
+const Edits = adda.table("edits", {
+	version: 1,
+	columns: { thing: ThingId, id: int(), kind: str(), version: int() },
+	key: ["thing", "kind", "id"],
+	indexes: { latest: ["thing", "version", "kind", "id"] },
+});
+function digest({ text, mentions }: { text: string; mentions?: readonly Mention[] }) {
+	return createHash("sha256")
+		.update(JSON.stringify([text, (mentions ?? []).map((m) => [m.person, m.name, m.start])]))
+		.digest("hex");
+}
+type Revision = { mutation?: { version: number; deleted: boolean; digest: string } };
+function modified({ mutation }: Revision) {
+	return mutation ? { revision: mutation.version, ...(mutation.deleted ? { deleted: true } : {}) } : {};
+}
 const History = adda.local("history", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		...pinMembers,
+		edits: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
+		edit: method(obj({ ...reader, ...edit })),
+		patches: method(obj({ thing: ThingId, targets }), arr(Patch)),
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),
 		verify: method(PrivateTarget),
 		receipt: method(Receipt, int()),
@@ -111,8 +135,8 @@ const History = adda.local("history", {
 		clear: method(obj({ thing: ThingId })),
 	},
 });
-function post({ id, person, name, text, at, replies, mentions }: Post) {
-	return { id, person, name, text, at, replies, ...(mentions ? { mentions } : {}) };
+function post({ id, person, name, text, at, replies, mentions, mutation }: Post & Revision) {
+	return { id, person, name, text, at, replies, ...modified({ mutation }), ...(mentions ? { mentions } : {}) };
 }
 function reply({
 	id,
@@ -125,13 +149,15 @@ function reply({
 	mentions,
 	bot,
 	origin,
-}: Omit<Post, "replies"> & {
-	root: number;
-	position: number;
-	bot?: WorkspaceId | undefined;
-	origin?: Origin | undefined;
-}): Reply {
-	const common = { id, root, name, text, at, position };
+	mutation,
+}: Revision &
+	Omit<Post, "replies"> & {
+		root: number;
+		position: number;
+		bot?: WorkspaceId | undefined;
+		origin?: Origin | undefined;
+	}): Reply {
+	const common = { id, root, name, text, at, position, ...modified({ mutation }) };
 	return bot
 		? { ...common, bot: true, ...(origin ? { origin } : {}) }
 		: { ...common, person, ...(mentions ? { mentions } : {}) };
@@ -164,7 +190,15 @@ export default defineFacet((host) => {
 	});
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
-		const pins = pinStore(self, (tx, thing, id) => tx.get(rows, { thing, id }));
+		const pins = pinStore(self, async (tx, thing, id) => {
+			const row = await tx.get(rows, { thing, id });
+			return row?.mutation?.deleted ? undefined : row;
+		});
+		const edits = self.table(Edits);
+		const latest = (thing: ThingId) =>
+			query(Edits)
+				.where((r) => eq(r.thing, thing))
+				.orderBy((r) => r.version, "desc");
 		const replies = self.table(Replies);
 		// Selection IDs are local to one Log. A preview is a claim, not source text.
 		const verify = async (tx: Tx, { root, thing, selection }: PrivateTarget) => {
@@ -220,6 +254,70 @@ export default defineFacet((host) => {
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
 			...pins.members,
+			edits: self.queries(
+				edits,
+				{
+					reads: ["kind", "id", "version"],
+					map: ({ id, kind, version }) => ({
+						id,
+						kind: kind === "post" ? ("post" as const) : ("reply" as const),
+						version,
+					}),
+				},
+				{ inChannel: ({ thing }: { thing: ThingId }) => latest(thing) },
+			),
+			patches: ({ thing, targets }, ctx) =>
+				self.tx(async (tx) => {
+					const result: Patch[] = [];
+					for (const { kind, id } of targets) {
+						const row =
+							kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
+						if (row?.mutation)
+							result.push({
+								kind,
+								id,
+								text: row.text,
+								revision: row.mutation.version,
+								deleted: row.mutation.deleted,
+							});
+					}
+					return result;
+				}, ctx),
+			edit: ({ thing, person, id, kind, revision, text }, ctx) =>
+				self.tx(async (tx) => {
+					const key = { thing, id };
+					const row = kind === "post" ? await tx.get(rows, key) : await tx.get(replies, key);
+					if (!row || row.person !== person || ("bot" in row && row.bot) || row.mutation?.deleted)
+						throw forbidden("Only the original author can change this message");
+					if ((row.mutation?.version ?? 0) !== revision)
+						throw invalid("args", "Message changed. Reopen it before editing.");
+					if (text !== undefined && !text.trim()) throw invalid("args", "Empty message");
+					const version = ((await tx.page(edits, latest(thing), 1)).items[0]?.version ?? 0) + 1;
+					const deleted = text === undefined;
+					const { mentions, ...rest } = row;
+					const next = {
+						...rest,
+						text: text ?? "Message deleted",
+						mutation: { version, deleted, digest: row.mutation?.digest ?? digest(row) },
+					};
+					const root = "root" in next ? next.root : id,
+						reply = kind === "post" ? 0 : id;
+					if ("root" in next) tx.put(replies, next);
+					else tx.put(rows, next);
+					tx.put(edits, { thing, kind, id, version });
+					if (deleted) {
+						if (kind === "post") pins.remove(tx, thing, id);
+						tx.deleteWhere(inbox.pending, (r) => and(eq(r.thing, thing), eq(r.root, root), eq(r.reply, reply)));
+					} else
+						for (const { person } of mentions ?? []) {
+							const notice = { thing, person, root, reply };
+							if (!(await tx.get(inbox.pending, notice))?.mention) continue;
+							if (reply && (await tx.get(inbox.follows, { thing, person, root })))
+								tx.put(inbox.pending, { ...notice, mention: false });
+							else tx.delete(inbox.pending, notice);
+						}
+					return null;
+				}, ctx),
 			// Use the publication retry index even if the reply has scrolled off the live page.
 			receipt: ({ thing, root, bot, person, request }, ctx) =>
 				self.tx(async (tx) => {
@@ -313,7 +411,19 @@ export default defineFacet((host) => {
 				replies,
 				{
 					map: reply,
-					reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot", "origin"],
+					reads: [
+						"id",
+						"person",
+						"name",
+						"text",
+						"at",
+						"root",
+						"position",
+						"mentions",
+						"bot",
+						"origin",
+						"mutation",
+					],
 				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
@@ -342,8 +452,9 @@ export default defineFacet((host) => {
 							previous.origin?.reply !== origin?.reply ||
 							previous.origin?.question !== origin?.question ||
 							previous.root !== root ||
-							previous.text !== args.text ||
-							!sameMentions(previous.mentions, args.mentions)
+							(previous.mutation
+								? previous.mutation.digest !== digest(args)
+								: previous.text !== args.text || !sameMentions(previous.mentions, args.mentions))
 						)
 							throw invalid("args", "Request already used");
 						return previous.id;
@@ -365,7 +476,7 @@ export default defineFacet((host) => {
 				}, ctx),
 			posts: self.queries(
 				rows,
-				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions"] },
+				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions", "mutation"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => newest(thing) },
 			),
 			append: (args, ctx) =>
@@ -376,7 +487,11 @@ export default defineFacet((host) => {
 					);
 					const previous = (await tx.page(rows, retry, 1)).items[0];
 					if (previous) {
-						if (previous.text !== args.text || !sameMentions(previous.mentions, args.mentions))
+						if (
+							previous.mutation
+								? previous.mutation.digest !== digest(args)
+								: previous.text !== args.text || !sameMentions(previous.mentions, args.mentions)
+						)
 							throw invalid("args", "Request already used");
 						return previous.id;
 					}
@@ -393,6 +508,7 @@ export default defineFacet((host) => {
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
 					pins.clear(tx, thing);
+					tx.deleteWhere(edits, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.cursors, (r) => eq(r.thing, thing));
@@ -429,6 +545,12 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
+				edit: (args, ctx) => history.edit({ ...args, ...reader() }, ctx),
+				patches: (args, ctx) => {
+					access.check();
+					return history.patches({ ...args, thing }, ctx);
+				},
+				edits: () => access.page(self.liveQuery(history.edits.inChannel, { thing }, { first: pageSize })),
 				cursor: () => (me ? access.page(self.liveQuery(history.cursors.mine, me, { first: 1 })) : constant([])),
 				following: () =>
 					me ? access.page(self.list("following", [[history.following.mine, me]]).value) : constant([]),

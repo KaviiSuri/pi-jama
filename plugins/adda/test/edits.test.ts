@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import {
+	BACKGROUND_CONTEXT as ctx,
+	idOf,
+	PI_WORKSPACE,
+	ThingsList,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { owner, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { Channel, Log } from "../contract.ts";
+import { ExternalReplies } from "../external.ts";
+import { Pins } from "../pins.ts";
+import { Find, firstPage } from "../search.ts";
+
+it(
+	"upgrades stored human messages, invalidates old pages and keeps bot authorship and retries",
+	{ timeout: 30000 },
+	async (t) => {
+		// Seed a real Pi using the prior table declarations. No fake rows or mocked storage.
+		const dir = await mkdtemp(join(tmpdir(), "adda-legacy-"));
+		t.after(() => rm(dir, { recursive: true, force: true }));
+		const addon = join(dir, "plugins/adda");
+		await cp(join(import.meta.dirname, "../../../package.json"), join(dir, "package.json"));
+		await cp(join(import.meta.dirname, ".."), addon, { recursive: true });
+		const file = join(addon, "server.ts");
+		const current = await readFile(file, "utf8");
+		const legacy = current
+			.replace(/const Rows = evolveTable\(RowsV3,.*;/, "const Rows = RowsV3;")
+			.replace(/const Replies = evolveTable\(RepliesV4,.*;/, "const Replies = RepliesV4;")
+			.replaceAll(/,\s*"mutation"/g, ",")
+			.replaceAll(/,\s*,/g, ",");
+		assert.ok(legacy.includes("const Rows = RowsV3;") && legacy.includes("const Replies = RepliesV4;"));
+		await writeFile(file, legacy);
+		let server = await testServer({ plugins: [dir] }, ctx);
+		t.after(() => server.close(ctx));
+		const admin = await owner(server, ctx);
+		const { workspace, thing } = await (await server.client(admin, ctx)).root(async (c) => {
+			const pi = await c.get(Workspace, { workspace: PI_WORKSPACE });
+			const { workspace } = await pi.makeWorkspace!({ kind: Channel.name, name: "general", input: {} }, c);
+			const list = await c.get(ThingsList, { workspace, kind: Log.name, from: "here" });
+			const thing = idOf(Log, (await until(list.list, (l) => !!l.rows.length, within("messages", c))).rows[0]!)!;
+			return { workspace, thing };
+		}, ctx);
+		const peer = await person(server, { name: "Ann", in: [workspace], role: "participant" }, ctx);
+		const viewer = await person(server, { name: "Lee", in: [workspace], role: "viewer" }, ctx);
+		const scope = { workspace, thing };
+		const original = {
+			request: "original",
+			text: `@${admin.name} PRIVATE_ORIGINAL`,
+			mentions: [{ person: admin.person, name: admin.name, start: 0 }],
+		};
+		const response = { ...original, root: 1 };
+		await (await server.client(peer, ctx)).root(async (c) => {
+			const log = withTicks(await c.get(Log.contract, scope), "write")!;
+			assert.equal(await log.send(original, c), 1);
+			assert.equal(await log.reply(response, c), 1);
+			await (await c.get(Pins, { workspace })).set!({ root: 1, active: true }, c);
+		}, ctx);
+		await server.host.root(async (c) => {
+			await (await c.get(ExternalReplies, {})).publish(
+				{
+					...scope,
+					root: 1,
+					bot: workspace,
+					person: peer.person,
+					name: "Agent",
+					text: "Bot reply",
+					request: "bot",
+				},
+				c,
+			);
+		}, ctx);
+		await writeFile(file, current);
+		server = await server.restart(ctx);
+		const target = { kind: "post" as const, id: 1, revision: 0 };
+		await (await server.client(viewer, ctx)).root(
+			async (c) => assert.equal((await c.get(Log.contract, scope)).edit, undefined),
+			ctx,
+		);
+		await (await server.client(admin, ctx)).root(async (c) => {
+			const log = withTicks(await c.get(Log.contract, scope), "write")!;
+			await assert.rejects(log.edit(target, c));
+			await until(log.unread, (v) => v.filter((n) => n.mention).length === 2, within("old mentions", c));
+			const pins = await c.get(Pins, { workspace });
+			const find = await c.get(Find, { workspace });
+			const changes = await until(log.edits, () => true, c);
+			assert.deepEqual(changes, []);
+			await (await server.client(peer, ctx)).root(async (p) => {
+				const author = withTicks(await p.get(Log.contract, scope), "write")!;
+				await assert.rejects(author.edit({ ...target, text: " " }, p));
+				await assert.rejects(author.edit({ ...target, kind: "reply", id: 2 }, p));
+				const results = await Promise.allSettled(
+					["corrected", "corrected again"].map((text) => author.edit({ ...target, text }, p)),
+				);
+				assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+				await author.edit({ ...target, kind: "reply", text: "new reply" }, p);
+				assert.equal(await author.send(original, p), 1);
+				assert.equal(await author.reply(response, p), 1);
+				await assert.rejects(author.send({ ...original, text: "forged" }, p));
+			}, ctx);
+			await until(log.edits, (r) => r.length === 2, within("edits", c));
+			await until(log.unread, (v) => !v.some((n) => n.mention), within("cleared mentions", c));
+			await until(find.revision, (v) => v === 2, within("search revision", c));
+			assert.deepEqual((await find.search({ ...firstPage, text: "PRIVATE_ORIGINAL" }, c)).hits, []);
+			assert.match((await pins.previews({}, c))[0]!.excerpt, /corrected/);
+			const patches = await log.patches(
+				{
+					targets: [
+						{ kind: "post", id: 1 },
+						{ kind: "reply", id: 1 },
+					],
+				},
+				c,
+			);
+			assert.equal(patches.length, 2);
+			const rows = await log.older({ before: 2 }, c);
+			assert.equal(rows[0]?.revision, 1);
+			assert.equal(rows[0]?.mentions, undefined);
+			assert.doesNotMatch(
+				JSON.stringify([rows, patches, await log.thread({ root: 1, before: 10 }, c)]),
+				/digest|mutation|PRIVATE_ORIGINAL/,
+			);
+			await (await server.client(peer, ctx)).root(async (p) => {
+				const author = withTicks(await p.get(Log.contract, scope), "write")!;
+				await assert.rejects(author.edit(target, p));
+				await author.edit({ ...target, revision: 1 }, p);
+				await author.edit({ ...target, kind: "reply", revision: 2 }, p);
+				await assert.rejects(author.edit({ ...target, revision: 3, text: "restore" }, p));
+			}, ctx);
+			assert.deepEqual(await pins.previews({}, c), []);
+			await assert.rejects(pins.set!({ root: 1, active: true }, c));
+			assert.deepEqual((await find.search({ ...firstPage, text: "deleted" }, c)).hits, []);
+		}, ctx);
+		server = await server.restart(ctx);
+		await (await server.client(peer, ctx)).root(async (c) => {
+			const log = withTicks(await c.get(Log.contract, scope), "write")!;
+			assert.equal(await log.send(original, c), 1);
+			assert.equal(await log.reply(response, c), 1);
+			const root = (await log.older({ before: 2 }, c))[0]!;
+			assert.equal(root.deleted, true);
+			assert.equal(root.replies, 2);
+			const thread = await log.thread({ root: 1, before: 5 }, c);
+			assert.equal(thread[0]?.deleted, true);
+			assert.ok(thread[1] && "bot" in thread[1]);
+			assert.doesNotMatch(JSON.stringify([root, thread]), /digest|mutation|PRIVATE_ORIGINAL|corrected|new reply/);
+		}, ctx);
+	},
+);
