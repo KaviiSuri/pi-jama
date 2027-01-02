@@ -25,6 +25,9 @@ const RowsV1 = adda.table("posts", {
 	key: ["thing", "id"],
 	indexes: { retry: ["person", "request", "thing", "id"] },
 });
+
+import { logAccess, serveDM } from "./dm-server.ts";
+
 const Rows = evolveTable(RowsV1, (t) => t.add("replies", int({ default: 0 })));
 const Replies = adda.table("replies", {
 	version: 1,
@@ -68,6 +71,7 @@ function newest(thing: ThingId, before?: number) {
 		.orderBy((r) => r.id, "desc");
 }
 export default defineFacet((host) => {
+	serveDM(host);
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
@@ -142,7 +146,8 @@ export default defineFacet((host) => {
 		making: async () => ({ things: [{ kind: Log, name: "Messages", fixed: true, input: {} }] }),
 	});
 	thingServer(host, Log, {
-		implement: ({ thing, self, caller }) => {
+		implement: ({ thing, self, caller, workspace }) => {
+			const access = logAccess(self, workspace, caller);
 			const history = self.get(History, {});
 			const people = self.get(People, {});
 			const author = async (ctx: Parameters<typeof people.named>[1]) => {
@@ -152,21 +157,23 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
-				recent: () =>
-					self.derive([self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })], ([page]) =>
-						page.rows.toReversed(),
-					),
-				thread: (args, ctx) => history.thread({ ...args, thing }, ctx),
+				recent: () => access.page(self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })),
+				thread: (args, ctx) => {
+					access.check();
+					return history.thread({ ...args, thing }, ctx);
+				},
 				reply: async (args, ctx) => {
+					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
 				},
-				latest: () =>
-					self.derive([self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })], ([page]) =>
-						page.rows.toReversed(),
-					),
-				older: ({ before }, ctx) => history.older({ thing, before }, ctx),
+				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
+				older: ({ before }, ctx) => {
+					access.check();
+					return history.older({ thing, before }, ctx);
+				},
 				send: async ({ request, text }, ctx) => {
+					access.check();
 					if (!text.trim()) throw invalid("args", "Empty message");
 					return history.append({ thing, request, text, ...(await author(ctx)) }, ctx);
 				},
