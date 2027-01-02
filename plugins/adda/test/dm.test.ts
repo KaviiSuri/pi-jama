@@ -16,7 +16,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { owner, type PagePerson, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { Log, Space } from "../contract.ts";
+import { Channel, Log, Space } from "../contract.ts";
 import { Direct, DM } from "../dm.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -59,12 +59,16 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		return idOf(Log, rows[0]!)!;
 	});
 	const log = (c: Root) => c.get(Log.contract, { workspace, thing });
+	const target = { kind: "post", id: 1 } as const;
+	const like = { ...target, emoji: "👍", active: true } as const;
+	const query = { targets: [target] };
 	const post = { request: "one", text: "private marker" },
 		reply = { request: "two", root: 1, text: "private thread" };
 	await run(ann, async (c) => {
 		const held = withTicks(await log(c), "write")!;
 		await held.send(post, c);
 		await held.reply(reply, c);
+		await held.react(like, c);
 	});
 	await run(pat, async (c) => {
 		await assert.rejects(log(c));
@@ -92,6 +96,15 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		await assert.rejects(held.older({ before: 2 }, c));
 		await assert.rejects(held.thread({ root: 1, before: 2 }, c));
 		await assert.rejects(held.send(post, c));
+		assert.deepEqual(await until(held.reactionChange, () => true, within("no changes", c)), []);
+		await assert.rejects(held.reactions(query, c));
+		await assert.rejects(held.react(like, c));
+		const channel = (
+			await (
+				await c.get(Workspace, { workspace: a })
+			).makeWorkspace!({ kind: Channel.name, name: "general", input: {} }, c)
+		).workspace;
+		await assert.rejects(c.get(Log.contract, { workspace: channel, thing }));
 		await assert.rejects(held.reply(reply, c));
 	});
 	await run(bob, async (c) => {
@@ -101,6 +114,7 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		const held = withTicks(ref, "write")!;
 		await until(held.latest, (r) => r[0]?.text === post.text, within("restart history", c));
 		await until(held.recent, (r) => r[0]?.text === reply.text, within("restart replies", c));
+		assert.deepEqual(await held.reactions(query, c), [{ ...like, count: 1, active: false }]);
 		await run(admin, async (h) =>
 			(await h.get(Workspace, { workspace })).unsetRole!({ party: { kind: "person", person: bob.person } }, h),
 		);
@@ -116,4 +130,10 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 	await assert.rejects(open(ann, bob, a));
 	await assert.rejects(open(bob, ann, b));
 	await run(bob, async (c) => assert.rejects(log(c)));
+	server = await server.restart(ctx);
+	await assert.rejects(open(bob, ann, a));
+	await run(bob, async (c) => assert.rejects(log(c)));
+	const withOwner = await open(admin, ann, a);
+	assert.notEqual(withOwner, workspace);
+	assert.equal(await open(ann, admin, b), withOwner);
 });

@@ -1,5 +1,7 @@
 import {
 	allow,
+	arr,
+	bool,
 	type Caller,
 	type Ctx,
 	callerKeyOf,
@@ -20,16 +22,24 @@ import {
 	RolePlaces,
 	type Self,
 	str,
+	until,
 	type Watchable,
 	Workspace,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { People, ServerRuntime, Things, WorkspaceKindOf, workspaceServer } from "@earendil-works/pi-roam/v1/server";
+import { People, Things, WorkspaceKindOf, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, Log, Space } from "./contract.ts";
 import { Contact, Direct, DM } from "./dm.ts";
 
 // Two directional rows in one transaction. The person/peer key is global across spaces.
-const columns = { workspace: WorkspaceId, person: PersonId, peer: PersonId, name: str() };
+const columns = {
+	workspace: WorkspaceId,
+	person: PersonId,
+	peer: PersonId,
+	name: str(),
+	granted: bool(),
+	ready: bool(),
+};
 const Pairs = adda.table("pairs", {
 	version: 1,
 	columns,
@@ -44,8 +54,14 @@ const Store = adda.local("dm-store", {
 		rows: queries(obj(columns), { mine: obj({ person: PersonId }), room: obj({ workspace: WorkspaceId }) }),
 		lookup: method(key, nullable(WorkspaceId)),
 		bind: method(obj({ workspace: WorkspaceId, first: Contact, second: Contact })),
+		markGranted: method(obj({ workspace: WorkspaceId, person: PersonId, peer: PersonId })),
 		clear: method(obj({ workspace: WorkspaceId })),
 	},
+});
+const Pair = adda.local("dm-pair", {
+	version: 1,
+	params: { workspace: WorkspaceId },
+	members: { members: arr(obj(columns)) },
 });
 const unavailable = () => forbidden("Direct message unavailable");
 const source = { kind: "plugin" as const, plugin: adda.name };
@@ -55,7 +71,7 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 		return {
 			rows: self.queries(
 				rows,
-				{ reads: ["workspace", "person", "peer", "name"], map: (r) => r },
+				{ reads: ["workspace", "person", "peer", "name", "granted", "ready"], map: (r) => r },
 				{
 					mine: ({ person }: { person: PersonId }) => query(Pairs).where((r) => eq(r.person, person)),
 					room: ({ workspace }: { workspace: WorkspaceId }) =>
@@ -66,8 +82,30 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 			bind: ({ workspace, first, second }, c) =>
 				self.tx(async (tx) => {
 					if (await tx.get(rows, { person: first.person, peer: second.person })) throw unavailable();
-					tx.put(rows, { workspace, person: first.person, peer: second.person, name: second.name });
-					tx.put(rows, { workspace, person: second.person, peer: first.person, name: first.name });
+					tx.put(rows, {
+						workspace,
+						granted: false,
+						ready: false,
+						person: first.person,
+						peer: second.person,
+						name: second.name,
+					});
+					tx.put(rows, {
+						workspace,
+						granted: false,
+						ready: false,
+						person: second.person,
+						peer: first.person,
+						name: first.name,
+					});
+					return null;
+				}, c),
+			markGranted: ({ workspace, person, peer }, c) =>
+				self.tx(async (tx) => {
+					const other = await tx.get(rows, { person: peer, peer: person });
+					if (other?.workspace !== workspace) throw unavailable();
+					tx.update(rows, { person, peer }, { granted: true, ready: other.granted });
+					if (other.granted) tx.update(rows, { person: peer, peer: person }, { ready: true });
 					return null;
 				}, c),
 			clear: ({ workspace }, c) =>
@@ -77,11 +115,27 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 				}, c),
 		};
 	});
+	host.serve(Pair, ({ workspace }, self) => {
+		const found = self.liveQuery(self.get(Store, {}).rows.room, { workspace }, { first: 2 });
+		return { members: self.derive([found], ([page]) => [...page.rows]) };
+	});
 	workspaceServer(host, DM, {
 		making: async ({ workspace, input, by }, c) => {
 			if (by.kind !== "plugin" || by.plugin !== adda.name) throw unavailable();
 			await (await c.get(Store, {})).bind({ workspace, ...input }, c);
 			return { private: true, things: [{ kind: Log, name: "Messages", fixed: true, input: {} }] };
+		},
+		// Pi persists this job with the new private workspace. It survives a dropped
+		// client or restart. Never replay completed grants, even if the role was revoked.
+		made: async ({ workspace }, c) => {
+			const store = await c.get(Store, {});
+			const place = await c.get(Workspace, { workspace });
+			const pair = await c.get(Pair, { workspace });
+			for (const { person, peer, granted } of pair.members.value) {
+				if (granted) continue;
+				await place.setRole!({ party: { kind: "person", person }, role: "participant" }, c);
+				await store.markGranted({ workspace, person, peer }, c);
+			}
 		},
 		deleted: async (workspace, c) => {
 			await (await c.get(Store, {})).clear({ workspace }, c);
@@ -92,7 +146,6 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 	host.serve(
 		Direct,
 		(_, __, { person }, self) => {
-			const runtime = self.registry(ServerRuntime);
 			const mine = self.list("mine", [[self.get(Store, {}).rows.mine, { person }]]).value;
 			const visible = self.get(RolePlaces, {
 				under: PI_WORKSPACE,
@@ -105,7 +158,7 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 				rooms: self.derive([mine, visible], ([list, places]) => {
 					const allowed = new Set(places.rows.map((p) => p.workspace));
 					return list.rows
-						.filter((r) => allowed.has(r.workspace))
+						.filter((r) => r.ready && allowed.has(r.workspace))
 						.map(({ workspace, peer, name }) => ({ workspace, peer, name }));
 				}),
 				open: async ({ scope, peer }, c) => {
@@ -113,18 +166,7 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 					const id = JSON.stringify([person, peer].sort());
 					const run = (opening.get(id) ?? Promise.resolve())
 						.catch(() => {})
-						.then(() =>
-							open(person, peer, scope, c, (workspace) =>
-								runtime.value.host.root(async (root) => {
-									const place = await root.get(Workspace, { workspace });
-									for (const id of [person, peer])
-										await place.setRole!(
-											{ party: { kind: "person", person: id }, role: "participant" },
-											root,
-										);
-								}, c),
-							),
-						);
+						.then(() => open(person, peer, scope, c));
 					opening.set(id, run);
 					try {
 						return await run;
@@ -137,13 +179,7 @@ export function serveDM(host: FacetHost<PiRoamPrincipal>) {
 		{ admit: (_, p) => constant(p.kind === "person" ? allow({ person: p.person }) : deny("People only")) },
 	);
 }
-async function open(
-	person: PersonId,
-	peer: PersonId,
-	scope: WorkspaceId,
-	c: Ctx<PiRoamPrincipal>,
-	grant: (workspace: WorkspaceId) => Promise<void>,
-) {
+async function open(person: PersonId, peer: PersonId, scope: WorkspaceId, c: Ctx<PiRoamPrincipal>) {
 	const things = await c.get(Things, {});
 	const present = async (workspace: WorkspaceId) => {
 		const answers = await Promise.all(
@@ -157,9 +193,12 @@ async function open(
 	const kind = await present(scope);
 	if (kind !== Channel.name && kind !== Space.name) throw unavailable();
 	const known = await (await c.get(Store, {})).lookup({ person, peer }, c);
-	if (known) {
-		if ((await present(known)) !== DM.name) throw unavailable();
-		return known;
+	if (known) return ready(known);
+	async function ready(workspace: WorkspaceId) {
+		const pair = await c.get(Pair, { workspace });
+		const members = await until(pair.members, (m) => m.length === 0 || m.every((r) => r.ready), c);
+		if (members.length !== 2 || (await present(workspace)) !== DM.name) throw unavailable();
+		return workspace;
 	}
 	const people = await c.get(People, {});
 	const contact = async (person: PersonId) => {
@@ -177,20 +216,19 @@ async function open(
 		},
 		c,
 	);
-	await grant(workspace);
-	return workspace;
+	return ready(workspace);
 }
 
 // Native Private still admits inherited admins. An Adda DM also requires membership
 // of its immutable pair. Missing metadata never falls through to a public room.
 export function logAccess(self: Self<PiRoamPrincipal>, workspace: WorkspaceId, caller: Caller) {
 	const kind = self.get(WorkspaceKindOf, { workspace }).kind;
-	const pair = self.liveQuery(self.get(Store, {}).rows.room, { workspace }, { first: 2 });
+	const pair = self.get(Pair, { workspace }).members;
 	const allowed = self.derive(
 		[kind, pair],
 		([type, rows]) =>
 			type === Channel.name ||
-			(type === DM.name && caller.kind === "person" && rows.rows.some((r) => r.person === caller.person)),
+			(type === DM.name && caller.kind === "person" && rows.some((r) => r.ready && r.person === caller.person)),
 	);
 	return {
 		page: <T extends JsonValue>(rows: Watchable<{ rows: readonly T[] }>) =>
