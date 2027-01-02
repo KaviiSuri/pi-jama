@@ -307,6 +307,23 @@ it("discounts only the recorded squash tip with the same tree on base", async ()
 	assert.equal((await read(commit))?.ahead, 2);
 });
 
+it("discounts an older commit of a landed branch, but not one that went another way", async () => {
+	const place = await started("squash");
+	await sh(place.path, "echo b > b && git add . && git commit -qm b");
+	const older = await sh(place.path, "git rev-parse HEAD");
+	await sh(place.path, "echo c > c && git add . && git commit -qm c");
+	const tip = await sh(place.path, "git rev-parse HEAD");
+	const commit = await sh(
+		top,
+		"git merge --squash card/squash >/dev/null && git commit -qm squash && git rev-parse HEAD",
+	);
+	const read = async () => unsavedIn(run, repo, place.path, "main", false, [{ tip, commit }]);
+	await sh(place.path, `git reset -q --hard ${older}`);
+	assert.equal((await read())?.ahead, 0);
+	await sh(place.path, "echo d > d && git add . && git commit -qm d");
+	assert.equal((await read())?.ahead, 2);
+});
+
 describe("unlanded work", () => {
 	it("is never removed without force", async () => {
 		const place = await started("x");
