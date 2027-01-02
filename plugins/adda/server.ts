@@ -28,6 +28,7 @@ import { checkPair, logAccess, serveDM } from "./dm-server.ts";
 import { ExternalReplies, PrivateTarget } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
+import { pinMembers, pinStore, servePins } from "./pin-server.ts";
 import { servePresence } from "./presence-server.ts";
 import { PrivateSelection } from "./private-selection.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
@@ -57,10 +58,11 @@ const mentionColumn = opt(json(Mentions, { version: 1 }));
 const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const Replies = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
-const History = adda.local("history", {
+export const History = adda.local("history", {
 	version: 2,
 	params: {},
 	members: {
+		...pinMembers,
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),
 		verify: method(PrivateTarget),
 		cursors: queries(Cursor, { mine: obj(reader) }),
@@ -134,6 +136,7 @@ function newest(thing: ThingId, before?: number) {
 export default defineFacet((host) => {
 	serveDM(host);
 	servePresence(host);
+	servePins(host, (self) => self.get(History, {}));
 	serveTyping(host);
 	serveSearch(host, (self) => self.get(History, {}));
 	host.serve(ExternalReplies, (_, self) => {
@@ -146,6 +149,7 @@ export default defineFacet((host) => {
 	});
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
+		const pins = pinStore(self, (tx, thing, id) => tx.get(rows, { thing, id }));
 		const replies = self.table(Replies);
 		// Selection IDs are local to one Log. A preview is a claim, not source text.
 		const verify = async (tx: Tx, { root, thing, selection }: PrivateTarget) => {
@@ -169,6 +173,7 @@ export default defineFacet((host) => {
 		const checkFollowers = followerCheck(self, inbox);
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
+			...pins.members,
 			verify: async (target, ctx) => {
 				await checkPair(target, ctx);
 				return self.tx((tx) => verify(tx, target), ctx);
@@ -318,6 +323,7 @@ export default defineFacet((host) => {
 				),
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
+					pins.clear(tx, thing);
 					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.cursors, (r) => eq(r.thing, thing));
