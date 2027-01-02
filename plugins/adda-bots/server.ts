@@ -26,6 +26,8 @@ import type { PrivateSelection } from "../adda/private-selection.ts";
 import { Bot, BotProfile } from "../bots/contract.ts";
 import { ExternalChats } from "../bots/external.ts";
 import { Access, bridge, Restrict } from "./contract.ts";
+import type { Delivery } from "./delivery.ts";
+import { Attempts, fingerprint, serveAttempts } from "./delivery-server.ts";
 import { continuationPrompt, privatePrompt, prompt, tag } from "./identity.ts";
 import { Watch } from "./watch.ts";
 import { Bookmarks, serveBookmarks } from "./watch-server.ts";
@@ -121,12 +123,50 @@ async function audience(workspace: WorkspaceId, thing: ThingId, { person, select
 		if (place?.ticks.includes("present") || answer?.ticks.includes("read")) throw denied();
 	}
 }
+type Grant = Scope & {
+	name: string;
+	expires: number;
+	key: string;
+	request: string | null;
+	attempted?: boolean;
+	reply?: number;
+	answer?: string;
+	publishing?: Promise<number>;
+};
+async function preview(scope: Scope, name: string, ctx: Context) {
+	const { channel, thing, root, bot, person, watch, continuation, selection } = scope;
+	const text = continuation
+		? continuationPrompt(name, continuation)
+		: selection
+			? privatePrompt(name, selection)
+			: prompt(name, await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx));
+	const key = fingerprint([
+		person,
+		bot,
+		channel,
+		thing,
+		root,
+		name,
+		watch,
+		selection?.peer,
+		selection?.items.map((i) => i.reply),
+		continuation?.kind,
+		continuation?.reply,
+		continuation?.question?.reply,
+		text,
+	]);
+	return { text, key };
+}
 export default defineFacet((host) => {
-	// Short-lived, one answer per grant. Restart discards all authority.
-	const grants = new Map<
-		string,
-		Scope & { name: string; expires: number; running?: boolean; reply?: number; publishing?: Promise<number> }
-	>();
+	const grants = new Map<string, Grant>();
+	// Serialize the receipt lookup and send, even across separate client connections.
+	const active = new Map<string, string>();
+	function forget(grant: string) {
+		const scope = grants.get(grant);
+		if (scope) delete scope.answer;
+		grants.delete(grant);
+	}
+	serveAttempts(host);
 	serveBookmarks(host);
 	host.serve(
 		Watch,
@@ -153,7 +193,7 @@ export default defineFacet((host) => {
 					const pending = [];
 					for (const [id, scope] of grants) {
 						if (scope.watch !== generation || scope.person !== key.person || scope.bot !== key.bot) continue;
-						grants.delete(id);
+						forget(id);
 						if (scope.publishing) pending.push(scope.publishing);
 					}
 					await Promise.allSettled(pending);
@@ -171,42 +211,95 @@ export default defineFacet((host) => {
 			const person = principal.person;
 			function get(grant: string) {
 				const scope = grants.get(grant);
-				if (!scope || scope.person !== person || scope.bot !== bot || scope.expires <= Date.now()) throw denied();
+				if (!scope || scope.person !== person || scope.bot !== bot) throw denied();
+				if (scope.expires <= Date.now()) {
+					forget(grant);
+					throw denied();
+				}
 				return scope;
 			}
-			return {
-				grant: async ({ channel, thing, root, name, selection, continuation, watch }, ctx) => {
-					const scope = { channel, thing, root, person, bot, selection, continuation, watch };
-					if ((await check(scope, ctx)) !== name) throw denied();
-					if (!selection && !continuation) await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
-
-					const grant = randomUUID();
-					const lifetime = 300000;
-					grants.set(grant, { ...scope, name, expires: Date.now() + lifetime });
-					// Evict checked DM text even when this is the last grant on a quiet Pi.
-					setTimeout(() => grants.delete(grant), lifetime).unref();
-					return { grant };
-				},
-				revoke: async ({ grant }) => {
-					const scope = get(grant);
-					grants.delete(grant);
-					// Publication and revoke cannot acknowledge in reverse commit order.
-					await scope.publishing?.catch(() => {});
-					return null;
-				},
-				invoke: async ({ grant }, ctx) => {
-					const scope = get(grant);
-					const { thing, root, selection, continuation } = scope;
-					try {
-						if ((await check(scope, ctx)) !== scope.name) throw denied();
-					} catch (error) {
-						grants.delete(grant);
-						throw error;
-					}
+			const attempts = self.get(Attempts, {});
+			async function verify(grant: string, ctx: Context) {
+				const scope = get(grant);
+				try {
+					const name = await check(scope, ctx);
+					const reviewed = await preview(scope, name, ctx);
+					if (scope.name !== name || reviewed.key !== scope.key) throw denied();
 					get(grant);
-					if (scope.reply) return scope.reply;
-					if (scope.running) throw denied();
-					scope.running = true;
+					return reviewed.text;
+				} catch (error) {
+					forget(grant);
+					throw error;
+				}
+			}
+			async function status(grant: string, ctx: Context, locked = false): Promise<Delivery> {
+				const scope = get(grant);
+				await verify(grant, ctx);
+				if (!locked && active.has(scope.key)) return "sending";
+				if (scope.reply) return "posted";
+				const { key, request, thing, root } = scope;
+				if ((await attempts.find({ key }, ctx)) !== request) throw denied();
+				get(grant);
+				if (request) {
+					const receipt = await (await ctx.get(ExternalReplies, {})).receipt(
+						{ thing, root, person, bot, request },
+						ctx,
+					);
+					get(grant);
+					if (receipt) {
+						scope.reply = receipt;
+						delete scope.answer;
+						return "posted";
+					}
+				}
+				return scope.answer ? "post" : scope.attempted ? "renew" : request ? "again" : "ready";
+			}
+			async function publish(grant: string, ctx: Context) {
+				const scope = get(grant);
+				const { thing, root, selection, continuation, request } = scope;
+				const replies = await ctx.get(ExternalReplies, {});
+				const name = `${scope.name} · ${await tag(thing, root, bot)}`;
+				await verify(grant, ctx);
+				get(grant);
+				if (!request || !scope.answer) throw denied();
+				scope.publishing = replies.publish(
+					{
+						workspace: scope.channel,
+						...(selection ? { selection } : {}),
+						...(continuation ? { continuation } : {}),
+						thing,
+						root,
+						bot,
+						person,
+						name,
+						text: scope.answer,
+						request,
+					},
+					ctx,
+				);
+				scope.reply = await scope.publishing;
+				delete scope.answer;
+				return scope.reply;
+			}
+			async function run(grant: string, mode: "ready" | "post" | "again", ctx: Context) {
+				const scope = get(grant);
+				if (active.has(scope.key)) throw denied();
+				active.set(scope.key, grant);
+				try {
+					const current = await status(grant, ctx, true);
+					get(grant);
+					if (current === "posted" && scope.reply) return scope.reply;
+					if (current !== mode || (mode !== "post" && scope.attempted)) throw denied();
+					if (
+						mode === "again" &&
+						[...grants.values()].some(
+							(other) => other.key === scope.key && other.answer && other.expires > Date.now(),
+						)
+					)
+						throw denied();
+					if (mode === "post") return await publish(grant, ctx);
+					scope.attempted = true;
+					const { selection } = scope;
 					const child = await (await ctx.get(ExternalChats, {})).create(
 						{ workspace: bot, person, name: "Adda discussion" },
 						ctx,
@@ -229,16 +322,10 @@ export default defineFacet((host) => {
 								)
 							)
 								throw denied();
-							const replies = await ctx.get(ExternalReplies, {});
-							const text = continuation
-								? continuationPrompt(scope.name, continuation)
-								: selection
-									? privatePrompt(scope.name, selection)
-									: prompt(scope.name, await replies.root({ thing, root }, ctx));
-							const label = `${scope.name} · ${await tag(thing, root, bot)}`;
 							await audience(child, agentThing, scope, ctx);
-							const name = await check(scope, ctx);
-							if (name !== scope.name) throw denied();
+							get(grant);
+							if (!scope.request) scope.request = await attempts.begin({ key: scope.key }, ctx);
+							const text = await verify(grant, ctx);
 							get(grant);
 							await control.send(
 								{
@@ -262,25 +349,9 @@ export default defineFacet((host) => {
 									)
 										throw denied();
 									await audience(child, agentThing, scope, ctx);
-									if ((await check(scope, ctx)) !== name) throw denied();
-									get(grant);
-									scope.publishing = replies.publish(
-										{
-											workspace: scope.channel,
-											...(selection ? { selection } : {}),
-											...(continuation ? { continuation } : {}),
-											thing,
-											root,
-											bot,
-											person,
-											name: label,
-											text: answer.text,
-											request: `bot:${grant}`,
-										},
-										ctx,
-									);
-									scope.reply = await scope.publishing;
-									return scope.reply;
+									if (answer.text.length > 4000) throw denied();
+									get(grant).answer = answer.text;
+									return publish(grant, ctx);
 								}
 								await wait(60, undefined, { signal: ctx.abortSignal });
 							}
@@ -297,7 +368,50 @@ export default defineFacet((host) => {
 								);
 						}
 					}
+				} finally {
+					active.delete(scope.key);
+				}
+			}
+			return {
+				grant: async ({ channel, thing, root, name, selection, continuation, watch }, ctx) => {
+					const scope = { channel, thing, root, person, bot, selection, continuation, watch };
+					if ((await check(scope, ctx)) !== name) throw denied();
+					const { key } = await preview(scope, name, ctx);
+					const request = await attempts.find({ key }, ctx);
+					// Reopening an identical review may resume a pending publication, never
+					// extend its expiry or attach a saved answer to a different grant.
+					for (const [grant, g] of grants) {
+						if (
+							g.key === key &&
+							g.expires > Date.now() &&
+							g.request === request &&
+							(g.answer || active.get(key) === grant || g.reply)
+						)
+							return { grant };
+					}
+					const grant = randomUUID();
+					const lifetime = 300000;
+					grants.set(grant, { ...scope, name, key, request, expires: Date.now() + lifetime });
+					setTimeout(() => forget(grant), lifetime).unref();
+					return { grant };
 				},
+				status: ({ grant }, ctx) => status(grant, ctx),
+				acknowledge: async ({ grant }, ctx) => {
+					if ((await status(grant, ctx)) !== "posted") throw denied();
+					const { reply, key, request } = get(grant);
+					if (!request || !reply) throw denied();
+					await attempts.acknowledge({ key, request }, ctx);
+					return reply;
+				},
+				revoke: async ({ grant }) => {
+					const scope = get(grant);
+					forget(grant);
+					await scope.publishing?.catch(() => {});
+					return null;
+				},
+				invoke: ({ grant }, ctx) => run(grant, "ready", ctx),
+				retryPost: ({ grant }, ctx) => run(grant, "post", ctx),
+				resend: ({ grant }, ctx) => run(grant, "again", ctx),
 			};
 		},
 		{ admit: admitOwner },

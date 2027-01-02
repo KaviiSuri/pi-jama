@@ -26,7 +26,7 @@ import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkPair, logAccess, serveDM } from "./dm-server.ts";
-import { ExternalReplies, PrivateTarget, Replay, Source } from "./external.ts";
+import { ExternalReplies, PrivateTarget, Receipt, Replay, Source } from "./external.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { pinMembers, pinStore, servePins } from "./pin-server.ts";
@@ -61,12 +61,13 @@ const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn)
 const RepliesV3 = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
 const Replies = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
 const History = adda.local("history", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
 		...pinMembers,
 		root: method(obj({ thing: ThingId, root: int() }), fields.text),
 		verify: method(PrivateTarget),
+		receipt: method(Receipt, int()),
 		source: method(Replay, Source),
 		cursors: queries(Cursor, { mine: obj(reader) }),
 		following: queries(Root, { mine: obj(reader) }),
@@ -154,6 +155,7 @@ export default defineFacet((host) => {
 	host.serve(ExternalReplies, (_, self) => {
 		const history = self.get(History, {});
 		return {
+			receipt: (args, ctx) => history.receipt(args, ctx),
 			source: (args, ctx) => history.source(args, ctx),
 			verify: (args, ctx) => history.verify(args, ctx),
 			root: (args, ctx) => history.root(args, ctx),
@@ -218,6 +220,17 @@ export default defineFacet((host) => {
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
 			...pins.members,
+			// Use the publication retry index even if the reply has scrolled off the live page.
+			receipt: ({ thing, root, bot, person, request }, ctx) =>
+				self.tx(async (tx) => {
+					const retry = query(Replies).where((r) =>
+						and(eq(r.person, person), eq(r.request, request), eq(r.thing, thing)),
+					);
+					const row = (await tx.page(replies, retry, 1)).items[0];
+					if (!row) return 0;
+					if (row.root !== root || row.bot !== bot) throw forbidden("Delivery mismatch");
+					return row.id;
+				}, ctx),
 			source: (args, ctx) => self.tx(async (tx) => (await replay(tx, args)).source, ctx),
 			verify: async (target, ctx) => {
 				await checkPair(target, ctx);

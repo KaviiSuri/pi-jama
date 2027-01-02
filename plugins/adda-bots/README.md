@@ -18,9 +18,19 @@ Each DM send uses a new private bot child. The server checks for outside human r
 
 ## One explicit answer
 
-The Pi owner opens `Access` with `{bot}` (an existing bot workspace). `grant({channel, thing, root, name})` binds that owner and bot to a channel's Messages thing and one existing root. The bot name must match the preview at grant and dispatch. Without a selection a DM is never eligible. `invoke({grant})` takes no message, author, session or destination. For a channel it reads the root text, not other posts, replies, attachments or mention expansions. It returns the ID of the attributed reply. An accepted invocation consumes the grant. A retry after success returns the same ID; concurrent or uncertain attempts fail closed. A new grant is a new request in a fresh child even for the same root. This does not implement per-thread session reuse or follow-up context.
+The Pi owner opens `Access` with `{bot}` (an existing bot workspace). `grant({channel, thing, root, name})` binds that owner and bot to a channel's Messages thing and one existing root. The bot name must match the preview at grant and dispatch. Without a selection a DM is never eligible. `invoke({grant})` takes no message, author, session or destination. For a channel it reads the root text, not other posts, replies, attachments or mention expansions. It returns the ID of the attributed reply. Each invitation permits at most one model send. The UI acknowledges the returned reply ID before closing. Once acknowledged, another deliberate invitation can create a new request.
 
 Grants last five minutes in server memory. `revoke({grant})` prevents another send or publication. If the model request already left Pi, revocation cannot recall it. A publication already committing finishes before revocation acknowledges. Restart drops grants, not existing replies or private transcripts. No background process resumes publication.
+
+## Recover a failed delivery
+
+If disconnected, reopen the **same** preview (same bot, thread, selection or handoff and watch) and choose **Invite once**. It checks delivery without contacting the provider. No background retry runs.
+
+- **Retry posting** publishes the saved answer without another model call. Available only while the original grant is still live. Reopening does not extend its five-minute lifetime.
+- **View reply** means the server found the existing reply, even if its acknowledgement was lost. No new answer is posted.
+- **Review again** returns to the preview when the attempt ended without a usable answer. After a fresh invitation, **Send to model again** explicitly authorizes another model call. The provider may already have processed the first one. Revocation, expiry and restart discard the in-memory answer and grant.
+
+Before provider dispatch the adapter records a server-generated publication key and a digest of the exact preview, underlying message IDs, owner, bot, destination and watch generation. No grant, prompt or answer is stored in this recovery table. Unacknowledged markers persist until the matching delivery is acknowledged. Changing the preview or watch starts a distinct operation. The local receipt lookup uses the same request index as the transactional reply writer. A live retry rechecks access, bot state, content and watch before publication. Concurrent attempts cannot publish twice.
 
 ## Isolation boundary
 

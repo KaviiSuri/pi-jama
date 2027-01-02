@@ -16,10 +16,12 @@ export type PrivateTarget = Static<typeof PrivateTarget>;
 export const Replay = obj({ ...discussion, bot: WorkspaceId, continuation: Continuation });
 export type Replay = Static<typeof Replay>;
 export const Source = obj({ bot: WorkspaceId, position: int(), latest: int() });
+export const Receipt = obj({ ...discussion, person: fields.person, bot: WorkspaceId, request });
 export const ExternalReplies = adda.local("external-replies", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
+		receipt: method(Receipt, int()),
 		source: method(Replay, Source),
 		verify: method(PrivateTarget),
 		root: method(obj(discussion), fields.text),

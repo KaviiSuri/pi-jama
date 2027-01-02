@@ -14,10 +14,11 @@ import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness
 import { Continuation } from "../adda/continuation.ts";
 import { discussion } from "../adda/external.ts";
 import { PrivateSelection } from "../adda/private-selection.ts";
+import { Delivery } from "./delivery.ts";
 export const bridge = plugin("kavii.adda-bots");
 const ticket = obj({ grant: str({ min: 1, max: 64 }) });
 export const Access = bridge.remote("access", {
-	version: 5,
+	version: 6,
 	params: { bot: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -33,7 +34,11 @@ export const Access = bridge.remote("access", {
 			}),
 			ticket,
 		),
+		status: method(ticket, Delivery),
 		invoke: method(ticket, int()),
+		resend: method(ticket, int()),
+		retryPost: method(ticket, int()),
+		acknowledge: method(ticket, int()),
 		revoke: method(ticket),
 	},
 });
