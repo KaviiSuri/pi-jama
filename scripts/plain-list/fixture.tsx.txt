@@ -1,0 +1,32 @@
+import { createRoot as testRoot } from "react-dom/client";
+import { PlainList as TestList } from "./list/plain-list.tsx";
+let root, host;
+window.testList = (n, h, reset = true) => {
+	if (reset) {
+		root?.unmount();
+		host?.remove();
+		host = document.createElement("div");
+		host.id = "probe";
+		document.body.append(host);
+		root = testRoot(host, {
+			onUncaughtError: (e) => (host.dataset.error = e.message),
+		});
+	}
+	host.style.cssText = `position:fixed;top:0;width:600px;height:${h}px;display:flex;flex-direction:column;z-index:9999;background:white`;
+	root.render(
+		<TestList
+			rows={Array.from({ length: n }, (_, i) => ({
+				key: i ? String(i) : "edge",
+			}))}
+			anchorOf={(r) => r.key}
+			anchorAliasOf={() => undefined}
+			restoreAnchor={() => false}
+			growing={false}
+			earlier={false}
+			deferEarlier={false}
+			onEarlier={() => {}}
+			toEndLabel="end"
+			renderRow={(r) => <div style={{ height: 16 }}>{r.key}</div>}
+		/>,
+	);
+};

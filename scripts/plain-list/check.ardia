@@ -1,0 +1,64 @@
+return withTab("http://127.0.0.1:51787", async (p) => {
+	await p
+		.locator("button")
+		.first()
+		.waitFor({ timeout: 5000 })
+		.catch(() => {});
+	return p.evaluate(async () => {
+		if (typeof window.testList !== "function") throw Error("Open the signed-in disposable Pi with the fixture installed");
+		document.body.style.setProperty(
+			"--semantic-dimension-space-gap-small",
+			"0px",
+		);
+		document.body.style.setProperty(
+			"--semantic-dimension-space-padding-xxx-large",
+			"0px",
+		);
+		const out = {};
+		const snap = async (k) => {
+			await new Promise((r) => setTimeout(r, 350));
+			const s = document.querySelector("#probe [data-transcript-scroller]");
+			out[k] = s
+				? [
+						s.clientHeight,
+						s.scrollHeight,
+						s.scrollTop,
+						s.querySelectorAll("[data-row-key]").length,
+						s.querySelectorAll("[data-row-key]")[1]?.textContent,
+					]
+				: document.querySelector("#probe").dataset.error?.slice(0, 90);
+			return s;
+		};
+		for (const n of [100, 101, 102]) {
+			testList(n, 900);
+			await snap(n);
+		}
+		testList(101, 600);
+		await snap("short");
+		document.querySelector("#probe").style.height = "900px";
+		let s = await snap("resize");
+		if (!s) {
+			testList(102, 900);
+			s = await snap("reset");
+		}
+		s.scrollTop = 40;
+		await snap("older");
+		testList(103, 900, false);
+		await snap("appendAway");
+		s.dispatchEvent(new WheelEvent("wheel", { deltaY: 900, bubbles: true }));
+		s.scrollTop = s.scrollHeight;
+		await snap("return");
+		testList(104, 900, false);
+		await snap("append");
+		// A run must match either the complete stock failure signature or the stable guard.
+		const crash = (v) => typeof v === "string" && v.includes("#185");
+		const pinned = (v) => Array.isArray(v) && v[0] + v[2] === v[1];
+		const stock = crash(out[101]) && crash(out.resize);
+		const stable = [out[101], out.resize].every(v => pinned(v) && v[3] === 91);
+		if (!(stock || stable) || out[100][3] !== 100 || out[102][3] !== 101 || out.short[3] !== 81 ||
+			out.older[4] !== "1" || out.appendAway[2] !== out.older[2] ||
+			![out[100], out[102], out.short, out.return, out.append].every(pinned) || out.append[4] !== "4")
+			throw Error(`Unexpected PlainList result: ${JSON.stringify(out)}`);
+		return { result: stock ? "#185 reproduced" : "guard stable", ...out };
+	});
+});
