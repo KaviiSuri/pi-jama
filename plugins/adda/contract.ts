@@ -15,8 +15,16 @@ import {
 export const adda = plugin("kavii.adda");
 export const app = adda.app("app");
 export const messages = adda.messages({
-	en: { app: "Adda", channel: "Channel", chat: "Messages", read: "Read messages", send: "Send messages" },
+	en: {
+		app: "Adda",
+		space: "Adda space",
+		channel: "Channel",
+		chat: "Messages",
+		read: "Read messages",
+		send: "Send messages",
+	},
 });
+export const Space = adda.workspace("space", { leaf: false, make: { atLeast: editor }, input: obj({}) });
 export const Channel = adda.workspace("channel", { leaf: true, make: { atLeast: editor }, input: obj({}) });
 export const fields = { id: int(), person: PersonId, name: str(), text: str({ min: 1, max: 4000 }), at: EpochMs };
 export const Post = obj(fields);
