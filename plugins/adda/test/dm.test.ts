@@ -95,8 +95,12 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		assert.deepEqual(await until((await c.get(Direct, {})).rooms, () => true, within("no preview", c)), []);
 		const held = withTicks(await log(c), "write")!;
 		assert.deepEqual(await until(held.latest, () => true, within("no posts", c)), []);
+		assert.deepEqual(await until(held.unread, () => true, within("no notices", c)), []);
+		assert.deepEqual(await until(held.cursor, () => true, within("no cursor", c)), []);
 		assert.deepEqual(await until(held.recent, () => true, within("no replies", c)), []);
 		await assert.rejects(held.older({ before: 2 }, c));
+		await assert.rejects(held.follow({ root: 1, active: true }, c));
+		await assert.rejects(held.seen({ items: [{ root: 1, reply: 0 }] }, c));
 		await assert.rejects(held.thread({ root: 1, before: 2 }, c));
 		await assert.rejects(held.send(post, c));
 		assert.deepEqual(await until(held.reactionChange, () => true, within("no changes", c)), []);
@@ -128,6 +132,8 @@ it("one private DM per pair across spaces, races, restart and revocation", { tim
 		);
 		await until(direct.rooms, (r) => r.length === 0, within("no preview after revocation", c));
 		await assert.rejects(held.older({ before: 2 }, c));
+		await assert.rejects(held.follow({ root: 1, active: true }, c));
+		await assert.rejects(held.seen({ items: [{ root: 1, reply: 0 }] }, c));
 		await assert.rejects(held.reply(reply, c));
 	});
 	await assert.rejects(open(ann, bob, a));

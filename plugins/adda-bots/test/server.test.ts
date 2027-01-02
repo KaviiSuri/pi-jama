@@ -134,9 +134,12 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		const revoked = await access.grant(scope, c);
 		await access.revoke(revoked, c);
 		await assert.rejects(access.invoke(revoked, c));
+		await log.follow!({ root, active: true }, c);
 		const ticket = await access.grant(scope, c);
 		await assert.rejects((await c.get(Access, { bot: pi })).invoke(ticket, c));
 		const id = await access.invoke(ticket, c);
+		// The sponsoring owner follows this thread. Treating them as author loses this notice.
+		assert.deepEqual(await until(log.unread!, (r) => !!r.length, c), [{ root, reply: id, mention: false }]);
 		const replies = await log.thread!({ root, before: Number.MAX_SAFE_INTEGER }, c);
 		assert.equal(replies[0]?.id, id);
 		assert.equal(replies.length, 1);

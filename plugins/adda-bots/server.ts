@@ -163,7 +163,16 @@ export default defineFacet((host) => {
 								if ((await check(scope, ctx)) !== name) throw denied();
 								get(grant);
 								scope.publishing = replies.publish(
-									{ thing, root, bot, person, name, text: answer.text, request: `bot:${grant}` },
+									{
+										workspace: scope.channel,
+										thing,
+										root,
+										bot,
+										person,
+										name,
+										text: answer.text,
+										request: `bot:${grant}`,
+									},
 									ctx,
 								);
 								scope.reply = await scope.publishing;

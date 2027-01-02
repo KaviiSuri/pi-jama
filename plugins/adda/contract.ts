@@ -14,9 +14,11 @@ import {
 	str,
 	union,
 	viewer,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { Mentions } from "./mention.ts";
 import { Changed, SetReaction, Summary, targets } from "./reaction.ts";
+import { Cursor, Follow, Notice, Root, Seen } from "./unread.ts";
 export const adda = plugin("kavii.adda");
 export const app = adda.app("app");
 export const messages = adda.messages({
@@ -43,8 +45,17 @@ export const request = str({ min: 1, max: 100 });
 export const pageSize = 50;
 export const Log = adda.thing("messages", {
 	version: 1,
-	state: { latest: arr(Post), recent: arr(Reply), reactionChange: arr(Changed) },
+	state: {
+		cursor: arr(Cursor),
+		following: whileFollowed(arr(Root)),
+		unread: arr(Notice),
+		latest: arr(Post),
+		recent: arr(Reply),
+		reactionChange: arr(Changed),
+	},
 	methods: {
+		follow: method(Follow),
+		seen: method(obj({ items: Seen })),
 		react: method(SetReaction),
 		reactions: method(obj({ targets }), arr(Summary)),
 		send: method(obj({ text: fields.text, mentions: opt(Mentions), request }), int()),
@@ -55,7 +66,19 @@ export const Log = adda.thing("messages", {
 	ticks: {
 		read: {
 			label: messages.message("read"),
-			gives: ["latest", "older", "recent", "thread", "reactionChange", "reactions"],
+			gives: [
+				"cursor",
+				"following",
+				"unread",
+				"follow",
+				"seen",
+				"latest",
+				"older",
+				"recent",
+				"thread",
+				"reactionChange",
+				"reactions",
+			],
 			atLeast: viewer,
 		},
 		write: { label: messages.message("send"), gives: ["read", "send", "reply", "react"], atLeast: participant },

@@ -10,7 +10,15 @@ export const ExternalReplies = adda.local("external-replies", {
 	members: {
 		root: method(obj(discussion), fields.text),
 		publish: method(
-			obj({ ...discussion, request, bot: WorkspaceId, person: fields.person, name: fields.name, text: fields.text }),
+			obj({
+				...discussion,
+				workspace: WorkspaceId,
+				request,
+				bot: WorkspaceId,
+				person: fields.person,
+				name: fields.name,
+				text: fields.text,
+			}),
 			int(),
 		),
 	},
