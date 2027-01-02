@@ -30,6 +30,7 @@ import { mentionCheck } from "./mention-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
+import { serveSearch } from "./search-server.ts";
 import { batch, Cursor, Notice, Root, Seen } from "./unread.ts";
 import { Cursors, Follows, followerCheck, notify, Pending, seen } from "./unread-store.ts";
 
@@ -112,6 +113,7 @@ function newest(thing: ThingId, before?: number) {
 }
 export default defineFacet((host) => {
 	serveDM(host);
+	serveSearch(host, (self) => self.get(History, {}));
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
