@@ -3,16 +3,24 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, Workspace } from "@earendil-works/pi-roam/v1";
+import { setTimeout as wait } from "node:timers/promises";
+import {
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	sessionOf,
+	ThingsList,
+	until,
+	Workspace,
+} from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, person, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log } from "../../adda/contract.ts";
 import { Direct } from "../../adda/dm.ts";
 import { Bot, BotProfile } from "../../bots/contract.ts";
 import { OwnMemory } from "../../memory/own.ts";
-import { Access } from "../contract.ts";
+import { Access, bridge, Restrict } from "../contract.ts";
 
 it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
@@ -21,6 +29,7 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 	await cp(join(repo, "package.json"), join(dir, "package.json"));
 	for (const plugin of ["bots", "memory", "adda", "adda-bots"])
 		await cp(join(repo, "plugins", plugin), join(dir, "plugins", plugin), { recursive: true });
+	// Instrument a disposable copy of Pi's scripted provider at streamSimple, not the harness.
 	const faux = join(dir, "plugins/faux");
 	await cp(TEST_MODEL_PROVIDER, faux, { recursive: true });
 	for (const path of ["plugin.json", "contract.ts"])
@@ -32,21 +41,25 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		);
 	const file = join(faux, "worker.ts"),
 		capture = join(dir, "capture");
-	await writeFile(
-		file,
-		`import {appendFileSync} from 'node:fs';\n` +
-			(await readFile(file, "utf8")).replace(
-				"const script =",
-				`appendFileSync(${JSON.stringify(capture)},JSON.stringify(context)+'\\n');const script =`,
-			),
+	const gate = join(dir, "hold");
+	const worker = (await readFile(file, "utf8")).replace(
+		"const script =",
+		`
+ appendFileSync(${JSON.stringify(capture)}, JSON.stringify(context)+'\\n');
+ // Hold the worker between dispatch and answer for the revoke race.
+ const end=Date.now()+5000;
+ while(existsSync(${JSON.stringify(gate)}) && Date.now()<end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+ const script =`,
 	);
+	await writeFile(file, `import {appendFileSync,existsSync} from 'node:fs';\n${worker}`);
+	const requests = async () => (await readFile(capture, "utf8")).trim().split("\n");
 	let server = await testServer({ plugins: [dir] }, context);
 	t.after(() => server.close(context));
 	const pi = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), context);
 	const me = await owner(server, context);
 
 	const client = await server.client(me, context);
-	const { bot, channel, thing, root, child, stale } = await client.root(async (c) => {
+	const { bot, channel, thing, root, child, primary, stale } = await client.root(async (c) => {
 		const home = await c.get(Workspace, { workspace: pi });
 		const { thing: provider } = await home.makeThing!(
 			{
@@ -144,8 +157,22 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		const child = (await until(children, (v) => v.rows.length === 2, c)).rows.find(
 			(r) => r.workspace !== primary,
 		)!.workspace;
+		await assert.rejects(c.get(Restrict, { session: sessionOf(child) }));
 		const stale = await access.grant(scope, c);
-		return { bot, channel, thing, root, child, stale };
+		const racing = await access.grant(scope, c);
+		await writeFile(gate, "");
+		const pending = assert.rejects(access.invoke(racing, c));
+		try {
+			const end = Date.now() + 4500;
+			while ((await requests()).length < 2 && Date.now() < end) await wait(15);
+			assert.equal((await requests()).length, 2);
+			await access.revoke(racing, c);
+		} finally {
+			await rm(gate);
+		}
+		await pending;
+		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
+		return { bot, channel, thing, root, child, primary, stale };
 	}, context);
 	const peer = await person(server, { name: "Ann", in: [channel], role: "participant" }, context);
 	await (await server.client(peer, context)).root(async (c) => {
@@ -178,12 +205,36 @@ it("one restricted channel answer", { timeout: 30000 }, async (t) => {
 		await assert.rejects(access.invoke(stale, c));
 		const log = await c.get(Log.contract, { workspace: channel, thing });
 		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
-		const seen = (await readFile(capture, "utf8")).trim().split("\n");
-		assert.equal(seen.length, 1);
-		assert.doesNotMatch(seen[0]!, /PRIVATE_|codemode|tools/);
-		const request = JSON.parse(seen[0]!);
-		assert.deepEqual(Object.keys(request), ["messages"]);
-		assert.equal(request.messages.length, 1);
-		assert.match(request.messages[0].content[1].text, /SCOPED_TOPIC/);
+		const seen = await requests();
+		assert.equal(seen.length, 2);
+		for (const input of seen) {
+			assert.doesNotMatch(input, /PRIVATE_|codemode|tools/);
+			const request = JSON.parse(input);
+			assert.deepEqual(Object.keys(request), ["messages"]);
+			assert.equal(request.messages.length, 1);
+			assert.match(request.messages[0].content[1].text, /SCOPED_TOPIC/);
+		}
+	}, context);
+	// Independent server probes on restart: the persisted child stays restricted,
+	// but the bot's ordinary chat still has its job, memory and tools.
+	await server.host.root(async (c) => {
+		for (const workspace of [child, primary]) {
+			const control = await c.get(SessionControl, { session: sessionOf(workspace) });
+			await control.send(
+				{
+					requestId: "probe",
+					text: "RESTART_PROBE",
+					author: { kind: "plugin", plugin: bridge.name, name: "Test" },
+				},
+				c,
+			);
+			while ((await control.answer({ entries: 10 }, c)).state !== "idle") await wait(30);
+		}
+		const seen = await requests();
+		assert.equal(seen.length, 4);
+		assert.match(seen[2]!, /RESTART_PROBE/);
+		assert.doesNotMatch(seen[2]!, /PRIVATE_|codemode|tools/);
+		for (const marker of ["PRIVATE_JOB", "PRIVATE_MEMORY", "PRIVATE_FILE", "codemode"])
+			assert.ok(seen[3]!.includes(marker), marker);
 	}, context);
 });
