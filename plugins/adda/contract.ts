@@ -12,6 +12,7 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { Changed, SetReaction, Summary, targets } from "./reaction.ts";
 export const adda = plugin("kavii.adda");
 export const app = adda.app("app");
 export const messages = adda.messages({
@@ -35,15 +36,21 @@ export const request = str({ min: 1, max: 100 });
 export const pageSize = 50;
 export const Log = adda.thing("messages", {
 	version: 1,
-	state: { latest: arr(Post), recent: arr(Reply) },
+	state: { latest: arr(Post), recent: arr(Reply), reactionChange: arr(Changed) },
 	methods: {
+		react: method(SetReaction),
+		reactions: method(obj({ targets }), arr(Summary)),
 		send: method(obj({ text: fields.text, request }), int()),
 		reply: method(obj({ root: int(), text: fields.text, request }), int()),
 		thread: method(obj({ root: int(), before: int() }), arr(Reply)),
 		older: method(obj({ before: int() }), arr(Post)),
 	},
 	ticks: {
-		read: { label: messages.message("read"), gives: ["latest", "older", "recent", "thread"], atLeast: viewer },
-		write: { label: messages.message("send"), gives: ["read", "send", "reply"], atLeast: participant },
+		read: {
+			label: messages.message("read"),
+			gives: ["latest", "older", "recent", "thread", "reactionChange", "reactions"],
+			atLeast: viewer,
+		},
+		write: { label: messages.message("send"), gives: ["read", "send", "reply", "react"], atLeast: participant },
 	},
 });

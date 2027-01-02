@@ -23,6 +23,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import s from "./adda.module.css";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
+import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
@@ -59,7 +60,7 @@ function Adda({ path }: AppProps) {
 function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string; open: () => void }) {
 	const list = useThings(workspace, { kind: Log, from: "here" });
 	const row = list.kind === "ready" ? list.rows.find((r) => r.fixed) : undefined;
-	const log = useThing(Log, workspace, row && idOf(Log, row), ["latest", "recent"]);
+	const log = useThing(Log, workspace, row && idOf(Log, row), ["latest", "recent", "reactionChange"]);
 	const place = useWorkspace(workspace, []);
 	const [sharing, share] = useState(false);
 	const canShare = place.kind === "ready" && place.held.can.share;
@@ -78,15 +79,23 @@ function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string;
 			</header>
 			{sharing && canShare && <ManageDialog workspace={workspace} onClose={() => share(false)} />}
 			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
-				<Timeline
-					latest={log.held.data.latest}
-					recent={log.held.data.recent}
-					thread={log.held.can.read.thread}
-					reply={log.held.can.write?.reply}
-					name={name}
-					older={log.held.can.read.older}
-					send={log.held.can.write?.send}
-				/>
+				<ReactionSource.Provider
+					value={{
+						change: log.held.data.reactionChange?.[0] ?? null,
+						read: log.held.can.read.reactions,
+						write: log.held.can.write?.react,
+					}}
+				>
+					<Timeline
+						latest={log.held.data.latest}
+						recent={log.held.data.recent}
+						thread={log.held.can.read.thread}
+						reply={log.held.can.write?.reply}
+						name={name}
+						older={log.held.can.read.older}
+						send={log.held.can.write?.send}
+					/>
+				</ReactionSource.Provider>
 			) : log.kind === "loading" && (!row ? list.kind === "loading" : true) ? null : (
 				<NotAvailable />
 			)}
@@ -196,27 +205,29 @@ function Timeline({
 					<ErrorLine text={refresh.error} />
 					<ErrorLine text={load.error} />
 					{!first && <div className={s.empty}>Start the conversation in #{name}.</div>}
-					{posts.map((p, i) => (
-						<Fragment key={p.id}>
-							{(!i || date.format(posts[i - 1]!.at) !== date.format(p.at)) && (
-								<div className={s.day}>
-									<b>{date.format(p.at)}</b>
-								</div>
-							)}
-							<Message p={p}>
-								{(send || p.replies > 0) && (
-									<button
-										type="button"
-										className={t.link}
-										aria-expanded={root?.id === p.id}
-										onClick={(e) => toggle(e.currentTarget, p)}
-									>
-										{p.replies ? count(p.replies) : "Reply"}
-									</button>
+					<ReactionFeed items={posts}>
+						{posts.map((p, i) => (
+							<Fragment key={p.id}>
+								{(!i || date.format(posts[i - 1]!.at) !== date.format(p.at)) && (
+									<div className={s.day}>
+										<b>{date.format(p.at)}</b>
+									</div>
 								)}
-							</Message>
-						</Fragment>
-					))}
+								<Message p={p}>
+									{(send || p.replies > 0) && (
+										<button
+											type="button"
+											className={t.link}
+											aria-expanded={root?.id === p.id}
+											onClick={(e) => toggle(e.currentTarget, p)}
+										>
+											{p.replies ? count(p.replies) : "Reply"}
+										</button>
+									)}
+								</Message>
+							</Fragment>
+						))}
+					</ReactionFeed>
 				</div>
 				<Composer
 					label={`Message #${name}`}
@@ -245,7 +256,7 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 			<div>
 				<b title={p.person}>{p.name}</b> <time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
 				<div className={s.text}>{p.text}</div>
-				{children}
+				<Reactions message={p}>{children}</Reactions>
 			</div>
 		</article>
 	);
@@ -387,26 +398,28 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 					bottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
 				}}
 			>
-				<Message p={root} />
-				<div className={s.day}>
-					<b>{count(rows.at(-1)?.position ?? root.replies)}</b>
-				</div>
-				{(load.error || (rows[0]?.position ?? 1) > 1) && (
-					<button
-						type="button"
-						disabled={load.pending}
-						onClick={() => {
-							bottom.current = false;
-							void earlier(load.error ? Number.MAX_SAFE_INTEGER : (rows[0]?.id ?? Number.MAX_SAFE_INTEGER));
-						}}
-					>
-						{load.error ? "Retry" : "Earlier replies"}
-					</button>
-				)}
-				<ErrorLine text={load.error} />
-				{rows.map((r) => (
-					<Message key={r.id} p={r} />
-				))}
+				<ReactionFeed items={[root, ...rows]}>
+					<Message p={root} />
+					<div className={s.day}>
+						<b>{count(rows.at(-1)?.position ?? root.replies)}</b>
+					</div>
+					{(load.error || (rows[0]?.position ?? 1) > 1) && (
+						<button
+							type="button"
+							disabled={load.pending}
+							onClick={() => {
+								bottom.current = false;
+								void earlier(load.error ? Number.MAX_SAFE_INTEGER : (rows[0]?.id ?? Number.MAX_SAFE_INTEGER));
+							}}
+						>
+							{load.error ? "Retry" : "Earlier replies"}
+						</button>
+					)}
+					<ErrorLine text={load.error} />
+					{rows.map((r) => (
+						<Message key={r.id} p={r} />
+					))}
+				</ReactionFeed>
 			</div>
 			<Composer
 				label="Reply in thread"
