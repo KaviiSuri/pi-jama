@@ -42,6 +42,7 @@ async function scan(stream: Stream, thing: ThingId, after: string | null, needle
 				root: "root" in row ? row.root : row.id,
 				reply: "root" in row ? row.id : 0,
 				name: row.name,
+				bot: "bot" in row,
 				at: row.at,
 				excerpt,
 			});

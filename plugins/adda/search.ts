@@ -1,5 +1,6 @@
 import {
 	arr,
+	bool,
 	EpochMs,
 	int,
 	method,
@@ -17,7 +18,7 @@ const mark = nullable(str({ max: 2048 }));
 const cursor = { posts: mark, replies: mark };
 // Empty starts a stream, null ends it. Bookmarks stay scoped to the caller's admitted log.
 export const firstPage = { posts: "", replies: "" };
-export const Hit = obj({ root: int(), reply: int(), at: EpochMs, name: str(), excerpt: str() });
+export const Hit = obj({ root: int(), reply: int(), at: EpochMs, name: str(), bot: bool(), excerpt: str() });
 export type Hit = Static<typeof Hit>;
 const Results = obj({ ...cursor, hits: arr(Hit) });
 export type Results = Static<typeof Results>;

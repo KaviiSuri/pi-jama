@@ -201,3 +201,7 @@
 		padding-inline: var(--semantic-dimension-space-padding-large);
 	}
 }
+.feed article[aria-current="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	box-shadow: inset 3px 0 var(--semantic-color-focus-ring);
+}
