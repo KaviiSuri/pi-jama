@@ -17,8 +17,9 @@ import { messageRoute } from "../adda/message-route.ts";
 import { After } from "../tasks/after.tsx";
 import { useBoardOf, usePage } from "../tasks/board.ts";
 import { TaskNotes } from "../tasks/contract.ts";
-import { columnOf, countsOf, subtasksOf } from "../tasks/facts.ts";
+import { columnOf, countsOf, sessionsOf, subtasksOf } from "../tasks/facts.ts";
 import { messages } from "../tasks/messages.ts";
+import { useWaiting } from "../tasks/waiting.tsx";
 import { stateWords } from "../tasks/words.ts";
 import { DiscussionTasks, tasks } from "./contract.ts";
 import { grouped, mine, type Source } from "./linked.ts";
@@ -68,6 +69,7 @@ export function SharedBoard({ rooms, close }: OverviewProps) {
 									name={row.name}
 									project={row.path.at(-2)?.name}
 									sources={sources}
+									linked={linked}
 									person={personal ? me.person : null}
 								/>
 							) : null;
@@ -87,18 +89,21 @@ function TaskRow({
 	name,
 	project,
 	sources,
+	linked,
 	person,
 }: {
 	task: WorkspaceId;
 	name: string;
 	project: string | undefined;
 	sources: Source[];
+	linked: ReadonlyMap<WorkspaceId, Source[]>;
 	person: PersonId | null;
 }) {
 	const nav = useLinks();
 	const { t } = useMessages(messages);
 	const hold = usePage(task, useBoardOf(task));
 	const notes = useHeld(TaskNotes, { task }, ["tracked"]);
+	const waiting = useWaiting(hold.kind === "ready" && hold.held.can.read ? sessionsOf(hold.held.data) : []);
 	if (hold.kind === "loading" || notes.kind === "loading") return <small>Loading…</small>;
 	if (hold.kind !== "ready" || !hold.held.can.read || notes.kind !== "ready") return null;
 	const now = hold.held.data;
@@ -114,7 +119,7 @@ function TaskRow({
 					{name}
 				</a>
 				<small>
-					{t(`column_${columnOf(now, tracked, 0)}`)}
+					{t(`column_${columnOf(now, tracked, waiting.length)}`)}
 					{now.info.config.paused ? " · Paused" : ""}
 				</small>
 			</div>
@@ -132,18 +137,18 @@ function TaskRow({
 					</a>
 				))}
 			</div>
-			<After tasks={tracked.after} />
+			<After tasks={tracked.after.filter((id) => linked.has(id))} />
 			{shown.length > 0 && (
 				<details open={person !== null}>
-					<summary>{person ? `${shown.length} mine` : `${count.done} of ${count.all} done`}</summary>
+					<summary>{person ? `${shown.length} for me` : `${count.done} of ${count.all} done`}</summary>
 					{shown.map((each) => {
 						const { card } = each;
 						const worker =
 							card.worker !== "agent"
 								? card.worker.name
 								: card.assignee || card.session
-									? "Agent"
-									: "Unassigned";
+									? "Agent assigned"
+									: "No agent assigned";
 						return (
 							<div key={card.id} className={s.item}>
 								<span>{card.title}</span>
