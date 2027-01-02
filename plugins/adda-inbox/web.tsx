@@ -13,7 +13,9 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { app, Channel, Log } from "../adda/contract.ts";
-import { Direct, DM } from "../adda/dm.ts";
+import { useDirectRooms } from "../adda/direct-rooms.ts";
+import { DM } from "../adda/dm.ts";
+import { GroupDM } from "../adda/group.ts";
 import { messageRoute } from "../adda/message-route.ts";
 import { Address, type Notice } from "../adda/unread.ts";
 import { QuietSections } from "../inbox/quiet.ts";
@@ -33,22 +35,30 @@ function Updates() {
 }
 function Rooms({ person }: { person: string }) {
 	const places = useHeld(RolePlaces, channels, ["list"]);
-	const direct = useHeld(Direct, {}, ["rooms"]);
+	const direct = useDirectRooms();
 	return (
 		<>
 			{places.kind === "ready" &&
 				places.held.data.list.rows.map(({ workspace, name }) => (
 					<Room key={workspace} person={person} workspace={workspace} expected={Channel.name} label={`#${name}`} />
 				))}
-			{direct.kind === "ready" &&
-				direct.held.data.rooms.map(({ workspace, name }) => (
-					<Room key={workspace} person={person} workspace={workspace} expected={DM.name} label={`DM · ${name}`} />
-				))}
+			{direct.rooms.map(({ workspace, name, peer }) => (
+				<Room
+					key={workspace}
+					person={person}
+					workspace={workspace}
+					expected={peer ? DM.name : GroupDM.name}
+					label={peer ? `DM · ${name}` : name}
+				/>
+			))}
 		</>
 	);
 }
 type Props = { person: string; workspace: WorkspaceId; label: string };
-function Room({ expected, ...props }: Props & { expected: typeof Channel.name | typeof DM.name }) {
+function Room({
+	expected,
+	...props
+}: Props & { expected: typeof Channel.name | typeof DM.name | typeof GroupDM.name }) {
 	const place = useWorkspace(props.workspace, ["info"]);
 	if (place.kind !== "ready" || place.held.data.info.kind !== expected) return null;
 	return <Pending {...props} />;

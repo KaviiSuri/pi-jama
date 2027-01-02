@@ -14,6 +14,7 @@ import {
 import { owner, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log } from "../../adda/contract.ts";
 import { Direct } from "../../adda/dm.ts";
+import { Groups } from "../../adda/group.ts";
 import { reason, threads } from "../threads.ts";
 
 it("Later covers only the deferred thread and updates through its last notice", () => {
@@ -103,3 +104,65 @@ it("groups pending notices without creating requests and respects live room acce
 		await assert.rejects(p.get(Log.contract, { workspace, thing }));
 	}, ctx);
 });
+
+it(
+	"group notices require live membership and disappear on revoke, including after restart",
+	{ timeout: 20000 },
+	async (t) => {
+		let server = await testServer({ plugins }, ctx);
+		t.after(() => server.close(ctx));
+		const admin = await owner(server, ctx);
+		const scope = await (await server.client(admin, ctx)).root(
+			async (c) =>
+				(
+					await (
+						await c.get(Workspace, { workspace: PI_WORKSPACE })
+					).makeWorkspace!({ kind: Channel.name, name: "general", input: {} }, c)
+				).workspace,
+			ctx,
+		);
+		const [ann, bob, pat] = await Promise.all(
+			["Ann", "Bob", "Pat"].map((name) => person(server, { name, in: [scope], role: "participant" }, ctx)),
+		);
+		const { workspace, thing } = await (await server.client(ann!, ctx)).root(async (c) => {
+			const workspace = await (await c.get(Groups, {})).open({ scope, peers: [bob!.person, pat!.person] }, c);
+			const list = await c.get(ThingsList, { workspace, kind: Log.name, from: "here" });
+			const thing = idOf(Log, (await until(list.list, (r) => !!r.rows.length, within("group", c))).rows[0]!)!;
+			const writer = withTicks(await c.get(Log.contract, { workspace, thing }), "write")!;
+			await writer.send({ text: "Private group message", request: "post" }, c);
+			await (await server.client(bob!, ctx)).root(async (b) => {
+				const read = withTicks(await b.get(Log.contract, { workspace, thing }), "read")!;
+				await read.follow({ root: 1, active: true }, b);
+			}, ctx);
+			await writer.reply({ root: 1, text: "Private reply", request: "reply" }, c);
+			return { workspace, thing };
+		}, ctx);
+		server = await server.restart(ctx);
+		await (await server.client(bob!, ctx)).root(async (c) => {
+			const groups = await c.get(Groups, {});
+			await until(groups.rooms, (r) => r.length === 1, within("member", c));
+			const log = await c.get(Log.contract, { workspace, thing });
+			const rows = await until(withTicks(log, "read")!.unread, (r) => r.length === 1, within("followed", c));
+			assert.equal(reason(threads(rows).active[0]!), "Reply to a thread you follow");
+			assert.deepEqual((await (await c.get(RequestInbox, {})).actionablePage({ limit: 10 }, c)).rows, []);
+			await (await server.client(admin, ctx)).root(async (h) => {
+				assert.deepEqual(await until((await h.get(Groups, {})).rooms, () => true, h), []);
+				const outsider = withTicks(await h.get(Log.contract, { workspace, thing }), "read")!;
+				assert.deepEqual(await until(outsider.unread, () => true, h), []);
+				await (await h.get(Workspace, { workspace })).unsetRole!(
+					{ party: { kind: "person", person: bob!.person } },
+					h,
+				);
+			}, ctx);
+			await until(groups.rooms, (r) => !r.length, within("removed", c));
+			await until(log.state, (s) => s.kind === "ended" || s.kind === "failed", within("revoked", c));
+		}, ctx);
+		server = await server.restart(ctx);
+		await (await server.client(bob!, ctx)).root(async (c) => {
+			const groups = await c.get(Groups, {});
+			assert.deepEqual(await until(groups.rooms, () => true, c), []);
+			await assert.rejects(groups.open({ scope, peers: [ann!.person, pat!.person] }, c));
+			await assert.rejects(c.get(Log.contract, { workspace, thing }));
+		}, ctx);
+	},
+);
