@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { it } from "node:test";
 import {
 	type Ctx,
@@ -17,6 +17,7 @@ import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner, type PagePerson, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log } from "../../adda/contract.ts";
 import { Direct } from "../../adda/dm.ts";
+import { BoardKind } from "../../board/contract.ts";
 import { setupCopy } from "../../board/test/script.ts";
 import { Task, TaskNotes } from "../../tasks/contract.ts";
 import { DiscussionTasks } from "../contract.ts";
@@ -25,6 +26,9 @@ type Root = Ctx<PiRoamPrincipal>;
 it("only mutual readers see links; both writers are required, even after restart", { timeout: 20000 }, async (t) => {
 	const setup = await setupCopy();
 	t.after(() => rm(dirname(setup), { recursive: true, force: true }));
+	// Keep the workspace contract imported by Tasks, not its optional vendor integration.
+	const plugins = ["inbox", "board", "tasks", "adda", "adda-tasks"].map((name) => `plugins/${name}`);
+	await writeFile(join(setup, "package.json"), JSON.stringify({ name: "setup", type: "module", chord: { plugins } }));
 	let server = await testServer({ plugins: [setup] }, ctx);
 	t.after(() => server.close(ctx));
 	const host = await owner(server, ctx);
@@ -41,6 +45,22 @@ it("only mutual readers see links; both writers are required, even after restart
 		);
 		return { workspace, task };
 	}, ctx);
+	const snapshot = () =>
+		run(host, async (c) => {
+			const notes = await c.get(TaskNotes, { task });
+			const list = await c.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
+			const row = (await until(list.list, (r) => r.rows.length === 1, within("task board", c))).rows[0]!;
+			const board = withTicks(
+				await c.get(BoardKind.contract, { workspace: task, thing: idOf(BoardKind, row)! }),
+				"read",
+			)!;
+			return {
+				tracked: await until(notes.tracked, () => true, c),
+				info: await until(board.info, () => true, c),
+				cards: await until(board.cards, () => true, c),
+			};
+		});
+	const before = await snapshot();
 	const member = (name: string, places: WorkspaceId[]) =>
 		person(server, { name, in: places, role: "participant" }, ctx);
 	const ann = await member("Ann", [workspace, task]);
@@ -72,12 +92,28 @@ it("only mutual readers see links; both writers are required, even after restart
 		const notes = await c.get(TaskNotes, { task });
 		assert.deepEqual((await until(notes.tracked, () => true, c)).comments, []);
 	});
+	assert.deepEqual(await snapshot(), before, "no task, review, owner or board changes");
 	await run(other, async (c) => assert.rejects(c.get(DiscussionTasks, { workspace })));
 	await run(pat, async (c) => {
 		const ref = await c.get(DiscussionTasks, { workspace });
 		assert.deepEqual(await until(ref.links, () => true, c), []);
 		await assert.rejects(ref.link(target, c));
 	});
+	// A valid root and readable task are not enough: test each missing write independently.
+	for (const readOnly of [task, workspace]) {
+		const reader = await member(readOnly === task ? "Task viewer" : "Room viewer", [workspace, task]);
+		await run(host, async (h) =>
+			(await h.get(Workspace, { workspace: readOnly })).setRole!(
+				{ party: { kind: "person", person: reader.person }, role: "viewer" },
+				h,
+			),
+		);
+		await run(reader, async (c) => {
+			const ref = await c.get(DiscussionTasks, { workspace });
+			assert.deepEqual(await until(ref.links, (r) => !!r.length, within("read-only", c)), [target]);
+			await assert.rejects(ref.link(target, c));
+		});
+	}
 	server = await server.restart(ctx);
 	await run(bob, async (c) => {
 		const chat = await c.get(DiscussionTasks, { workspace });

@@ -1,5 +1,6 @@
 import { Button, Search, TextArea } from "@earendil-works/elanor-react";
-import { defineFacet, RolePlaces } from "@earendil-works/pi-roam/v1";
+import { type Context, defineFacet, RolePlaces, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import { ErrorLine, SheetFrame, useAction, useHeld, useLinks } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import { ThreadAction, type ThreadActionProps } from "../adda/contract.web.ts";
@@ -25,10 +26,7 @@ function ThreadTasks(props: ThreadActionProps) {
 type ActionsProps = ThreadActionProps & {
 	linked: Set<string>;
 	close: () => void;
-	link: (
-		args: { task: import("@earendil-works/pi-roam/v1").WorkspaceId; root: number },
-		c: import("@earendil-works/pi-roam/v1").Context,
-	) => Promise<unknown>;
+	link: (args: { task: WorkspaceId; root: number }, c: Context) => Promise<unknown>;
 };
 function Actions({ name, root, linked, reply, link, close }: ActionsProps) {
 	const [draft, edit] = useState<string>();
@@ -107,7 +105,13 @@ function Actions({ name, root, linked, reply, link, close }: ActionsProps) {
 						{rows
 							.filter((p) => linked.has(p.workspace))
 							.map((p) => (
-								<a key={p.workspace} href={nav.href({ kind: "workspace", workspace: p.workspace })}>
+								<a
+									key={p.workspace}
+									href={nav.href(
+										{ kind: "workspace", workspace: p.workspace },
+										{ kind: "app", app: CodingApp, piece: [] },
+									)}
+								>
 									{p.name}
 								</a>
 							))}
@@ -138,7 +142,9 @@ function Actions({ name, root, linked, reply, link, close }: ActionsProps) {
 										</Button>
 									</div>
 								))}
-								{places.kind === "ready" && !choices.length && <p>No matching tasks.</p>}
+								{places.kind === "ready" && !choices.length && (
+									<p>{query ? "No matching tasks." : "No other tasks you can link."}</p>
+								)}
 							</>
 						)}
 						{!reply && !linked.size && <p>No linked tasks available.</p>}
