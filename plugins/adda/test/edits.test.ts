@@ -27,7 +27,6 @@ it(
 		const dir = await mkdtemp(join(tmpdir(), "adda-legacy-"));
 		t.after(() => rm(dir, { recursive: true, force: true }));
 		const addon = join(dir, "plugins/adda");
-		await cp(join(import.meta.dirname, "../../../package.json"), join(dir, "package.json"));
 		await cp(join(import.meta.dirname, ".."), addon, { recursive: true });
 		const file = join(addon, "server.ts");
 		const current = await readFile(file, "utf8");
@@ -42,7 +41,7 @@ it(
 			.replaceAll(/,\s*"mutation"/g, "");
 		assert.ok(legacy.includes("const Rows = RowsV3;") && legacy.includes("const Replies = RepliesV4;"));
 		await writeFile(file, legacy);
-		let server = await testServer({ plugins: [dir] }, ctx);
+		let server = await testServer({ plugins: [addon] }, ctx);
 		t.after(() => server.close(ctx));
 		const admin = await owner(server, ctx);
 		const { workspace, thing } = await (await server.client(admin, ctx)).root(async (c) => {
