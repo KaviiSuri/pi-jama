@@ -49,11 +49,14 @@
 }
 .rail {
 	width: 57px;
+	gap: 14px;
+	overflow-y: auto;
+	scrollbar-width: none;
 	align-items: center;
 	background: #15212a;
 	padding: 15px 0;
 }
-.rail strong,
+.rail button,
 .rail span,
 .avatar {
 	display: grid;
@@ -67,7 +70,7 @@
 	color: #162c32;
 	border-radius: 9px;
 }
-.rail strong {
+.rail button[aria-current="true"] {
 	width: 35px;
 	height: 35px;
 	outline: 2px solid white;
