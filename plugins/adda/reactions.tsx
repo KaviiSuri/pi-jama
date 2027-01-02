@@ -4,6 +4,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import type { Post, Reply } from "./contract.ts";
 import { batchSize, type Changed, emojis, type SetReaction, type Summary, type Target } from "./reaction.ts";
 import s from "./reactions.module.css";
+import { VoiceAction } from "./voice-action.tsx";
 
 type Source = {
 	change: Changed | null;
@@ -82,7 +83,7 @@ export function Reactions({ message, children }: { message: Post | Reply; childr
 	const counts = useContext(Counts).get(key(item));
 	const [open, show] = useState(false);
 	const save = useAction();
-	if (!write && !counts?.length && !children) return null;
+	if (!write && !counts?.length && !children) return <VoiceAction message={message} />;
 	function toggle(emoji: Summary["emoji"]) {
 		if (!write || !counts || save.pending) return;
 		show(false);
@@ -139,6 +140,7 @@ export function Reactions({ message, children }: { message: Post | Reply; childr
 					)}
 				</>
 			)}
+			<VoiceAction message={message} />
 			{children}
 			<ErrorLine text={save.error} />
 		</div>

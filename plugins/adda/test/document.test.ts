@@ -16,7 +16,7 @@ import {
 import { DocumentKind, DocumentView } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { owner, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log, Space } from "../contract.ts";
-import { documentLinks, documentView, readableDocument } from "../document-link.ts";
+import { documentLinks, documentView, preview } from "../document-link.ts";
 
 const plugins = [fileURLToPath(new URL("../", import.meta.url))];
 const origin = "https://pi.example";
@@ -94,14 +94,14 @@ it(
 			const location = await c.get(Locate, { ...NOT_ASKED, ...params });
 			const answer = await until(location.located, (r) => r.kind === "ready", within("grant", c));
 			assert.ok(answer.kind === "ready" && answer.placement === "here");
-			assert.equal(readableDocument(answer.row, target), title);
+			assert.equal(preview(answer.row, target)?.name, title);
 			for (const row of [
 				{ ...answer.row, kind: Log.name },
 				{ ...answer.row, available: false },
 				{ ...answer.row, letIn: false },
 				{ ...answer.row, ticks: [] },
 			])
-				assert.equal(readableDocument(row, target), undefined);
+				assert.equal(preview(row, target), undefined);
 			const doc = withTicks(await c.get(DocumentKind.contract, params), "read")!;
 			assert.deepEqual(await doc.readText({}, c), { markdown });
 			await change(false);
@@ -114,8 +114,8 @@ it(
 		}, ctx);
 	},
 );
-it("Adda loads without Markdown documents", { timeout: 15000 }, async (t) => {
-	const server = await testServer({ plugins, leaveOut: ["markdown-documents"] }, ctx);
+it("Adda loads without native content plugins", { timeout: 15000 }, async (t) => {
+	const server = await testServer({ plugins, leaveOut: ["markdown-documents", "html-widgets", "canvas"] }, ctx);
 	t.after(() => server.close(ctx));
 	const admin = await owner(server, ctx);
 	await (await server.client(admin, ctx)).root(async (c) => {
