@@ -308,6 +308,8 @@ export const messages = boardPlugin.messages({
 		errorNoAgent: "This subtask has no agent yet.",
 		errorSend: "You can't write to this subtask's session.",
 		errorStage: "The subtask isn't where it can do that.",
+		errorNoRepo:
+			"This board's folder isn't the repository that subtask was done in, so `follow_up` can't track it. Go on in this chat without a new card.",
 		errorAgentsLand: "Automatic board landing is off. Use ready for board review.",
 		errorNoChanges: "This subtask has no changes to show: it has no worktree and nothing of it landed.",
 		errorOldChanges: "The changes were read too long ago. Reload them.",

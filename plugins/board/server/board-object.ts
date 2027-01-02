@@ -739,10 +739,10 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							cards.some((c) => c.session === session && !c.archived && c.stage !== "done")
 						)
 							no("errorBusy");
-						const location = (await boardNow(ctx)).location ?? no("errorStage");
+						const location = (await boardNow(ctx)).location ?? no("errorNoRepo");
 						const run = await runOn(things, keep.value, workspace, location.machine, ctx);
-						const repo = (await repoOf(run, location.folder)) ?? no("errorStage");
-						if (repo.common !== previous.inner.repo) no("errorStage");
+						const repo = (await repoOf(run, location.folder)) ?? no("errorNoRepo");
+						if (repo.common !== previous.inner.repo) no("errorNoRepo");
 						const place = { path: worktree, branch, base: previous.inner.base };
 						await checkCheckout(run, repo, place);
 						if (

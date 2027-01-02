@@ -1450,6 +1450,36 @@ it("delivers direct peer messages from Code Mode on the same board", async () =>
 	});
 });
 
+it("says that a follow-up needs the board's repository", async () => {
+	await script([
+		turn(`await ${NS}finish({board,card:mine.id,summary:"Done"});return 1;`),
+		"Finished.",
+		turn(
+			`try{await ${NS}follow_up({card:all[0].id,title:"More",description:"More",worktree:cwd,branch:"main"});}catch(e){return String(e);}`,
+		),
+		"Going on here.",
+	]);
+	await as(owner, async (ctx) => {
+		const { read, write, settings } = await held(ctx);
+		const [id] = await write.create({ cards: [plain("Card", { begin: "now" })] }, ctx);
+		const { session } = await waitCard(id!, (c) => c.stage === "done" && c.run === "idle" && !c.job, "done");
+		sh("git init -q other");
+		const { machine } = (await until(read.info, () => true, ctx)).location!;
+		await settings.configure({ location: { machine, folder: ids.folder(join(folder, "other")) } }, ctx);
+		const { conversation } = endpoint(session!);
+		const agent = await agentOf(endpoint(session!).session, ctx);
+		const main = conversation ?? (await until(agent.main, (key) => key !== null, within("main", ctx)))!;
+		const talk = withTicks(
+			await ctx.get(AgentConversation, { session: endpoint(session!).session, conversation: main }),
+			"send",
+		)!;
+		await talk.submit({ parts: ["One more thing"], whenBusy: "followUp", requestId: "more" }, ctx);
+		for (let i = 0; i < 100 && !/Going on here/.test(await transcript(session!)); i++)
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.match(await transcript(session!), /errorNoRepo.*Go on in this chat without a new card/);
+	});
+});
+
 it("continues a landed assignment in the same chat with a fresh branch and independent approval", async () => {
 	await script([
 		turn(
