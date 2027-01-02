@@ -2,20 +2,37 @@ import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { useLayoutEffect, useRef, useState } from "react";
 import "./rail-snooze.module.css";
 
-const empty = "[data-coding-inbox-empty]";
-const anchor = `[data-coding-inbox-list], ${empty}`;
+export type Surface = {
+	host: HTMLElement;
+	list: HTMLElement;
+	rows: HTMLElement[];
+	tabs: HTMLElement[];
+	history: boolean;
+};
 
-// Coding's InboxView only renders tabs when there's history. Both tabs use the
-// same list markers, and the outgoing panel can still exist during a switch.
-function waitingList(): HTMLElement | null {
-	const page = document.querySelector("[data-coding-inbox]");
-	if (!page || page.closest("[data-coding-split], [inert]") || page.querySelector("[data-coding-inbox-detail]"))
-		return null;
-	const waiting = page.querySelector('[role="tablist"] [role="tab"]');
-	if (!waiting) return page.querySelector<HTMLElement>(anchor);
-	if (waiting.getAttribute("aria-selected") !== "true") return null;
-	const panel = document.getElementById(waiting.getAttribute("aria-controls") ?? "");
-	return panel && !panel.hidden && page.contains(panel) ? panel.querySelector<HTMLElement>(anchor) : null;
+// Keep the native list and its controls mounted. History, direct links and
+// the request sheet continue to be owned by Coding.
+function surface(host: HTMLElement): Surface | undefined {
+	const page = document.querySelector<HTMLElement>("[data-coding-inbox]");
+	if (!page || page.closest("[inert]") || page.querySelector("[data-coding-inbox-detail]")) return;
+	const tabs = Array.from(page.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]'));
+	const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true");
+	const panel = active ? document.getElementById(active.getAttribute("aria-controls") ?? "") : page;
+	if (!panel || panel.hidden || !page.contains(panel)) return;
+	const list = panel.querySelector<HTMLElement>("[data-coding-inbox-list],[data-coding-inbox-empty]");
+	const head = page.querySelector("[data-things-head]");
+	if (!list || !head) return;
+	if (head.nextSibling !== host) head.after(host);
+	return {
+		host,
+		list,
+		tabs,
+		history: !!active && active !== tabs[0],
+		rows: Array.from(list.querySelectorAll<HTMLElement>("[data-coding-inbox-item]")),
+	};
+}
+function sameNodes(a: HTMLElement[], b: HTMLElement[]) {
+	return a.length === b.length && a.every((n, i) => n === b[i]);
 }
 
 // Coding has no requester slot. The same request can be visible in both
@@ -40,7 +57,7 @@ function requestSources() {
 	return sources;
 }
 
-/** Keep a single portal just after the native list as Coding replaces its page, tabs or empty state. */
+/** Keep a single portal beside the native list as Coding replaces its page, tabs or empty state. */
 export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 	const rail = useRef(marks);
 	useLayoutEffect(() => {
@@ -48,24 +65,14 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 		syncRail(marks);
 	}, [marks]);
 	const [sources, setSources] = useState<Sources>(new Map());
-	const [target, setTarget] = useState<HTMLElement | null>(null);
+	const [target, setTarget] = useState<Surface>();
 	useLayoutEffect(() => {
 		const host = document.createElement("div");
 		host.style.display = "contents";
 		host.setAttribute("data-kavii-inbox-target", "");
-		let suppressed: HTMLElement | null = null;
-		let display = "";
-		const suppress = (next: HTMLElement | null) => {
-			if (next === suppressed) return;
-			if (suppressed) suppressed.style.display = display;
-			suppressed = next;
-			if (next) {
-				display = next.style.display;
-				next.style.display = "none";
-			}
-		};
+		let shown: Surface | undefined;
 		let previous: Sources = new Map();
-		let attached = false;
+
 		const sync = () => {
 			const next = requestSources();
 			for (const [request, { titles, actions }] of next) {
@@ -84,18 +91,20 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 			}
 			// Two rail mounts can overlap during navigation. Only one owns the slot.
 			const owner = document.querySelector("[data-kavii-inbox-target]");
-			const list = owner && owner !== host ? null : waitingList();
-			suppress(list?.matches(empty) && host.hasChildNodes() ? list : null);
-			if (!list) {
-				if (attached) {
-					attached = false;
-					host.remove();
-					setTarget(null);
-				}
-			} else if (list.nextSibling !== host) {
-				list.after(host);
-				attached = true;
-				setTarget(host);
+			const found = owner && owner !== host ? undefined : surface(host);
+			if (!found) host.remove();
+			if (
+				found &&
+				shown &&
+				shown.list === found.list &&
+				shown.history === found.history &&
+				sameNodes(shown.rows, found.rows) &&
+				sameNodes(shown.tabs, found.tabs)
+			)
+				return;
+			if (found !== shown) {
+				shown = found;
+				setTarget(found);
 			}
 		};
 		const observer = new MutationObserver((records) => {
@@ -132,7 +141,7 @@ export function useInboxTarget(marks: ReadonlyMap<string, string>) {
 		return () => {
 			observer.disconnect();
 			syncRail(new Map());
-			suppress(null);
+
 			host.remove();
 		};
 	}, []);

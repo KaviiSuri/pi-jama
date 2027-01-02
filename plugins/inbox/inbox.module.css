@@ -44,21 +44,12 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
-.section {
-	margin-block: 1rem;
-}
-.heading,
 .chat,
 .controls {
 	display: flex;
 	align-items: center;
 	gap: 0.65rem;
 	font: var(--semantic-typography-ui-secondary);
-}
-.heading {
-	justify-content: space-between;
-	padding: 0.65rem 0.5rem;
-	color: var(--semantic-color-text-secondary);
 }
 .chat {
 	border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
@@ -81,7 +72,7 @@
 	color: var(--semantic-color-text-secondary);
 	font: inherit;
 }
-.section button,
+.chat button,
 .controls button {
 	cursor: pointer;
 	color: var(--semantic-color-text-secondary);
@@ -91,7 +82,7 @@
 	font: inherit;
 	white-space: nowrap;
 }
-.section button:hover,
+.chat button:hover,
 .controls button:hover,
 .chat a:hover {
 	color: var(--semantic-color-icon-information);
@@ -189,4 +180,140 @@
 [data-coding-inbox-detail]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace],
 [data-coding-inbox-detail]:has([data-inbox-prefix="same"]) [data-coding-inbox-workspace] + [aria-hidden] {
 	display: none;
+}
+
+/* Only replace the native heading once the view controls have mounted. */
+[data-coding-inbox]:has(.views) [data-things-head] > :last-child > :nth-child(2),
+[data-kavii-inbox-target]:has(.views) + * > h3:has([role="tablist"]),
+[data-kavii-inbox-target]:has(.views) + h3:has([data-coding-inbox-count]),
+[data-coding-inbox]:has(.results) [data-coding-inbox-empty],
+[data-coding-inbox]:has(.results:is([data-filter="unread"], [data-filter="snoozed"]))
+	[data-coding-inbox-list]
+	> ul:nth-child(2),
+.grouped [data-inbox-prefix],
+.grouped [data-inbox-folded] {
+	display: none;
+}
+.views,
+.filters,
+.project {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+	flex-wrap: wrap;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.views {
+	border-bottom: 1px solid var(--semantic-color-border-secondary);
+	padding-inline: 0.35rem;
+}
+.views button,
+.filters button,
+.grouped button.project {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	cursor: pointer;
+	border: 0;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	padding: 0.65rem 0;
+}
+.views button[aria-pressed="true"] {
+	box-shadow: inset 0 -2px var(--semantic-color-icon-information);
+}
+.views button:is(:hover, [aria-pressed="true"]),
+.filters button:is(:hover, [aria-pressed="true"]),
+.project strong {
+	color: var(--semantic-color-text-primary);
+}
+.filters {
+	gap: 0.75rem;
+	padding-inline: 0.35rem;
+}
+.filters button:not([aria-pressed]) {
+	margin-inline-start: auto;
+}
+.results:empty {
+	display: none;
+}
+.results p {
+	padding: 0.8rem 0.35rem;
+}
+ul.grouped {
+	display: flex;
+	flex-direction: column;
+	/* biome-ignore lint/correctness/noUnknownProperty: Match keyboard order to grouped rows in supporting browsers. */
+	reading-flow: flex-visual;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.grouped .project,
+.grouped button.project {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	width: 100%;
+	gap: 0.45rem;
+	padding: 1rem 0.35rem 0.5rem;
+	overflow-wrap: anywhere;
+	text-align: start;
+}
+.project strong {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.project strong span {
+	font-weight: normal;
+	color: var(--semantic-color-text-secondary);
+}
+.project small,
+.views small {
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+}
+.project small {
+	margin-inline-start: auto;
+}
+.project[aria-expanded]::before {
+	content: "";
+	width: 0.4rem;
+	height: 0.4rem;
+	flex: none;
+	border-right: 1.5px solid;
+	border-bottom: 1.5px solid;
+	transform: rotate(-45deg);
+}
+.project[aria-expanded="true"]::before {
+	transform: rotate(45deg);
+}
+.project:hover::before {
+	color: var(--semantic-color-icon-information);
+}
+.board {
+	padding: 0.2rem 0.4rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+}
+.grouped [data-coding-inbox-item] {
+	padding-block: 0.6rem;
+}
+.grouped [data-coding-inbox-row] > :first-child {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.grouped .chat {
+	border-block-start: 0;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+@media (hover: hover) and (pointer: fine) {
+	.chat:not(:hover, :focus-within) button {
+		opacity: 0;
+		pointer-events: none;
+	}
 }
