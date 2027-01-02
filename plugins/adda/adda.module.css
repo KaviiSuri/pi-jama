@@ -24,7 +24,7 @@
 }
 .navigation {
 	padding: var(--semantic-dimension-space-padding-medium);
-	gap: var(--semantic-dimension-space-gap-large);
+	gap: var(--semantic-dimension-space-gap-small);
 }
 .navigation ul {
 	gap: 0;
@@ -95,6 +95,9 @@
 	padding: var(--semantic-dimension-space-padding-x-large);
 }
 .empty {
+	display: grid;
+	place-items: center;
+	min-block-size: 100%;
 	color: var(--semantic-color-text-secondary);
 }
 .app main > header,
@@ -123,7 +126,7 @@
 	margin: var(--semantic-dimension-space-gap-small) auto;
 	display: block;
 }
-.feed button {
+.feed :where(button) {
 	cursor: pointer;
 	font: var(--semantic-typography-ui-secondary);
 	color: var(--semantic-color-text-secondary);
@@ -135,7 +138,7 @@
 .feed button:enabled:hover {
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
-.feed button:focus-visible {
+.feed :where(button:focus-visible) {
 	outline: 2px solid var(--semantic-color-focus-ring);
 }
 .day {

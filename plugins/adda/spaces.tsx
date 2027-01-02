@@ -33,7 +33,6 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import s from "./adda.module.css";
 import { app, Channel, Space } from "./contract.ts";
-
 import { Direct } from "./dm.ts";
 import { StartDM } from "./dm-picker.tsx";
 
@@ -76,9 +75,9 @@ export function Spaces({
 	const narrow = useNarrowViewport();
 	const drawer = useSheet();
 	const create = useSheet();
-	const [sharing, share] = useState(false);
+	const [sharing, share] = useState<WorkspaceId>();
 	useEffect(() => {
-		if (!narrow) drawer.close();
+		if (!narrow && drawer.isOpen("channels")) drawer.close();
 	}, [narrow, drawer]);
 	const available = spaces.kind === "ready" ? spaces.held.data.list.rows : [];
 	const listed = channels.kind === "ready" ? channels.held.data.list.rows : [];
@@ -122,7 +121,7 @@ export function Spaces({
 		remember(storageKey, id);
 		create.close();
 		drawer.close();
-		share(false);
+		share(undefined);
 	}
 	function choose(id: WorkspaceId) {
 		remember(`${storageKey}:${current?.workspace}`, id);
@@ -152,7 +151,7 @@ export function Spaces({
 						hierarchy="tertiary"
 						aria-label="Invite & manage access"
 						title="Invite & manage access"
-						onClick={() => share(true)}
+						onClick={() => share(current?.workspace)}
 					>
 						<PersonAddIcon />
 					</IconButton>
@@ -164,7 +163,7 @@ export function Spaces({
 				)}
 			</div>
 			{denied && <p className={s.note}>This destination is unavailable. Choose another conversation.</p>}
-			{!current && canCreate && (
+			{!current && canCreate && (channel || rooms.length > 0) && (
 				<Button hierarchy="secondary" iconStart={<AddIcon />} onClick={newSpace}>
 					New space
 				</Button>
@@ -173,7 +172,7 @@ export function Spaces({
 				<Nav.Group>
 					<div className={s.label}>
 						<Nav.GroupLabel>Channels</Nav.GroupLabel>
-						{canChannel && (
+						{canChannel && (narrow || channel) && (
 							<IconButton
 								hierarchy="tertiary"
 								density="compact"
@@ -202,6 +201,15 @@ export function Spaces({
 			{direct.kind === "failed" && <ErrorLine text={direct.error} />}
 		</Nav.Root>
 	);
+	const description = denied
+		? "Choose a conversation you have access to."
+		: current
+			? canChannel
+				? "Create the first channel in this space."
+				: "No channels have been shared here yet."
+			: canCreate
+				? "Create a space to bring people and channels together."
+				: "Ask someone to invite you to a space or channel.";
 	const empty = (
 		<EmptyState.Root className={s.welcome}>
 			<EmptyState.Illustration>
@@ -212,17 +220,7 @@ export function Spaces({
 					<EmptyState.Title level={2}>
 						{denied ? "Conversation unavailable" : current ? current.name : "Welcome to Adda"}
 					</EmptyState.Title>
-					<EmptyState.Description>
-						{denied
-							? "Choose a conversation you have access to."
-							: canChannel
-								? "Create a channel to start talking with your space."
-								: canCreate && !current
-									? "Create a space to bring people and channels together."
-									: current
-										? "No channels have been shared here yet."
-										: "Ask someone to invite you to a space or channel."}
-					</EmptyState.Description>
+					<EmptyState.Description>{description}</EmptyState.Description>
 				</EmptyState.Copy>
 				{!denied && (canChannel || (!current && canCreate)) && (
 					<EmptyState.Actions>
@@ -241,7 +239,13 @@ export function Spaces({
 					<Sidebar.Content>{navigation}</Sidebar.Content>
 				</Sidebar.Root>
 			)}
-			<main>{channel ? room(channel, () => drawer.open("channels")) : narrow && current ? navigation : empty}</main>
+			<main>
+				{channel
+					? room(channel, () => drawer.open("channels"))
+					: narrow && (current || rooms.length > 0)
+						? navigation
+						: empty}
+			</main>
 			{narrow && channel && (
 				<Drawer.Root
 					open={drawer.isOpen("channels")}
@@ -261,8 +265,8 @@ export function Spaces({
 					</Drawer.Portal>
 				</Drawer.Root>
 			)}
-			{sharing && current && held?.can.share && (
-				<ManageDialog workspace={current.workspace} onClose={() => share(false)} />
+			{current && sharing === current.workspace && held?.can.share && (
+				<ManageDialog workspace={current.workspace} onClose={() => share(undefined)} />
 			)}
 			{create.isOpen("space") && canCreate && (
 				<Create parent={PI_WORKSPACE} space onCreate={(id) => go(id)} close={create.close} />

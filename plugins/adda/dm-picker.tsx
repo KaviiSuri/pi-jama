@@ -36,7 +36,6 @@ export function StartDM({ scope, choose }: { scope: WorkspaceId; choose: (id: Wo
 						/>
 					}
 				>
-					{" "}
 					<EditSquareIcon />
 				</Menu.Trigger>
 				<Menu.Portal>
@@ -55,6 +54,7 @@ function Picker({ scope, start }: { scope: WorkspaceId; start: (peer: PersonId) 
 	const people = usePeople(scope);
 	const me = useMe();
 	if (people.kind === "failed") return <ErrorLine text={people.error} />;
+	if (people.kind === "unavailable") return <Menu.Item disabled>People unavailable</Menu.Item>;
 	if (people.kind !== "ready" || me?.kind !== "person") return <Menu.Item disabled>Loading people…</Menu.Item>;
 	const contacts = people.rows.flatMap(({ party, name }) =>
 		party.kind === "person" && party.person !== me.person ? [{ person: party.person, name }] : [],
