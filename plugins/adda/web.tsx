@@ -352,7 +352,9 @@ function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode 
 				{Array.from(p.name)[0]}
 			</span>
 			<div>
-				<b title={p.person}>{p.name}</b> <time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
+				<b title={`${p.name} · ${"bot" in p ? "Bot" : "Person"}`}>{p.name}</b>
+				{"bot" in p && <small> Bot</small>}{" "}
+				<time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>

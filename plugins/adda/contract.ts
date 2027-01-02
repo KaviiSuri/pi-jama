@@ -3,6 +3,7 @@ import {
 	EpochMs,
 	editor,
 	int,
+	lit,
 	method,
 	obj,
 	opt,
@@ -11,6 +12,7 @@ import {
 	plugin,
 	type Static,
 	str,
+	union,
 	viewer,
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
@@ -34,7 +36,9 @@ export const Space = adda.workspace("space", { leaf: false, make: { atLeast: edi
 export const Channel = adda.workspace("channel", { leaf: true, make: { atLeast: editor }, input: obj({}) });
 export const fields = { id: int(), person: PersonId, name: str(), text: str({ min: 1, max: 4000 }), at: EpochMs };
 export const Post = obj({ ...fields, mentions: opt(Mentions), replies: int() });
-export const Reply = obj({ ...fields, mentions: opt(Mentions), root: int(), position: int() });
+const replyFields = { ...fields, mentions: opt(Mentions), root: int(), position: int() };
+const { person: _person, ...botReply } = replyFields;
+export const Reply = union([obj(replyFields), obj({ ...botReply, bot: lit(true) })]);
 export type Reply = Static<typeof Reply>;
 export type Post = Static<typeof Post>;
 export const request = str({ min: 1, max: 100 });
