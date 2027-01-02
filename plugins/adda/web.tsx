@@ -33,7 +33,7 @@ import s from "./adda.module.css";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post } from "./contract.ts";
 import t from "./thread.module.css";
-import { advance, mergeReplies, prepend } from "./timeline.ts";
+import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
 export default defineFacet((_, self) => {
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
@@ -158,10 +158,10 @@ function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string;
 				)}
 			</header>
 			{sharing && canShare && <ManageDialog workspace={workspace} onClose={() => share(false)} />}
-			{log.kind === "ready" && log.held.can.read && log.held.data.latest ? (
+			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
 				<Timeline
 					latest={log.held.data.latest}
-					recent={log.held.data.recent ?? []}
+					recent={log.held.data.recent}
 					thread={log.held.can.read.thread}
 					reply={log.held.can.write?.reply}
 					name={name}
@@ -193,7 +193,7 @@ function Timeline({
 	send: ((args: { request: string; text: string }, ctx: Context) => Promise<number>) | undefined;
 	name: string;
 }) {
-	const [selected, select] = useState<number>();
+	const [selected, select] = useState<Post>();
 	const trigger = useRef<HTMLButtonElement>(null);
 	const feed = useRef<HTMLDivElement>(null);
 	const bottom = useRef(true);
@@ -202,13 +202,32 @@ function Timeline({
 	useLayoutEffect(() => {
 		setPosts((current) => advance(current, latest, recent));
 	}, [latest, recent]);
+	const windowReplies = useRef(recent);
 	const load = useAction();
-	const root = posts.find((p) => p.id === selected);
-	function toggle(button?: HTMLButtonElement, id?: number) {
+	const refresh = useAction();
+	const last = useRef(recent.at(-1)?.id ?? 0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: snapshot the loaded range only when the reply window jumps.
+	useLayoutEffect(() => {
+		windowReplies.current = recent;
+		if (missedReplies(last.current, recent)) {
+			const first = posts[0]?.id;
+			let before = latest[0]?.id;
+			void refresh.overlap(async (ctx) => {
+				while (first && before && before > first) {
+					const page = await older({ before }, ctx);
+					setPosts((current) => refreshCounts(current, page, []));
+					before = page[0]?.id;
+				}
+			});
+		}
+		last.current = recent.at(-1)?.id ?? 0;
+	}, [recent]);
+	const root = selected && (posts.find((p) => p.id === selected.id) ?? selected);
+	function toggle(button?: HTMLButtonElement, post?: Post) {
 		const target = button ?? trigger.current;
 		if (target) anchor.current = { node: target, top: target.getBoundingClientRect().top };
 		trigger.current = target;
-		select(id);
+		select(post);
 	}
 	const first = posts[0]?.id;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: restore the viewport after a page or new post changes the DOM.
@@ -233,7 +252,8 @@ function Timeline({
 			anchor.current = { node, top: node.getBoundingClientRect().top };
 			bottom.current = false;
 		}
-		setPosts((current) => prepend(current, result.value));
+		const updates = windowReplies.current;
+		setPosts((current) => refreshCounts(prepend(current, result.value), [], updates));
 	}
 
 	return (
@@ -254,6 +274,7 @@ function Timeline({
 							Earlier messages
 						</button>
 					)}
+					<ErrorLine text={refresh.error} />
 					<ErrorLine text={load.error} />
 					{!first && <div className={s.empty}>Start the conversation in #{name}.</div>}
 					{posts.map((p, i) => (
@@ -269,7 +290,7 @@ function Timeline({
 										type="button"
 										className={t.link}
 										aria-expanded={root?.id === p.id}
-										onClick={(e) => toggle(e.currentTarget, p.id)}
+										onClick={(e) => toggle(e.currentTarget, p)}
 									>
 										{p.replies ? count(p.replies) : "Reply"}
 									</button>
@@ -384,17 +405,25 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 	const bottom = useRef(true);
 	const [rows, setRows] = useState<readonly Reply[]>([]);
 	const load = useAction();
+	const anchor = useRef<{ node: Element; top: number } | null>(null);
 	async function earlier(before: number) {
-		const result = await load.run((ctx) => thread({ root: root.id, before }, ctx));
-		if (result.kind === "done") setRows((old) => mergeReplies(old, result.value));
+		const result = await load.overlap((ctx) => thread({ root: root.id, before }, ctx));
+		if (result.kind !== "done") return;
+		if (before !== Number.MAX_SAFE_INTEGER) {
+			const node = feed.current?.querySelectorAll("article")[1];
+			if (node) anchor.current = { node, top: node.getBoundingClientRect().top };
+		}
+		setRows((old) => mergeReplies(old, result.value));
 	}
-	// biome-ignore lint/correctness/useExhaustiveDependencies: mounted once per root
 	useLayoutEffect(() => {
 		const el = panel.current;
 		(el?.querySelector("textarea") ?? el?.querySelector("button"))?.focus({ preventScroll: true });
-		void earlier(Number.MAX_SAFE_INTEGER);
 	}, []);
+	const last = useRef<number | undefined>(undefined);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: load once on open and resync after missed live replies.
 	useLayoutEffect(() => {
+		if (last.current === undefined || missedReplies(last.current, recent)) void earlier(Number.MAX_SAFE_INTEGER);
+		last.current = recent.at(-1)?.id ?? 0;
 		setRows((old) =>
 			mergeReplies(
 				old,
@@ -408,7 +437,11 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 	}
 	// biome-ignore lint/correctness/useExhaustiveDependencies: follow live replies only at the end
 	useLayoutEffect(() => {
-		if (bottom.current) end();
+		const saved = anchor.current;
+		anchor.current = null;
+		if (saved?.node.isConnected && feed.current)
+			feed.current.scrollTop += saved.node.getBoundingClientRect().top - saved.top;
+		else if (bottom.current) end();
 	}, [rows]);
 	return (
 		<section
@@ -445,10 +478,10 @@ function Thread({ root, recent, thread, reply, close }: ThreadProps) {
 						disabled={load.pending}
 						onClick={() => {
 							bottom.current = false;
-							void earlier(rows[0]?.id ?? Number.MAX_SAFE_INTEGER);
+							void earlier(load.error ? Number.MAX_SAFE_INTEGER : (rows[0]?.id ?? Number.MAX_SAFE_INTEGER));
 						}}
 					>
-						Earlier replies
+						{load.error ? "Retry" : "Earlier replies"}
 					</button>
 				)}
 				<ErrorLine text={load.error} />
