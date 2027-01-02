@@ -21,6 +21,7 @@ import {
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 
+import { logAccess, serveDM } from "./dm-server.ts";
 import { Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
@@ -96,6 +97,7 @@ function newest(thing: ThingId, before?: number) {
 		.orderBy((r) => r.id, "desc");
 }
 export default defineFacet((host) => {
+	serveDM(host);
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
@@ -202,6 +204,7 @@ export default defineFacet((host) => {
 	thingServer(host, Log, {
 		implement: ({ thing, self, caller, workspace }) => {
 			const checkMentions = mentionCheck(self, workspace, thing);
+			const access = logAccess(self, workspace, caller);
 			const history = self.get(History, {});
 			const people = self.get(People, {});
 			const author = async (ctx: Parameters<typeof people.named>[1]) => {
@@ -211,31 +214,34 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
-				reactionChange: () =>
-					self.derive([self.liveQuery(history.changes.inChannel, { thing }, { first: 1 })], ([page]) =>
-						page.rows.toReversed(),
-					),
+				recent: () => access.page(self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })),
+				thread: (args, ctx) => {
+					access.check();
+					return history.thread({ ...args, thing }, ctx);
+				},
+				reactionChange: () => access.page(self.liveQuery(history.changes.inChannel, { thing }, { first: 1 })),
 				reactions: ({ targets }, ctx) => {
+					access.check();
 					if (caller.kind !== "person") throw forbidden("People only");
 					return history.reactions({ thing, targets, person: caller.person }, ctx);
 				},
-				react: async (args, ctx) => history.react({ ...args, thing, person: (await author(ctx)).person }, ctx),
-				recent: () =>
-					self.derive([self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })], ([page]) =>
-						page.rows.toReversed(),
-					),
-				thread: (args, ctx) => history.thread({ ...args, thing }, ctx),
+				react: async (args, ctx) => {
+					access.check();
+					return history.react({ ...args, thing, person: (await author(ctx)).person }, ctx);
+				},
 				reply: async (args, ctx) => {
+					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					await checkMentions(args, ctx);
 					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
 				},
-				latest: () =>
-					self.derive([self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })], ([page]) =>
-						page.rows.toReversed(),
-					),
-				older: ({ before }, ctx) => history.older({ thing, before }, ctx),
+				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
+				older: ({ before }, ctx) => {
+					access.check();
+					return history.older({ thing, before }, ctx);
+				},
 				send: async (args, ctx) => {
+					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					await checkMentions(args, ctx);
 					return history.append({ thing, ...args, ...(await author(ctx)) }, ctx);
