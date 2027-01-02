@@ -4,7 +4,7 @@ import { discussion } from "../adda/external.ts";
 export const bridge = plugin("kavii.adda-bots");
 const ticket = obj({ grant: str({ min: 1, max: 64 }) });
 export const Access = bridge.remote("access", {
-	version: 1,
+	version: 2,
 	params: { bot: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),

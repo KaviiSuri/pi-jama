@@ -23,7 +23,6 @@ import { ExternalReplies } from "../adda/external.ts";
 import { Bot, BotProfile } from "../bots/contract.ts";
 import { ExternalChats } from "../bots/external.ts";
 import { Access, bridge, Restrict } from "./contract.ts";
-
 import { prompt, tag } from "./identity.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
