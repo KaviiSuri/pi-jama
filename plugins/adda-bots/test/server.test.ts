@@ -24,13 +24,45 @@ import { Access, bridge, Restrict } from "../contract.ts";
 import { continuationPrompt, privatePrompt, prompt, tag } from "../identity.ts";
 import { Watch } from "../watch.ts";
 
-it("restricted channel and DM answers, handoffs and watches", { timeout: 30000 }, async (t) => {
+it("restricted channel and DM answers, handoffs, watches and delivery recovery", { timeout: 50000 }, async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const repo = join(import.meta.dirname, "../../..");
 	await cp(join(repo, "package.json"), join(dir, "package.json"));
 	for (const plugin of ["bots", "memory", "adda", "adda-bots"])
 		await cp(join(repo, "plugins", plugin), join(dir, "plugins", plugin), { recursive: true });
+	// Inject transport faults in this disposable copy only, on either side of the real commit.
+	const fault = join(dir, "publication-fault");
+	// Advance the copied adapter clock on demand, not the provider or the whole Pi.
+	const clock = join(dir, "advance");
+	const adapter = join(dir, "plugins/adda-bots/server.ts");
+	const original = await readFile(adapter, "utf8");
+	await writeFile(
+		adapter,
+		`import {existsSync} from 'node:fs';
+${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(clock)})?301000:0))`)}`,
+	);
+	const core = join(dir, "plugins/adda/server.ts");
+	const publish = "publish: (args, ctx) => history.reply(args, ctx),";
+	const code = await readFile(core, "utf8");
+	assert.ok(code.includes(publish));
+	await writeFile(
+		core,
+		`import {existsSync,readFileSync,unlinkSync} from 'node:fs';\n` +
+			code.replace(
+				publish,
+				`publish:async (args,ctx)=>{
+ const file=${JSON.stringify(fault)};
+ const mode=existsSync(file)?readFileSync(file,'utf8'):'';
+ if(mode)unlinkSync(file);
+ if(mode==='before')throw new Error('fixture: offline before commit');
+ const id=await history.reply(args,ctx);
+ if(mode==='after')throw new Error('fixture: lost publication acknowledgement');
+ return id;
+ },`,
+			),
+	);
+
 	// Instrument a disposable copy of Pi's scripted provider at streamSimple, not the harness.
 	const faux = join(dir, "plugins/faux");
 	await cp(TEST_MODEL_PROVIDER, faux, { recursive: true });
@@ -175,6 +207,7 @@ it("restricted channel and DM answers, handoffs and watches", { timeout: 30000 }
 			at: replies[0]!.at,
 		});
 		assert.equal(await access.invoke(ticket, c), id);
+		await access.acknowledge(ticket, c);
 		await access.revoke(ticket, c);
 		await assert.rejects(access.invoke(ticket, c));
 		assert.equal((await profile.primary!({}, c)).session, primary);
@@ -361,7 +394,17 @@ it("restricted channel and DM answers, handoffs and watches", { timeout: 30000 }
 		assert.equal((await requests()).length, 4);
 		const ticket = await access.grant(scope, c);
 		await log.reply!({ root: dmRoot, text: "LATER", request: "later" }, c);
-		const id = await access.invoke(ticket, c);
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(ticket, c));
+		assert.equal(await access.status(ticket, c), "post");
+		const sameText = await log.reply!({ root: dmRoot, text: item.text, request: "different-row" }, c);
+		const otherTicket = await access.grant(
+			{ ...scope, selection: { ...selection, items: [{ ...item, reply: sameText }] } },
+			c,
+		);
+		assert.equal(await access.status(otherTicket, c), "ready");
+		await assert.rejects(access.retryPost(otherTicket, c));
+		const id = await access.retryPost(ticket, c);
 		assert.equal(await access.invoke(ticket, c), id);
 		const thread = await member.root(
 			async (h) =>
@@ -372,6 +415,7 @@ it("restricted channel and DM answers, handoffs and watches", { timeout: 30000 }
 		await assert.rejects(
 			access.grant({ ...scope, selection: { ...selection, items: [{ reply: id, text: "Restricted answer" }] } }, c),
 		);
+		await access.acknowledge(ticket, c);
 		const second = { ...selection, items: [{ reply: 0, text: "DO_NOT_SHARE" }] };
 		await access.invoke(await access.grant({ ...scope, selection: second }, c), c);
 		const seen = await requests();
@@ -581,5 +625,98 @@ it("restricted channel and DM answers, handoffs and watches", { timeout: 30000 }
 		const rows = await log.thread!({ root, before: 100 }, c);
 		assert.equal(rows.length, 7);
 		assert.ok(rows.some((r) => "bot" in r && r.origin?.kind === "handoff"));
+	}, context);
+	// Exercise posting recovery with an actual provider result, not a synthetic receipt.
+	const failed = await (await server.client(me, context)).root(async (c) => {
+		const access = await c.get(Access, { bot });
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		const fresh = async (request: string) => ({
+			channel,
+			thing,
+			name: "Echo",
+			root: await log.send!({ request, text: "RECOVERY" }, c),
+		});
+		const scope = await fresh("recover");
+		const ticket = await access.grant(scope, c);
+		const count = (await requests()).length;
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(ticket, c));
+		assert.equal(await access.status(ticket, c), "post");
+		assert.equal((await requests()).length, count + 1);
+		await assert.rejects(access.invoke(ticket, c));
+		await assert.rejects(access.resend(ticket, c));
+		const reopened = await access.grant(scope, c);
+		assert.deepEqual(reopened, ticket);
+		const outcomes = await Promise.allSettled([access.retryPost(ticket, c), access.retryPost(reopened, c)]);
+		assert.ok(outcomes.some((v) => v.status === "fulfilled"));
+		const id = await access.acknowledge(ticket, c);
+		assert.equal(await access.retryPost(ticket, c), id);
+		assert.deepEqual(
+			(await log.thread!({ root: scope.root, before: 1000 }, c)).map((r) => r.id),
+			[id],
+		);
+		assert.equal((await requests()).length, count + 1);
+		const revoked = await access.grant(await fresh("discard"), c);
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(revoked, c));
+		assert.equal(await access.status(revoked, c), "post");
+		await access.revoke(revoked, c);
+		await assert.rejects(access.retryPost(revoked, c));
+		const elapsedScope = await fresh("elapsed");
+		const elapsed = await access.grant(elapsedScope, c);
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(elapsed, c));
+		assert.equal(await access.status(elapsed, c), "post");
+		await writeFile(clock, "");
+		try {
+			await assert.rejects(access.retryPost(elapsed, c));
+		} finally {
+			await rm(clock);
+		}
+		await assert.rejects(access.retryPost(elapsed, c));
+		const renewed = await access.grant(elapsedScope, c);
+		assert.equal(await access.status(renewed, c), "again");
+		await assert.rejects(access.retryPost(renewed, c));
+		const lost = await fresh("lost");
+		const sent = await access.grant(lost, c);
+		await writeFile(fault, "after");
+		await assert.rejects(access.invoke(sent, c));
+		// Do not query or acknowledge the successful commit until after restart.
+		const waiting = await fresh("waiting");
+		const missing = await access.grant(waiting, c);
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(missing, c));
+		assert.equal(await access.status(missing, c), "post");
+		const wrong = await (await c.get(Access, { bot: twin })).grant(lost, c);
+		assert.equal(await (await c.get(Access, { bot: twin })).status(wrong, c), "ready");
+		assert.equal((await requests()).length, count + 5);
+		return { lost, sent, waiting, missing, count: count + 5 };
+	}, context);
+	server = await server.restart(context);
+	await (await server.client(me, context)).root(async (c) => {
+		const access = await c.get(Access, { bot });
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		const { sent, lost, waiting, missing, count } = failed;
+		await assert.rejects(access.retryPost(sent, c));
+		await assert.rejects(access.resend(missing, c));
+		const confirmed = await access.grant(lost, c);
+		assert.equal(await access.status(confirmed, c), "posted");
+		const id = await access.acknowledge(confirmed, c);
+		assert.deepEqual(
+			(await log.thread!({ root: lost.root, before: 1000 }, c)).map((r) => r.id),
+			[id],
+		);
+		const retry = await access.grant(waiting, c);
+		assert.equal(await access.status(retry, c), "again");
+		await assert.rejects(access.invoke(retry, c));
+		await assert.rejects(access.retryPost(retry, c));
+		assert.equal((await requests()).length, count);
+		const next = await access.resend(retry, c);
+		assert.equal(await access.resend(retry, c), next);
+		assert.deepEqual(
+			(await log.thread!({ root: waiting.root, before: 1000 }, c)).map((r) => r.id),
+			[next],
+		);
+		assert.equal((await requests()).length, count + 1);
 	}, context);
 });

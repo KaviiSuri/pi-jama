@@ -7,6 +7,7 @@ import type { Post } from "../adda/contract.ts";
 import { type PrivateSelection, selectionLimit } from "../adda/private-selection.ts";
 import { Bot } from "../bots/contract.ts";
 import { Access } from "./contract.ts";
+import type { Delivery } from "./delivery.ts";
 import { continuationPrompt, privatePrompt, prompt, tag } from "./identity.ts";
 import s from "./invite.module.css";
 import { type Cursor, Watch } from "./watch.ts";
@@ -308,6 +309,8 @@ function Confirm({
 		send = useAction(),
 		revoke = useAction();
 	const [ticket, set] = useState<{ grant: string }>();
+	const [delivery, show] = useState<Delivery>();
+	const inspect = useAction();
 	const [question, choose] = useState<{ reply: number; text: string }>();
 	const replay = continuation ? { ...continuation, ...(question ? { question } : {}) } : undefined;
 	const questions = continuation
@@ -320,6 +323,48 @@ function Confirm({
 			)
 		: undefined;
 	const api = access.kind === "ready" ? access.held.plain : undefined;
+	const check = async (current: { grant: string }) => {
+		if (!api) return;
+		const result = await inspect.run((ctx) => api.status(current, ctx));
+		show(result.kind === "done" ? result.value : undefined);
+	};
+	const act = async () => {
+		if (!api || !ticket) return;
+		if (!delivery || delivery === "sending") return check(ticket);
+		if (delivery === "renew") {
+			const result = await revoke.run((ctx) => api.revoke(ticket, ctx));
+			if (result.kind === "done") {
+				set(undefined);
+				show(undefined);
+			}
+			return;
+		}
+		const result = await send.run(async (ctx) => {
+			if (delivery === "ready") await api.invoke(ticket, ctx);
+			if (delivery === "post") await api.retryPost(ticket, ctx);
+			if (delivery === "again") await api.resend(ticket, ctx);
+			return api.acknowledge(ticket, ctx);
+		});
+		if (result.kind === "done") answered(root);
+		else await check(ticket);
+	};
+	const action: Record<Delivery, [string, string]> = {
+		ready: [`Send to @${choice.name}`, "Invited for five minutes. Nothing sent yet."],
+		sending: ["Check delivery", "A send is in progress. Check again before retrying."],
+		post: [
+			"Retry posting",
+			"The bot answered, but the reply wasn’t posted. Retry posting without contacting the model again.",
+		],
+		renew: ["Review again", "No reply was posted. A new model request needs a new invitation."],
+		again: [
+			"Send to model again",
+			"An earlier attempt has no posted reply or saved answer. This will send the preview to the model again.",
+		],
+		posted: ["View reply", "Already posted. No new request or reply is needed."],
+	};
+	const [label, message] = delivery
+		? action[delivery]
+		: ["Check delivery", "Delivery unknown. Check again or reopen this exact preview and invite once to recover."];
 	const revokeNow = async () => {
 		if (!api || !ticket) return;
 		const result = await revoke.run((ctx) => api.revoke(ticket, ctx));
@@ -398,14 +443,14 @@ function Confirm({
 			</div>
 			<output>
 				{send.pending
-					? "Waiting for a reply. Revoking cannot recall a message already sent."
-					: ticket
-						? send.error
-							? "Delivery uncertain. Revoke to prevent a pending reply."
-							: "Invited for five minutes. Nothing sent yet."
-						: "Inviting does not send the message."}
+					? "Checking delivery. Revoking cannot recall a message already sent."
+					: inspect.pending
+						? "Checking delivery…"
+						: ticket
+							? message
+							: "Inviting does not send the message."}
 			</output>
-			<ErrorLine text={access.kind === "failed" ? access.error : revoke.error || send.error || invite.error} />
+			<ErrorLine text={access.kind === "failed" ? access.error : revoke.error || inspect.error || invite.error} />
 			<footer>
 				{!ticket ? (
 					<>
@@ -433,7 +478,10 @@ function Confirm({
 										ctx,
 									),
 								);
-								if (result.kind === "done") set(result.value);
+								if (result.kind === "done") {
+									set(result.value);
+									await check(result.value);
+								}
 							}}
 						>
 							Invite once
@@ -441,23 +489,18 @@ function Confirm({
 					</>
 				) : (
 					<>
-						{(revoke.error || !api) && (
+						{(revoke.error || !api || !delivery) && (
 							<Button hierarchy="tertiary" onClick={close}>
 								Close
 							</Button>
 						)}
-						<Button hierarchy="secondary" disabled={revoke.pending || !api} onClick={revokeNow}>
-							Revoke
-						</Button>
-						<Button
-							disabled={!api || send.pending || revoke.pending || !!send.error}
-							onClick={async () => {
-								if (!api) return;
-								const result = await send.run((ctx) => api.invoke(ticket, ctx));
-								if (result.kind === "done") answered(root);
-							}}
-						>
-							<span className={s.clip}>Send to @{choice.name}</span>
+						{delivery !== "posted" && (
+							<Button hierarchy="secondary" disabled={revoke.pending || !api} onClick={revokeNow}>
+								Revoke
+							</Button>
+						)}
+						<Button disabled={!api || send.pending || inspect.pending || revoke.pending} onClick={act}>
+							<span className={s.clip}>{label}</span>
 						</Button>
 					</>
 				)}
