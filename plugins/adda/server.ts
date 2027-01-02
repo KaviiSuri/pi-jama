@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	and,
 	arr,
@@ -26,8 +27,9 @@ import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkBotRoom, checkPair, logAccess, serveDM } from "./dm-server.ts";
+import { edit, Patch, revision } from "./edit.ts";
 import { ExternalReplies, PrivateTarget, Receipt, Replay, Source } from "./external.ts";
-import { Mentions, sameMentions } from "./mention.ts";
+import { type Mention, Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
 import { pinMembers, pinStore, servePins } from "./pin-server.ts";
 import { servePresence } from "./presence-server.ts";
@@ -56,16 +58,42 @@ const RepliesV1 = adda.table("replies", {
 	indexes: { retry: ["person", "request", "thing", "id"], thread: ["root", "thing", "id"] },
 });
 const mentionColumn = opt(json(Mentions, { version: 1 }));
-const Rows = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
+const RowsV3 = evolveTable(RowsV2, (t) => t.add("mentions", mentionColumn));
 const RepliesV2 = evolveTable(RepliesV1, (t) => t.add("mentions", mentionColumn));
 const RepliesV3 = evolveTable(RepliesV2, (t) => t.add("bot", opt(WorkspaceId)));
-const Replies = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
+const RepliesV4 = evolveTable(RepliesV3, (t) => t.add("origin", opt(json(Origin, { version: 1 }))));
+// Original request validation survives replacement without keeping old text or tokens.
+const mutation = opt(json(obj({ version: int(), deleted: bool(), digest: str() }), { version: 1 }));
+const Rows = evolveTable(RowsV3, (t) => t.add("mutation", mutation));
+const Replies = evolveTable(RepliesV4, (t) => t.add("mutation", mutation));
+const Edits = adda.table("edits", {
+	version: 1,
+	columns: { thing: ThingId, id: int(), kind: str(), version: int() },
+	key: ["thing", "kind", "id"],
+	indexes: { latest: ["thing", "version", "kind", "id"] },
+});
+function digest({ text, mentions }: { text: string; mentions?: readonly Mention[] }) {
+	return createHash("sha256")
+		.update(JSON.stringify([text, (mentions ?? []).map((m) => [m.person, m.name, m.start])]))
+		.digest("hex");
+}
+type Revision = { mutation?: { version: number; deleted: boolean; digest: string } };
+// Version zero is the original content. Comparing text alone misses edit-then-restore.
+function stale(row: Revision, expected = 0) {
+	return row.mutation?.deleted || (row.mutation?.version ?? 0) !== expected;
+}
+function modified({ mutation }: Revision) {
+	return mutation ? { revision: mutation.version, ...(mutation.deleted ? { deleted: true } : {}) } : {};
+}
 const History = adda.local("history", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		...pinMembers,
-		root: method(obj({ thing: ThingId, root: int() }), fields.text),
+		edits: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
+		edit: method(obj({ ...reader, ...edit })),
+		patches: method(obj({ thing: ThingId, targets }), arr(Patch)),
+		root: method(obj({ thing: ThingId, root: int(), revision: opt(revision) }), fields.text),
 		verify: method(PrivateTarget),
 		receipt: method(Receipt, int()),
 		source: method(Replay, Source),
@@ -84,6 +112,7 @@ const History = adda.local("history", {
 				thing: ThingId,
 				root: int(),
 				bot: opt(WorkspaceId),
+				revision: opt(revision),
 				selection: opt(PrivateSelection),
 				continuation: opt(Continuation),
 				request,
@@ -111,8 +140,8 @@ const History = adda.local("history", {
 		clear: method(obj({ thing: ThingId })),
 	},
 });
-function post({ id, person, name, text, at, replies, mentions }: Post) {
-	return { id, person, name, text, at, replies, ...(mentions ? { mentions } : {}) };
+function post({ id, person, name, text, at, replies, mentions, mutation }: Post & Revision) {
+	return { id, person, name, text, at, replies, ...modified({ mutation }), ...(mentions ? { mentions } : {}) };
 }
 function reply({
 	id,
@@ -125,13 +154,15 @@ function reply({
 	mentions,
 	bot,
 	origin,
-}: Omit<Post, "replies"> & {
-	root: number;
-	position: number;
-	bot?: WorkspaceId | undefined;
-	origin?: Origin | undefined;
-}): Reply {
-	const common = { id, root, name, text, at, position };
+	mutation,
+}: Revision &
+	Omit<Post, "replies"> & {
+		root: number;
+		position: number;
+		bot?: WorkspaceId | undefined;
+		origin?: Origin | undefined;
+	}): Reply {
+	const common = { id, root, name, text, at, position, ...modified({ mutation }) };
 	return bot
 		? { ...common, bot: true, ...(origin ? { origin } : {}) }
 		: { ...common, person, ...(mentions ? { mentions } : {}) };
@@ -167,18 +198,27 @@ export default defineFacet((host) => {
 	});
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
-		const pins = pinStore(self, (tx, thing, id) => tx.get(rows, { thing, id }));
+		const pins = pinStore(self, async (tx, thing, id) => {
+			const row = await tx.get(rows, { thing, id });
+			return row?.mutation?.deleted ? undefined : row;
+		});
+		const edits = self.table(Edits);
+		const latest = (thing: ThingId) =>
+			query(Edits)
+				.where((r) => eq(r.thing, thing))
+				.orderBy((r) => r.version, "desc");
 		const replies = self.table(Replies);
 		// Selection IDs are local to one Log. A preview is a claim, not source text.
 		const verify = async (tx: Tx, { root, thing, selection }: PrivateTarget) => {
-			if (!(await tx.get(rows, { thing, id: root }))) throw forbidden("Unknown thread");
+			const parent = await tx.get(rows, { thing, id: root });
+			if (!parent || stale(parent, selection.revision)) throw forbidden("Unknown thread");
 			let previous = -1;
-			for (const { reply, text } of selection.items) {
+			for (const { reply, text, revision } of selection.items) {
 				if (reply <= previous) throw forbidden("Invalid message selection");
 				previous = reply;
 				const row =
 					reply === 0 ? await tx.get(rows, { thing, id: root }) : await tx.get(replies, { thing, id: reply });
-				if (!row || row.text !== text || ("root" in row && (row.root !== root || row.bot)))
+				if (!row || stale(row, revision) || row.text !== text || ("root" in row && (row.root !== root || row.bot)))
 					throw forbidden("Selected message unavailable");
 			}
 			return null;
@@ -190,6 +230,7 @@ export default defineFacet((host) => {
 			const handoff = c.kind === "handoff";
 			if (
 				!parent ||
+				stale(parent, c.revision) ||
 				parent.text !== c.original ||
 				!from?.bot ||
 				from.root !== root ||
@@ -201,7 +242,14 @@ export default defineFacet((host) => {
 			let position = 0;
 			if (c.question) {
 				const q = await tx.get(replies, { thing, id: c.question.reply });
-				if (!q || q.root !== root || q.bot || q.position <= from.position || q.text !== c.question.text)
+				if (
+					!q ||
+					stale(q, c.question.revision) ||
+					q.root !== root ||
+					q.bot ||
+					q.position <= from.position ||
+					q.text !== c.question.text
+				)
 					throw forbidden("Question unavailable");
 				position = q.position;
 			}
@@ -223,6 +271,70 @@ export default defineFacet((host) => {
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
 			...pins.members,
+			edits: self.queries(
+				edits,
+				{
+					reads: ["kind", "id", "version"],
+					map: ({ id, kind, version }) => ({
+						id,
+						kind: kind === "post" ? ("post" as const) : ("reply" as const),
+						version,
+					}),
+				},
+				{ inChannel: ({ thing }: { thing: ThingId }) => latest(thing) },
+			),
+			patches: ({ thing, targets }, ctx) =>
+				self.tx(async (tx) => {
+					const result: Patch[] = [];
+					for (const { kind, id } of targets) {
+						const row =
+							kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
+						if (row?.mutation)
+							result.push({
+								kind,
+								id,
+								text: row.text,
+								revision: row.mutation.version,
+								deleted: row.mutation.deleted,
+							});
+					}
+					return result;
+				}, ctx),
+			edit: ({ thing, person, id, kind, revision, text }, ctx) =>
+				self.tx(async (tx) => {
+					const key = { thing, id };
+					const row = kind === "post" ? await tx.get(rows, key) : await tx.get(replies, key);
+					if (!row || row.person !== person || ("bot" in row && row.bot) || row.mutation?.deleted)
+						throw forbidden("Only the original author can change this message");
+					if ((row.mutation?.version ?? 0) !== revision)
+						throw invalid("args", "Message changed. Reopen it before editing.");
+					if (text !== undefined && !text.trim()) throw invalid("args", "Empty message");
+					const version = ((await tx.page(edits, latest(thing), 1)).items[0]?.version ?? 0) + 1;
+					const deleted = text === undefined;
+					const { mentions, ...rest } = row;
+					const next = {
+						...rest,
+						text: text ?? "Message deleted",
+						mutation: { version, deleted, digest: row.mutation?.digest ?? digest(row) },
+					};
+					const root = "root" in next ? next.root : id,
+						reply = kind === "post" ? 0 : id;
+					if ("root" in next) tx.put(replies, next);
+					else tx.put(rows, next);
+					tx.put(edits, { thing, kind, id, version });
+					if (deleted) {
+						if (kind === "post") pins.remove(tx, thing, id);
+						tx.deleteWhere(inbox.pending, (r) => and(eq(r.thing, thing), eq(r.root, root), eq(r.reply, reply)));
+					} else
+						for (const { person } of mentions ?? []) {
+							const notice = { thing, person, root, reply };
+							if (!(await tx.get(inbox.pending, notice))?.mention) continue;
+							if (reply && (await tx.get(inbox.follows, { thing, person, root })))
+								tx.put(inbox.pending, { ...notice, mention: false });
+							else tx.delete(inbox.pending, notice);
+						}
+					return null;
+				}, ctx),
 			// Use the publication retry index even if the reply has scrolled off the live page.
 			receipt: ({ thing, root, bot, person, request }, ctx) =>
 				self.tx(async (tx) => {
@@ -239,10 +351,11 @@ export default defineFacet((host) => {
 				await checkPair(target, ctx);
 				return self.tx((tx) => verify(tx, target), ctx);
 			},
-			root: ({ thing, root }, ctx) =>
+			root: ({ thing, root, revision }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, { thing, id: root });
-					if (!row) throw invalid("args", "Unknown message");
+					if (!row || row.mutation?.deleted || (revision !== undefined && stale(row, revision)))
+						throw invalid("args", "Unknown message");
 					return row.text;
 				}, ctx),
 			cursors: self.queries(
@@ -308,7 +421,7 @@ export default defineFacet((host) => {
 					const { thing, id, kind } = args;
 					const message =
 						kind === "post" ? await tx.get(rows, { thing, id }) : await tx.get(replies, { thing, id });
-					if (!message) throw invalid("args", "Unknown message");
+					if (!message || message.mutation?.deleted) throw invalid("args", "Unknown message");
 					return setReaction(tx, store, args);
 				}, ctx),
 			reactions: (args, ctx) => self.tx((tx) => summaries(tx, store, args), ctx),
@@ -316,11 +429,23 @@ export default defineFacet((host) => {
 				replies,
 				{
 					map: reply,
-					reads: ["id", "person", "name", "text", "at", "root", "position", "mentions", "bot", "origin"],
+					reads: [
+						"id",
+						"person",
+						"name",
+						"text",
+						"at",
+						"root",
+						"position",
+						"mentions",
+						"bot",
+						"origin",
+						"mutation",
+					],
 				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: async ({ workspace, selection, continuation, ...args }, ctx) => {
+			reply: async ({ workspace, selection, continuation, revision, ...args }, ctx) => {
 				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
 				const target = selection ? { ...args, workspace, selection } : undefined;
 				if (target) await checkPair(target, ctx);
@@ -333,7 +458,8 @@ export default defineFacet((host) => {
 						origin = (await replay(tx, { thing, root, bot: args.bot, continuation })).origin;
 					}
 					const parent = await tx.get(rows, { thing, id: root });
-					if (!parent) throw invalid("args", "Unknown message");
+					if (!parent || (args.bot && !selection && !continuation && stale(parent, revision)))
+						throw invalid("args", "Unknown message");
 					const retry = query(Replies).where((r) =>
 						and(eq(r.person, person), eq(r.request, request), eq(r.thing, thing)),
 					);
@@ -345,8 +471,9 @@ export default defineFacet((host) => {
 							previous.origin?.reply !== origin?.reply ||
 							previous.origin?.question !== origin?.question ||
 							previous.root !== root ||
-							previous.text !== args.text ||
-							!sameMentions(previous.mentions, args.mentions)
+							(previous.mutation
+								? previous.mutation.digest !== digest(args)
+								: previous.text !== args.text || !sameMentions(previous.mentions, args.mentions))
 						)
 							throw invalid("args", "Request already used");
 						return previous.id;
@@ -368,7 +495,7 @@ export default defineFacet((host) => {
 				}, ctx),
 			posts: self.queries(
 				rows,
-				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions"] },
+				{ map: post, reads: ["id", "person", "name", "text", "at", "replies", "mentions", "mutation"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => newest(thing) },
 			),
 			append: (args, ctx) =>
@@ -379,7 +506,11 @@ export default defineFacet((host) => {
 					);
 					const previous = (await tx.page(rows, retry, 1)).items[0];
 					if (previous) {
-						if (previous.text !== args.text || !sameMentions(previous.mentions, args.mentions))
+						if (
+							previous.mutation
+								? previous.mutation.digest !== digest(args)
+								: previous.text !== args.text || !sameMentions(previous.mentions, args.mentions)
+						)
 							throw invalid("args", "Request already used");
 						return previous.id;
 					}
@@ -396,6 +527,7 @@ export default defineFacet((host) => {
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
 					pins.clear(tx, thing);
+					tx.deleteWhere(edits, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.cursors, (r) => eq(r.thing, thing));
@@ -432,6 +564,12 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
+				edit: (args, ctx) => history.edit({ ...args, ...reader() }, ctx),
+				patches: (args, ctx) => {
+					access.check();
+					return history.patches({ ...args, thing }, ctx);
+				},
+				edits: () => access.page(self.liveQuery(history.edits.inChannel, { thing }, { first: pageSize })),
 				cursor: () => (me ? access.page(self.liveQuery(history.cursors.mine, me, { first: 1 })) : constant([])),
 				following: () =>
 					me ? access.page(self.list("following", [[history.following.mine, me]]).value) : constant([]),

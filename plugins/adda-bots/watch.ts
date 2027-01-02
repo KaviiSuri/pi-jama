@@ -10,7 +10,7 @@ export const cursor = { generation: str(), after: int() };
 export const Cursor = obj(cursor);
 export type Cursor = Static<typeof Cursor>;
 export const Watch = bridge.remote("watch", {
-	version: 1,
+	version: 2,
 	params: location,
 	hostAddress: () => Server(),
 	admission: obj({}),

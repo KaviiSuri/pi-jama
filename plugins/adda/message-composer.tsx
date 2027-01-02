@@ -4,6 +4,7 @@ import { ErrorLine, useAction, useMe, useRegistry } from "@earendil-works/pi-roa
 import { Fragment, useContext, useRef, useState } from "react";
 import { AskBot, type AskProps } from "./ask.ts";
 import type { Post, Reply } from "./contract.ts";
+import { useEditVersion } from "./edit-view.tsx";
 import { type Draft, limit, type Mention } from "./mention.ts";
 import { MentionButton, MentionScope, type PersonChip, PersonPicker } from "./mention-picker.tsx";
 import s from "./message-composer.module.css";
@@ -60,8 +61,10 @@ export function MessageComposer({
 	const scope = useContext(MentionScope);
 	const Picker = useRegistry(AskBot);
 	const me = useMe();
-	const [asking, setAsking] = useState(false);
-	const canAsk = scope && (!scope.peer || replies) && Picker && me?.kind === "person" && me.owner;
+	const version = useEditVersion();
+	const [asking, setAsking] = useState<number>();
+	const canAsk =
+		scope && (!root || roots.length > 0) && (!scope.peer || replies) && Picker && me?.kind === "person" && me.owner;
 	const submit = useAction();
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
@@ -120,7 +123,7 @@ export function MessageComposer({
 											hierarchy="tertiary"
 											aria-label="Ask a bot"
 											title="Ask a bot"
-											onClick={() => setAsking(true)}
+											onClick={() => setAsking(version)}
 										>
 											@
 										</IconButton>
@@ -136,20 +139,20 @@ export function MessageComposer({
 						<PersonPicker
 							prefix={prefix}
 							workspace={scope.channel}
-							ask={canAsk ? () => setAsking(true) : undefined}
+							ask={canAsk ? () => setAsking(version) : undefined}
 						/>
 					)}
 					<ErrorLine text={submit.error} />
 				</Composer.Panel>
 			</Composer.Root>
-			{canAsk && asking && (
+			{canAsk && asking === version && (
 				<Picker
 					{...scope}
 					roots={roots}
 					replies={replies}
-					close={() => setAsking(false)}
+					close={() => setAsking(undefined)}
 					answered={(post) => {
-						setAsking(false);
+						setAsking(undefined);
 						answered(post);
 					}}
 				/>
@@ -172,15 +175,17 @@ export function ContinueBot({
 	const scope = useContext(MentionScope),
 		Picker = useRegistry(AskBot),
 		me = useMe();
-	const [kind, set] = useState<"follow" | "handoff">();
+	const version = useEditVersion();
+	const [request, set] = useState<{ version: number; kind: "follow" | "handoff" }>();
+	const kind = request?.version === version ? request.kind : undefined;
 	if (!scope || scope.peer || !Picker || me?.kind !== "person" || !me.owner) return null;
 	return (
 		<>
-			<button type="button" onClick={() => set("follow")}>
+			<button type="button" onClick={() => set({ version, kind: "follow" })}>
 				Follow up
 			</button>
 			{!source.origin?.handedOff && (
-				<button type="button" onClick={() => set("handoff")}>
+				<button type="button" onClick={() => set({ version, kind: "handoff" })}>
 					Hand off
 				</button>
 			)}
@@ -189,7 +194,14 @@ export function ContinueBot({
 					{...scope}
 					roots={[root]}
 					replies={replies}
-					continuation={{ kind, reply: source.id, name: source.name, text: source.text, original: root.text }}
+					continuation={{
+						kind,
+						reply: source.id,
+						name: source.name,
+						text: source.text,
+						original: root.text,
+						revision: root.revision ?? 0,
+					}}
 					close={() => set(undefined)}
 					answered={() => {
 						set(undefined);

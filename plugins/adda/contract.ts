@@ -17,6 +17,7 @@ import {
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { Origin } from "./continuation.ts";
+import { Edit, modified, Patch } from "./edit.ts";
 import { Mentions } from "./mention.ts";
 import { Changed, SetReaction, Summary, targets } from "./reaction.ts";
 import { Cursor, Follow, Notice, Root, Seen } from "./unread.ts";
@@ -37,8 +38,8 @@ export const messages = adda.messages({
 export const Space = adda.workspace("space", { leaf: false, make: { atLeast: editor }, input: obj({}) });
 export const Channel = adda.workspace("channel", { leaf: true, make: { atLeast: editor }, input: obj({}) });
 export const fields = { id: int(), person: PersonId, name: str(), text: str({ min: 1, max: 4000 }), at: EpochMs };
-export const Post = obj({ ...fields, mentions: opt(Mentions), replies: int() });
-const replyFields = { ...fields, mentions: opt(Mentions), root: int(), position: int() };
+export const Post = obj({ ...fields, ...modified, mentions: opt(Mentions), replies: int() });
+const replyFields = { ...fields, ...modified, mentions: opt(Mentions), root: int(), position: int() };
 const { person: _person, ...botReply } = replyFields;
 export const Reply = union([obj(replyFields), obj({ ...botReply, bot: lit(true), origin: opt(Origin) })]);
 export type Reply = Static<typeof Reply>;
@@ -46,7 +47,7 @@ export type Post = Static<typeof Post>;
 export const request = str({ min: 1, max: 100 });
 export const pageSize = 50;
 export const Log = adda.thing("messages", {
-	version: 1,
+	version: 2,
 	state: {
 		cursor: arr(Cursor),
 		following: whileFollowed(arr(Root)),
@@ -54,8 +55,11 @@ export const Log = adda.thing("messages", {
 		latest: arr(Post),
 		recent: arr(Reply),
 		reactionChange: arr(Changed),
+		edits: whileFollowed(arr(Changed)),
 	},
 	methods: {
+		edit: method(Edit),
+		patches: method(obj({ targets }), arr(Patch)),
 		follow: method(Follow),
 		seen: method(obj({ items: Seen })),
 		react: method(SetReaction),
@@ -79,10 +83,16 @@ export const Log = adda.thing("messages", {
 				"recent",
 				"thread",
 				"reactionChange",
+				"edits",
+				"patches",
 				"reactions",
 			],
 			atLeast: viewer,
 		},
-		write: { label: messages.message("send"), gives: ["read", "send", "reply", "react"], atLeast: participant },
+		write: {
+			label: messages.message("send"),
+			gives: ["read", "send", "reply", "react", "edit"],
+			atLeast: participant,
+		},
 	},
 });

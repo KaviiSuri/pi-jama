@@ -54,6 +54,10 @@ In a live channel thread, use **Follow up** on a bot reply to resume that bot or
 
 Continuity comes from replaying checked public messages, not reopening an agent. Native bot children can be edited after a turn and may contain private probes, failed runs or unpublished answers. A fresh restricted worker can prove empty history. It costs a new session per turn and remembers only the published context in the preview, even across restarts. Display tags only narrow choices. The server checks the actual source and destination workspaces, the channel log, thread, content and handoff ancestry, including at publication. No model output triggers the next step.
 
+## When a message changes
+
+An edit can close an open review without clearing your draft. Reopen the review to invite again. Adda checks each reviewed message revision before sending and before publishing, even if someone changes the text back. It won’t publish a late answer or reuse a saved answer against changed context. It can’t recall a request already sent to a provider.
+
 ## Watch for a bot
 
 Choose **Follow up → @bot → Watch thread**. This saves the current reply position for just this owner, bot and channel thread. Close the dialog without inviting. Nothing reaches a bot or provider. Unlike the human Follow button, this marker creates no notifications or background subscription.

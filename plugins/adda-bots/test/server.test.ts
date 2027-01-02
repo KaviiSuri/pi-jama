@@ -429,6 +429,10 @@ ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(cl
 			);
 		}
 		assert.deepEqual(await children(), before);
+		// Even an identical replacement is no longer the DM selection reviewed above.
+		await log.edit!({ kind: "reply", id: sameText, revision: 0, text: item.text }, c);
+		await assert.rejects(access.invoke(otherTicket, c));
+		assert.equal((await requests()).length, 6);
 		const expired = await access.grant(scope, c);
 		const racing = await access.grant(scope, c);
 		const revoked = await access.grant(scope, c);
@@ -623,6 +627,11 @@ ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(cl
 		const rows = await log.thread!({ root, before: 100 }, c);
 		assert.equal(rows.length, 7);
 		assert.ok(rows.some((r) => "bot" in r && r.origin?.kind === "handoff"));
+		const reviewed = await access.grant({ ...scope, continuation }, c);
+		await log.edit!({ kind: "reply", id, revision: 0, text: "WATCH_QUESTION" }, c);
+		await assert.rejects(access.invoke(reviewed, c));
+		await assert.rejects(access.grant({ ...scope, continuation }, c));
+		assert.equal((await requests()).length, 12);
 	}, context);
 	// Exercise posting recovery with an actual provider result, not a synthetic receipt.
 	const failed = await (await server.client(me, context)).root(async (c) => {
@@ -716,5 +725,36 @@ ${original.replaceAll("Date.now()", `(Date.now()+(existsSync(${JSON.stringify(cl
 			[next],
 		);
 		assert.equal((await requests()).length, count + 1);
+
+		// Change a reviewed post between dispatch and the real provider's answer.
+		const post = await log.send!({ request: "race-edit", text: "REVIEWED" }, c);
+		const scope = { channel, thing, root: post, name: "Echo" };
+		const ticket = await access.grant(scope, c);
+		const target = { kind: "post" as const, id: post };
+		const current = async () => (await log.older!({ before: post + 1 }, c)).at(-1)!.revision!;
+		await writeFile(gate, "");
+		const pending = assert.rejects(access.invoke(ticket, c));
+		try {
+			const end = Date.now() + 4500;
+			while ((await requests()).length < count + 2 && Date.now() < end) await wait(15);
+			assert.equal((await requests()).length, count + 2);
+			await log.edit!({ ...target, revision: 0, text: "NOT REVIEWED" }, c);
+			await log.edit!({ ...target, revision: await current(), text: "REVIEWED" }, c);
+		} finally {
+			await rm(gate);
+		}
+		await pending;
+		await assert.rejects(access.grant(scope, c));
+		const fresh = await access.grant({ ...scope, revision: await current() }, c);
+		assert.equal(await access.status(fresh, c), "ready");
+		await writeFile(fault, "before");
+		await assert.rejects(access.invoke(fresh, c));
+		assert.equal(await access.status(fresh, c), "post");
+		await log.edit!({ ...target, revision: await current() }, c);
+		await assert.rejects(access.retryPost(fresh, c));
+		const deleted = { ...scope, revision: await current() };
+		await assert.rejects(access.grant(deleted, c));
+		assert.equal((await requests()).length, count + 3);
+		assert.deepEqual(await log.thread!({ root: post, before: 1000 }, c), []);
 	}, context);
 });

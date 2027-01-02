@@ -56,7 +56,9 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 	};
 	await run(ann, async (c) => {
 		const pairLog = await c.get(Log.contract, { workspace: pair, thing: await locate(c, pair) });
-		await withTicks(pairLog, "write")!.send({ text: "PAIR ONLY", request: "first" }, c);
+		const pairWriter = withTicks(pairLog, "write")!;
+		await pairWriter.send({ text: "Private", request: "first" }, c);
+		await pairWriter.edit({ kind: "post", id: 1, revision: 0, text: "PAIR ONLY" }, c);
 	});
 	const [workspace, reverse, third] = await Promise.all([
 		choose(ann, [bob, pat]),
@@ -80,7 +82,8 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 	await run(ann, async (c) => {
 		const held = withTicks(await log(c), "write")!;
 		assert.deepEqual(await held.older({ before: 9 }, c), []);
-		await held.send(post, c);
+		await held.send({ ...post, text: "Private" }, c);
+		await held.edit({ kind: "post", id: 1, revision: 0, text }, c);
 		await held.reply({ root: 1, text: "Group reply", request: "reply" }, c);
 		await assert.rejects(c.get(Typing, { workspace, root: 0 }));
 		await assert.rejects(c.get(Pins, { workspace }));
@@ -102,6 +105,8 @@ it("one private group per exact set, isolated from pairs and never re-granted", 
 		assert.deepEqual(await until(held.latest, () => true, c), []);
 		await assert.rejects(held.thread({ root: 1, before: 9 }, c));
 		await assert.rejects(held.send(post, c));
+		await assert.rejects(held.edit({ kind: "post", id: 1, revision: 1 }, c));
+		await assert.rejects(held.patches({ targets: [{ kind: "post", id: 1 }] }, c));
 		await assert.rejects(c.get(Find, { workspace }));
 		const own = withTicks(
 			await c.get(Log.contract, { workspace: different, thing: await locate(c, different) }),

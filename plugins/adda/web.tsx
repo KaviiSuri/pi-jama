@@ -33,6 +33,7 @@ import { ConversationPanel, ThreadAction } from "./contract.web.ts";
 import { ConversationPicker } from "./conversation-panel.tsx";
 import { DM } from "./dm.ts";
 import { DocumentLinks } from "./document-view.tsx";
+import { EditAction, Edits, useCurrent } from "./edit-view.tsx";
 import { GroupDM } from "./group.ts";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
@@ -146,6 +147,7 @@ function Room({
 		"latest",
 		"recent",
 		"reactionChange",
+		"edits",
 		"following",
 		"cursor",
 		"unread",
@@ -154,7 +156,10 @@ function Room({
 	const [sharing, share] = useState(false);
 	const canShare = !compact && !direct && place.kind === "ready" && place.held.can.share;
 	return (
-		<PinScope workspace={!direct && log.kind === "ready" && log.held.can.read ? workspace : undefined}>
+		<PinScope
+			revision={log.kind === "ready" ? (log.held.data.edits?.at(-1)?.version ?? 0) : 0}
+			workspace={!direct && log.kind === "ready" && log.held.can.read ? workspace : undefined}
+		>
 			<header>
 				<IconButton
 					hierarchy="tertiary"
@@ -176,7 +181,11 @@ function Room({
 				)}
 			</header>
 			{sharing && canShare && <ManageDialog workspace={workspace} onClose={() => share(false)} />}
-			{log.kind === "ready" && log.held.can.read && log.held.data.latest && log.held.data.recent ? (
+			{log.kind === "ready" &&
+			log.held.can.read &&
+			log.held.data.latest &&
+			log.held.data.recent &&
+			log.held.data.edits ? (
 				<MentionScope.Provider
 					value={
 						place.kind === "ready" &&
@@ -202,18 +211,26 @@ function Room({
 								seen: log.held.can.read.seen,
 							}}
 						>
-							<Destination
-								workspace={workspace}
-								address={address}
-								live={live}
-								latest={log.held.data.latest}
-								recent={log.held.data.recent}
-								thread={log.held.can.read.thread}
-								reply={log.held.can.write?.reply}
-								name={`${direct ? "@" : "#"}${name}`}
-								older={log.held.can.read.older}
-								send={log.held.can.write?.send}
-							/>
+							<Edits.Provider
+								value={{
+									changes: log.held.data.edits,
+									read: log.held.can.read.patches,
+									write: address ? undefined : log.held.can.write?.edit,
+								}}
+							>
+								<Destination
+									workspace={workspace}
+									address={address}
+									live={live}
+									latest={log.held.data.latest}
+									recent={log.held.data.recent}
+									thread={log.held.can.read.thread}
+									reply={log.held.can.write?.reply}
+									name={`${direct ? "@" : "#"}${name}`}
+									older={log.held.can.read.older}
+									send={log.held.can.write?.send}
+								/>
+							</Edits.Provider>
 						</Reading.Provider>
 					</ReactionSource.Provider>
 				</MentionScope.Provider>
@@ -280,7 +297,8 @@ function Timeline({
 	const trigger = useRef<HTMLButtonElement>(null);
 	const feed = useRef<HTMLDivElement>(null);
 	const bottom = useRef(true);
-	const [posts, setPosts] = useState(latest);
+	const [loaded, setPosts] = useState(latest);
+	const { rows: posts, problem } = useCurrent("post", loaded);
 	const anchor = useRef<{ node: Element; top: number } | null>(null);
 	useLayoutEffect(() => {
 		setPosts((current) => advance(current, latest, recent));
@@ -340,7 +358,10 @@ function Timeline({
 			select(post);
 		}
 	}, [posts]);
-	const root = selected && (posts.find((p) => p.id === selected.id) ?? selected);
+	// A long reconnect can replace the timeline while its thread remains open.
+	const detached = selected && !posts.some((p) => p.id === selected.id);
+	const fallback = useCurrent("post", detached ? [selected] : []);
+	const root = selected && (posts.find((p) => p.id === selected.id) ?? fallback.rows[0]);
 	function toggle(button?: HTMLButtonElement, post?: Post) {
 		const target = button ?? trigger.current;
 		if (target) anchor.current = { node: target, top: target.getBoundingClientRect().top };
@@ -399,6 +420,8 @@ function Timeline({
 					<ErrorLine text={refresh.error} />
 					<ErrorLine text={load.error} />
 					{!first && <div className={s.empty}>Start the conversation in {name}.</div>}
+					{problem}
+					{fallback.problem}
 					<ReactionFeed items={posts}>
 						{posts.map((p, i) => (
 							<Fragment key={p.id}>
@@ -419,7 +442,7 @@ function Timeline({
 											{notices.some((n) => n.root === p.id && n.reply > 0) ? " · Unread" : ""}
 										</button>
 									)}
-									<PinAction root={p.id} />
+									{!p.deleted && <PinAction root={p.id} />}
 								</Message>
 							</Fragment>
 						))}
@@ -427,7 +450,7 @@ function Timeline({
 				</div>
 				<MessageComposer
 					label={`Message ${name}`}
-					roots={posts}
+					roots={posts.filter((p) => !p.deleted)}
 					answered={(post) => {
 						if (!root) select(post);
 					}}
@@ -481,11 +504,21 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 						</small>
 					</div>
 				)}
+				{p.revision && !p.deleted ? <small> · edited</small> : null}
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>
-				<DocumentLinks text={p.text} />
-				<Reactions message={p}>{children}</Reactions>
+				{p.deleted ? (
+					children
+				) : (
+					<>
+						<DocumentLinks text={p.text} />
+						<Reactions message={p}>
+							{children}
+							<EditAction key={p.revision ?? 0} message={p} />
+						</Reactions>
+					</>
+				)}
 			</div>
 		</article>
 	);
@@ -507,7 +540,8 @@ function Thread({ workspace, name, linked, resume, firstUnread, root, recent, th
 	const Action = useRegistry(ThreadAction);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
-	const [rows, setRows] = useState<readonly Reply[]>(linked ?? []);
+	const [loaded, setRows] = useState<readonly Reply[]>(linked ?? []);
+	const { rows, problem } = useCurrent("reply", loaded);
 	const load = useAction();
 	const [target, setTarget] = useState(linked?.at(-1)?.id ?? firstUnread);
 	const error = useReadVisible(feed, rows, !!target);
@@ -609,6 +643,7 @@ function Thread({ workspace, name, linked, resume, firstUnread, root, recent, th
 				}}
 			>
 				{error}
+				{problem}
 				<ReactionFeed items={[root, ...rows]}>
 					<Message p={root} />
 					<div className={s.day}>
@@ -629,7 +664,9 @@ function Thread({ workspace, name, linked, resume, firstUnread, root, recent, th
 					<ErrorLine text={load.error} />
 					{rows.map((r) => (
 						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id}>
-							{reply && "bot" in r ? <ContinueBot root={root} source={r} replies={rows} answered={end} /> : null}
+							{reply && !root.deleted && "bot" in r ? (
+								<ContinueBot root={root} source={r} replies={rows} answered={end} />
+							) : null}
 						</Message>
 					))}
 				</ReactionFeed>
@@ -637,7 +674,7 @@ function Thread({ workspace, name, linked, resume, firstUnread, root, recent, th
 			<MessageComposer
 				root={root.id}
 				label="Reply in thread"
-				roots={[root]}
+				roots={root.deleted ? [] : [root]}
 				replies={rows}
 				answered={end}
 				send={reply ? (args, ctx) => reply({ ...args, root: root.id }, ctx) : undefined}

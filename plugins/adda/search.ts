@@ -23,9 +23,10 @@ export type Hit = Static<typeof Hit>;
 const Results = obj({ ...cursor, hits: arr(Hit) });
 export type Results = Static<typeof Results>;
 export const Find = adda.remote("find", {
-	version: 1,
+	version: 2,
 	params: { workspace: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({ thing: ThingId }),
+	state: { revision: int() },
 	methods: { search: method(obj({ ...cursor, text: str({ min: 1, max: 100 }) }), Results) },
 });
