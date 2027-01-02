@@ -10,9 +10,10 @@ import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/serv
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { type BoardId, BoardKind } from "../../board/contract.ts";
+import { shownIn } from "../../board/shared/cards.ts";
 import { setupCopy } from "../../board/test/script.ts";
 import { SessionTasks } from "../contract.ts";
-import { taskStart } from "../facts.ts";
+import { columnOf, subtaskColumnOf, taskStart } from "../facts.ts";
 
 it("races claims, fences stale evidence even after a round trip, and accepts independent results in either order", async () => {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "claims-")));
@@ -42,7 +43,7 @@ it("races claims, fences stale evidence even after a round trip, and accepts ind
 		const person = await server.client(await owner(server, context), context);
 		await person.root(async (ctx) => {
 			const agents = await Promise.all(sessions.map((session) => ctx.get(SessionTasks, { session })));
-			const { task } = await agents[0]!.save({ name: "Queue", separate: true }, ctx);
+			const { task } = await agents[0]!.save({ name: "Queue", separate: true, shaped: true }, ctx);
 			await agents[0]!.add(
 				{
 					task,
@@ -73,8 +74,16 @@ it("races claims, fences stale evidence even after a round trip, and accepts ind
 			const card = item.id;
 			const now = { cards, desks: [], runs: [], orchestrator: await until(board.orchestrator, () => true, ctx) };
 			assert.equal(taskStart(now), "reserved");
-			assert.equal((await first.list({}, ctx)).tasks[0]?.started, false);
+			const listed = async () => (await first.list({ closed: true }, ctx)).tasks[0]!;
+			const tracked = { shaped: true, closed: false, comments: [], labels: [], after: [], told: false };
+			const { statuses } = await until(board.info, () => true, ctx);
+			assert.equal((await listed()).started, false);
+			assert.equal((await listed()).column, "running");
+			assert.equal(columnOf(now, tracked, 1), "needs");
+			assert.equal(shownIn(item, statuses), statuses.find((s) => s.stage === "working")!.id);
+			assert.equal(subtaskColumnOf(item, statuses), "running");
 			const passive = { ...item, assignee: undefined };
+			assert.equal(columnOf({ ...now, cards: [passive] }, tracked, 0), "shaped");
 			assert.equal(taskStart({ ...now, cards: [passive] }), "available");
 			assert.equal(taskStart({ ...now, cards: [{ ...passive, autoStart: true }] }), "reserved");
 			assert.equal(taskStart({ ...now, cards: [{ ...passive, session: sessions[i]! }] }), "started");
@@ -90,21 +99,29 @@ it("races claims, fences stale evidence even after a round trip, and accepts ind
 			await first.claim(b, ctx);
 			assert.equal((await first.read(b, ctx)).active, true);
 			await first.close(b, ctx);
+			assert.equal((await listed()).column, "running");
 			await first.close({ ...a, version: back.version, comment: "Verified" }, ctx);
 			assert.equal((await first.read(a, ctx)).comments[0]!.text, "Verified");
 			assert.equal((await first.read(b, ctx)).closed, true);
+			assert.equal((await listed()).column, "done");
 			await first.add(
 				{
 					task,
 					subtasks: [
 						{ title: "Earlier", body: "New" },
+						{ title: "Third", body: "New" },
 						{ title: "Current", body: "In progress" },
 					],
 				},
 				ctx,
 			);
+			assert.equal((await listed()).column, "running", "partial completion survives between claims");
+			await first.claim({ task, subtask: 5 }, ctx);
 			await first.claim({ task, subtask: 4 }, ctx);
 			await other.claim({ task, subtask: 3, assignee: sessions[i]! }, ctx);
+			const progress = await listed();
+			assert.equal(progress.started, false);
+			assert.equal(progress.subtasks.filter((s) => s.state === "running" && s.assignee === sessions[i]).length, 3);
 			assert.equal((await first.read({ task, subtask: 4 }, ctx)).active, true);
 			assert.equal((await first.read({ task, subtask: 3 }, ctx)).active, true);
 		}, context);

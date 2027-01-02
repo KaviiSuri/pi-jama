@@ -75,7 +75,9 @@ export function subtasksOf(now: BoardNow): Subtask[] {
 		if (card.stage === "review") return "review";
 		if (card.stage === "working") return "running";
 		const mark = markOf(card, byId);
-		return mark === "blocked" ? "waits" : mark === "queued" ? "queued" : "idle";
+		if (mark === "blocked") return "waits";
+		if (card.assignee) return "running";
+		return mark === "queued" ? "queued" : "idle";
 	};
 	return live
 		.sort((a, b) => Number(isAbandoned(a)) - Number(isAbandoned(b)) || a.number - b.number)
@@ -160,6 +162,10 @@ export function taskStart(now: BoardNow): "available" | "reserved" | "started" {
 }
 export const isStarted = (now: BoardNow) => taskStart(now) === "started";
 
+/** Workflow progress is independent of a managed start and outlasts an agent turn. */
+export const hasProgress = (now: BoardNow) =>
+	now.cards.some((c) => !c.archived && !isAbandoned(c) && (c.assignee || isDone(c)));
+
 /** The chat a task grew from. */
 export const chatOf = (now: BoardNow): string | null => now.desks.find((desk) => desk.card === LEAD)?.seat ?? null;
 
@@ -183,7 +189,7 @@ export function chatColumnOf(mark: "failed" | "working" | "unread" | "idle", ask
 export function columnOf(now: BoardNow, tracked: Tracked, asks: number): Column {
 	if (asks > 0) return "needs";
 	if (isFinished(now, tracked)) return "done";
-	if (isStarted(now)) return "running";
+	if (isStarted(now) || hasProgress(now)) return "running";
 	return tracked.shaped || tracked.told ? "shaped" : "backlog";
 }
 
