@@ -1,4 +1,5 @@
 import {
+	type AdmitSelf,
 	allow,
 	arr,
 	bool,
@@ -20,7 +21,6 @@ import {
 	queries,
 	query,
 	RolePlaces,
-	type Self,
 	str,
 	until,
 	type Watchable,
@@ -221,7 +221,7 @@ async function open(person: PersonId, peer: PersonId, scope: WorkspaceId, c: Ctx
 
 // Native Private still admits inherited admins. An Adda DM also requires membership
 // of its immutable pair. Missing metadata never falls through to a public room.
-export function logAccess(self: Self<PiRoamPrincipal>, workspace: WorkspaceId, caller: Caller) {
+export function logAccess(self: AdmitSelf, workspace: WorkspaceId, caller: Caller) {
 	const kind = self.get(WorkspaceKindOf, { workspace }).kind;
 	const pair = self.get(Pair, { workspace }).members;
 	const allowed = self.derive(
@@ -231,6 +231,7 @@ export function logAccess(self: Self<PiRoamPrincipal>, workspace: WorkspaceId, c
 			(type === DM.name && caller.kind === "person" && rows.some((r) => r.ready && r.person === caller.person)),
 	);
 	return {
+		allowed,
 		page: <T extends JsonValue>(rows: Watchable<{ rows: readonly T[] }>) =>
 			self.derive([allowed, rows], ([ok, page]) => (ok ? page.rows.toReversed() : [])),
 		check: () => {
