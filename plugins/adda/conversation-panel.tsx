@@ -41,7 +41,12 @@ function Picker({ room }: Props) {
 	return (
 		<section className={`${s.app} ${panel.panel}`} aria-label="Adda conversations">
 			{current ? (
-				<main>{room(current, back)}</main>
+				<main>
+					{room(current, back)}
+					<footer className={panel.destination} title={current.label}>
+						{current.direct ? "Direct message to" : "Shared with"} <strong>{current.label}</strong>
+					</footer>
+				</main>
 			) : (
 				<div className={panel.list}>
 					{selected && <NotAvailable />}

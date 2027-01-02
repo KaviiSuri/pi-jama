@@ -71,7 +71,8 @@ it("a Coding session and a shared Adda log have separate transcripts and access"
 	});
 	server = await server.restart(context);
 	await run(peer, async (c) => {
-		const held = withTicks(await log(c), "read")!;
+		const ref = await log(c);
+		const held = withTicks(ref, "read")!;
 		const rows = await held.thread({ root: 1, before: 10 }, c);
 		assert.deepEqual(
 			rows.map((r) => r.text),
@@ -83,6 +84,20 @@ it("a Coding session and a shared Adda log have separate transcripts and access"
 			["Shared plan"],
 		);
 		await assert.rejects(conversation(c));
+		const writer = withTicks(ref, "write")!;
+		await run(host, async (h) =>
+			(await h.get(Workspace, { workspace })).unsetRole!({ party: { kind: "person", person: peer.person } }, h),
+		);
+		await until(ref.state, (s) => s.kind === "failed" || s.kind === "ended", within("revoked", c));
+		await assert.rejects(async () => writer.reply({ root: 1, text: "Too late", request: "late" }, c));
+		await assert.rejects(log(c));
+	});
+	await run(host, async (c) => {
+		const rows = await withTicks(await log(c), "read")!.thread({ root: 1, before: 10 }, c);
+		assert.deepEqual(
+			rows.map((r) => r.text),
+			[answer],
+		);
 	});
 	await run(outsider, async (c) => assert.rejects(log(c)));
 });
