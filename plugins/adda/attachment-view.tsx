@@ -63,14 +63,14 @@ export function useAttachment(pending: boolean, reset: () => void) {
 			const [next] = files;
 			if (pending || !next) return;
 			if (files.length !== 1 || !next.size || next.size > attachmentLimit)
-				select(undefined, "Choose one file between 1 byte and 1 MiB.");
+				select(undefined, "Choose one file between 1 byte and 512 KiB.");
 			else select(next);
 		},
 		control: (
 			<Composer.Attach
 				multiple={false}
 				aria-label="Attach file"
-				title="Attach one file (up to 1 MiB)"
+				title="Attach one file (up to 512 KiB)"
 				hierarchy="tertiary"
 			>
 				<UploadFileIcon />

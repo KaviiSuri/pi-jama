@@ -1,6 +1,6 @@
 import { bytes, int, obj, type Static, str } from "@earendil-works/pi-roam/v1";
 
-export const attachmentLimit = 1024 * 1024;
+export const attachmentLimit = 512 * 1024;
 export const Contents = bytes({ min: 1, max: attachmentLimit });
 export const Upload = obj({ name: str({ min: 1, max: 1024 }), data: Contents });
 export type Upload = Static<typeof Upload>;

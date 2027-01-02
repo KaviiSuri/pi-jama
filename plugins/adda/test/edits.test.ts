@@ -31,11 +31,15 @@ it(
 		await cp(join(import.meta.dirname, ".."), addon, { recursive: true });
 		const file = join(addon, "server.ts");
 		const current = await readFile(file, "utf8");
-		const legacy = current
-			.replace(/const Rows = evolveTable\(RowsV3,.*;/, "const Rows = RowsV3;")
-			.replace(/const Replies = evolveTable\(RepliesV4,.*;/, "const Replies = RepliesV4;")
-			.replaceAll(/,\s*"mutation"/g, ",")
-			.replaceAll(/,\s*,/g, ",");
+		const beforeFiles = current
+			.replace(/const Rows = evolveTable\(RowsV4,.*;/, "const Rows = RowsV4;")
+			.replace(/const Replies = evolveTable\(RepliesV5,.*;/, "const Replies = RepliesV5;")
+			.replaceAll(/,\s*"file"/g, "");
+		assert.ok(beforeFiles.includes("const Rows = RowsV4;") && beforeFiles.includes("const Replies = RepliesV5;"));
+		const legacy = beforeFiles
+			.replace("const Rows = RowsV4;", "const Rows = RowsV3;")
+			.replace("const Replies = RepliesV5;", "const Replies = RepliesV4;")
+			.replaceAll(/,\s*"mutation"/g, "");
 		assert.ok(legacy.includes("const Rows = RowsV3;") && legacy.includes("const Replies = RepliesV4;"));
 		await writeFile(file, legacy);
 		let server = await testServer({ plugins: [dir] }, ctx);
@@ -77,7 +81,7 @@ it(
 				c,
 			);
 		}, ctx);
-		await writeFile(file, current);
+		await writeFile(file, beforeFiles);
 		server = await server.restart(ctx);
 		const target = { kind: "post" as const, id: 1, revision: 0 };
 		await (await server.client(viewer, ctx)).root(
@@ -154,11 +158,16 @@ it(
 			await assert.rejects(pins.set!({ root: 1, active: true }, c));
 			assert.deepEqual((await find.search({ ...firstPage, text: "deleted" }, c)).hits, []);
 		}, ctx);
+		// Pre-attachment edit digests must still accept identical text-only retries.
+		await writeFile(file, current);
 		server = await server.restart(ctx);
 		await (await server.client(peer, ctx)).root(async (c) => {
 			const log = withTicks(await c.get(Log.contract, scope), "write")!;
 			assert.equal(await log.send(original, c), 1);
 			assert.equal(await log.reply(response, c), 1);
+			const upload = { name: "late.txt", data: Uint8Array.of(1) };
+			await assert.rejects(log.send({ ...original, upload }, c));
+			await assert.rejects(log.reply({ ...response, upload }, c));
 			const root = (await log.older({ before: 2 }, c))[0]!;
 			assert.equal(root.deleted, true);
 			assert.equal(root.replies, 2);
