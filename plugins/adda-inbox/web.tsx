@@ -10,9 +10,10 @@ import {
 	useRegistry,
 	useThing,
 	useThings,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { app, Channel, Log } from "../adda/contract.ts";
-import { Direct } from "../adda/dm.ts";
+import { Direct, DM } from "../adda/dm.ts";
 import { messageRoute } from "../adda/message-route.ts";
 import { Address, type Notice } from "../adda/unread.ts";
 import { QuietSections } from "../inbox/quiet.ts";
@@ -37,31 +38,34 @@ function Rooms({ person }: { person: string }) {
 		<>
 			{places.kind === "ready" &&
 				places.held.data.list.rows.map(({ workspace, name }) => (
-					<Room key={workspace} person={person} workspace={workspace} label={`#${name}`} />
+					<Room key={workspace} person={person} workspace={workspace} expected={Channel.name} label={`#${name}`} />
 				))}
 			{direct.kind === "ready" &&
 				direct.held.data.rooms.map(({ workspace, name }) => (
-					<Room key={workspace} person={person} workspace={workspace} label={`DM · ${name}`} />
+					<Room key={workspace} person={person} workspace={workspace} expected={DM.name} label={`DM · ${name}`} />
 				))}
 		</>
 	);
 }
 type Props = { person: string; workspace: WorkspaceId; label: string };
-function Room(props: Props) {
+function Room({ expected, ...props }: Props & { expected: typeof Channel.name | typeof DM.name }) {
+	const place = useWorkspace(props.workspace, ["info"]);
+	if (place.kind !== "ready" || place.held.data.info.kind !== expected) return null;
+	return <Pending {...props} />;
+}
+function Pending(props: Props) {
 	const { workspace } = props;
 	const list = useThings(workspace, { kind: Log, from: "here" });
 	const row = list.kind === "ready" ? list.rows.find((r) => r.fixed) : undefined;
 	const log = useThing(Log, workspace, row && idOf(Log, row), ["unread"]);
-	const notices = row && log.kind === "ready" && log.held.can.read && log.held.data.unread;
-	return notices && notices.length ? <Section {...props} notices={notices} /> : null;
+	if (!row || log.kind !== "ready" || !log.held.can.read) return null;
+	const { unread: notices } = log.held.data;
+	return notices?.length ? <Section {...props} notices={notices} /> : null;
 }
 function Section({ workspace, person, label, notices }: Props & { notices: readonly Notice[] }) {
 	const links = useLinks();
 	const [later, save] = usePageSlot(Later, `${person}:${workspace}`);
-	const { rows, partial } = threads(notices);
-	const [deferred, active] = [[], []] as [Thread[], Thread[]];
-	for (const row of rows)
-		(later.some((a) => a.root === row.root && a.reply >= row.last) ? deferred : active).push(row);
+	const { rows, partial, deferred, active } = threads(notices, later);
 	function render(thread: Thread, restore: boolean) {
 		const { root, first, last } = thread;
 		const target = { kind: "workspace" as const, workspace };
@@ -80,6 +84,7 @@ function Section({ workspace, person, label, notices }: Props & { notices: reado
 					<span>{reason(thread)}</span>
 				</a>
 				<Button
+					aria-label={`${restore ? "Restore" : "Later"} · ${label} · Thread ${root}`}
 					hierarchy="tertiary"
 					density="compact"
 					onClick={() => {
