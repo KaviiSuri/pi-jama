@@ -161,13 +161,18 @@ const starting = new Map<WorkspaceId, Promise<void>>();
  * Include creating the chat in the critical section. The adoption lock alone
  * protects the assignment but leaves a competing caller's empty chat behind.
  */
-export async function begin(task: WorkspaceId, told: Told, root: Root) {
+export function begin(task: WorkspaceId, told: Told, root: Root) {
+	return withStart(task, () => beginOnce(task, told, root));
+}
+
+/** Serialize only creation and assignment, never the work itself. */
+export async function withStart<T>(task: WorkspaceId, fn: () => Promise<T>) {
 	const previous = starting.get(task);
 	const turn = Promise.withResolvers<void>();
 	starting.set(task, turn.promise);
 	try {
 		await previous;
-		return await beginOnce(task, told, root);
+		return await fn();
 	} finally {
 		turn.resolve();
 		if (starting.get(task) === turn.promise) starting.delete(task);

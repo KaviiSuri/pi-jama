@@ -3,7 +3,9 @@ import {
 	bool,
 	int,
 	method,
+	nullable,
 	obj,
+	PersonId,
 	Server,
 	SessionId,
 	type Static,
@@ -16,6 +18,22 @@ import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { startOption, startWith } from "../../lib/option.ts";
 import { messages } from "./messages.ts";
 import { chatWorktreePlugin } from "./plugin.ts";
+
+/** Create an ordinary project chat, never a child of the ticket. */
+export const CodingChat = chatWorktreePlugin.local("coding-chat", {
+	version: 1,
+	params: {},
+	members: { spawn: method(obj({ project: WorkspaceId, person: PersonId, name: str(), shared: bool() }), SessionId) },
+});
+
+/** An omitted location on native spawn requests a fresh checkout of the caller's repository. */
+export const HelperTree = chatWorktreePlugin.remote("helper-tree", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: { make: method(obj({ name: str({ min: 1, max: 200 }), key: str({ min: 1, max: 100 }) }), nullable(str())) },
+});
 
 export const InWorktree = startOption(chatWorktreePlugin);
 export const WithWorktree = startWith(chatWorktreePlugin);

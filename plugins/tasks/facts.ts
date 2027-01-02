@@ -9,7 +9,16 @@ import {
 	SHAPED,
 	type Status,
 } from "../board/contract.ts";
-import { checklistItem, isAbandoned, isDone, LEAD, markOf, needsPeople, shownIn } from "../board/shared/cards.ts";
+import {
+	checklistItem,
+	isAbandoned,
+	isDone,
+	LEAD,
+	markOf,
+	needsPeople,
+	reservedBy,
+	shownIn,
+} from "../board/shared/cards.ts";
 import type { Comment, Tracked } from "./contract.ts";
 
 export type State =
@@ -78,7 +87,7 @@ export function subtasksOf(now: BoardNow): Subtask[] {
 				return other === undefined || isDone(other) ? [] : [other.title];
 			}),
 			yours: needsPeople(card),
-			session: card.session ?? desks.get(card.id)?.seat ?? null,
+			session: card.session ?? card.assignee ?? desks.get(card.id)?.seat ?? null,
 			desk: desks.get(card.id),
 		}));
 }
@@ -114,7 +123,11 @@ export function countsOf(subtasks: readonly Subtask[]): Counts {
 
 /** Checklist items are part of the solo worker's assignment, not available for a second claim. */
 export const checklistOwner = (now: BoardNow) =>
-	now.orchestrator.session === null ? now.desks.find((d) => d.card === LEAD && d.begun)?.seat : undefined;
+	reservedBy(
+		now.desks.find((d) => d.card === LEAD),
+		now.orchestrator.session,
+		now.cards,
+	);
 
 /** Whether nothing of a task is left to do. */
 export const isOver = (counts: Counts): boolean => counts.all > 0 && counts.done === counts.all;

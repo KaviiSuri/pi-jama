@@ -2,6 +2,7 @@
 
 import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { plugin, type ViewRoute } from "@earendil-works/pi-roam/v1/web";
+import type { Card } from "./contract.ts";
 import { boardPlugin } from "./plugin.ts";
 import type { AppRoute } from "./web/app/route.ts";
 
@@ -22,3 +23,6 @@ export const PullChanges = plugin("kavii.pulls").component<{
 	expected?: PullRevision | undefined;
 	onStale: (stale: boolean) => void;
 }>("changes");
+
+/** Tasks offers ordinary project agents beside the managed review workflow. */
+export const AssignTicket = plugin("kavii.tasks").component<{ workspace: WorkspaceId; card: Card }>("assign-ticket");

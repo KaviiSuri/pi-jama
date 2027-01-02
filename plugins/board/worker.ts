@@ -103,7 +103,7 @@ export default defineFacet((host, self) => {
 								}
 							}
 							// Native conversations share the lead's session principal. These operations
-							// would claim its seat, transfer its assignments or act as the lead.
+							// still operate on the lead’s managed review, not the helper’s tickets.
 							const who = owner(api.conversationId);
 							if (who === session) return;
 							if (
@@ -112,11 +112,7 @@ export default defineFacet((host, self) => {
 								boards.some((b) => b.value.some((c) => c.id === call.arguments.card && c.session === who))
 							)
 								return { block: "Omit toAgent on your own card." };
-							if (
-								/^kavii__tasks__tools__(claim|close|start|save)$|^kavii__board__board__(run|send_back|land_card|hand_over)$/.test(
-									call.name,
-								)
-							)
+							if (/^kavii__board__board__(run|send_back|land_card|hand_over)$/.test(call.name))
 								return { block: "This operation acts as the host session, not the helper conversation." };
 						},
 					}),

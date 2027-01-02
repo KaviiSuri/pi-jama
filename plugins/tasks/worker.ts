@@ -120,7 +120,11 @@ export default defineFacet((host, self) => {
 				"The dedicated project Lead always files on the parent board. Starts nobody.",
 			parameters: obj(SAVE),
 			structuredOutputSchema: SAVED,
-			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.save(args, ctx))),
+			execute: async (args, api, context) => {
+				// A helper can file work, but cannot turn its host session into a task.
+				const save = (await topLevel(api, context)) ? args : { ...args, separate: true };
+				return answered(await on(context, (tasks, ctx) => tasks.save(save, ctx)));
+			},
 		}),
 		defineTool({
 			name: nameOf("add"),
@@ -129,7 +133,10 @@ export default defineFacet((host, self) => {
 				"nobody. Answers their numbers in order.",
 			parameters: obj(ADD),
 			structuredOutputSchema: ADDED,
-			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.add(args, ctx))),
+			execute: async (args, api, context) => {
+				const conversation = (await topLevel(api, context)) ? undefined : conversationKey(api.conversationId);
+				return answered(await on(context, (tasks, ctx) => tasks.add({ ...args, conversation }, ctx)));
+			},
 		}),
 		defineTool({
 			name: nameOf("list"),
@@ -184,31 +191,37 @@ export default defineFacet((host, self) => {
 		defineTool({
 			name: nameOf("claim"),
 			description:
-				"Assign without starting work. One owner per item, many items per session. Work on the active one. Only the owner or lead may transfer. Use the returned version to close.",
+				"Assign without starting work. One owner per item, many items per session. Independent items can finish in any order. Only the owner or lead may transfer. Use the returned version to close.",
 			parameters: obj(CLAIM),
 			structuredOutputSchema: CLAIM_RESULT,
-			execute: async (args, _api, context) => answered(await on(context, (tasks, ctx) => tasks.claim(args, ctx))),
+			execute: async (args, api, context) => {
+				const conversation = (await topLevel(api, context)) ? undefined : conversationKey(api.conversationId);
+				return answered(await on(context, (tasks, ctx) => tasks.claim({ ...args, conversation }, ctx)));
+			},
 		}),
 		defineTool({
 			name: nameOf("close"),
 			description:
-				"Closes a subtask that was a question or a note, or a task nobody works on (answered, or not to be done), with a last " +
-				"`comment`. Work an agent did isn't closed: a person approves it.",
+				"Record completion of an unblocked ticket with evidence in comment. Does not merge code, move a checkout or retire an agent. Omit subtask to close a task with no active work.",
 			parameters: obj(CLOSE),
 			structuredOutputSchema: NOTHING,
-			execute: async (args, _api, context) => {
-				await on(context, (tasks, ctx) => tasks.close(args, ctx));
+			execute: async (args, api, context) => {
+				const conversation = (await topLevel(api, context)) ? undefined : conversationKey(api.conversationId);
+				await on(context, (tasks, ctx) => tasks.close({ ...args, conversation }, ctx));
 				return answered({});
 			},
 		}),
 		defineTool({
 			name: nameOf("start"),
 			description:
-				"Optional board start. `start({})` prepares an isolated assignment asynchronously; the current turn still uses the original folder. `start({split:true})` leads authorized delegation. `waitsFor` means queued.",
+				"For your own tickets use claim. Optional managed review start. `start({})` prepares an isolated assignment asynchronously; the current turn still uses the original folder. `start({split:true})` leads authorized delegation. `waitsFor` means queued.",
 			parameters: obj(START),
 			structuredOutputSchema: STARTED,
-			execute: async (args, _api, context) => {
-				const { alone: _alone, ...started } = await on(context, (tasks, ctx) => tasks.start(args, ctx));
+			execute: async (args, api, context) => {
+				const conversation = (await topLevel(api, context)) ? undefined : conversationKey(api.conversationId);
+				const { alone: _alone, ...started } = await on(context, (tasks, ctx) =>
+					tasks.start({ ...args, conversation }, ctx),
+				);
 				return answered(started);
 			},
 		}),

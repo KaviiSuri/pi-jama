@@ -672,16 +672,18 @@ const Tile = memo(function Tile({
 				{card.pr === "" ? null : <PullRequestState desk={desk} url={card.pr} />}
 				{desk.retryAt ? <span className={styles.label}>{t("retryAt", clock(desk.retryAt))}</span> : null}
 				<ChangeLink board={board} card={card} held={held} short workspace={workspace} />
-				{card.stage === "backlog" && shown.mark === "none" && write !== undefined ? (
+				{card.assignee && card.stage === "backlog" && <span className={styles.label}>Assigned</span>}
+				{!card.assignee && card.stage === "backlog" && shown.mark === "none" && write !== undefined ? (
 					<button
 						className={styles.quickStart}
 						onClick={(event) => {
 							event.stopPropagation();
-							run((ctx) => write.start({ card: card.id }, ctx));
+							if (card.worker === "agent") onOpen(card.id);
+							else run((ctx) => write.start({ card: card.id }, ctx));
 						}}
 						type="button"
 					>
-						{t(card.worker === "agent" && isFull(held) ? "queue" : "startShort")}
+						{card.worker === "agent" ? "Assign…" : t("startShort")}
 					</button>
 				) : null}
 			</div>

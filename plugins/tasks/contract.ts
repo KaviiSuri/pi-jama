@@ -69,13 +69,14 @@ export type Tracked = Static<typeof Tracked>;
 
 /** What a task has beside its board. */
 export const TaskNotes = tasksPlugin.remote("task-notes", {
-	version: 1,
+	version: 2,
 	params: { task: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: { tracked: Tracked },
 	methods: {
 		comment: method(obj({ text: str({ min: 1, max: 50_000 }) })),
+		assign: method(obj({ subtask: int({ min: 1 }), existing: opt(SessionId), shared: opt(bool()) }), SessionId),
 		/** Starts a task nobody works on yet; answers the chat to open, or `null` while it waits for other tasks. */
 		start: method(obj({}), obj({ session: nullable(SessionId) })),
 		/** By hand. `told: false`: it doesn't start by itself any more. */
@@ -227,7 +228,10 @@ export const CLAIM = {
 	task: TaskRef,
 	subtask: SubtaskRef,
 	assignee: opt(
-		described(SessionId, "Session in this project to assign instead of this chat. Supply version to transfer."),
+		described(
+			SessionId,
+			"Session id in this project or the name of a live helper in this chat. Supply version to transfer.",
+		),
 	),
 	version: Version,
 };
@@ -256,7 +260,7 @@ const Begun = obj({ ...started, alone: bool() });
 
 /** Acts for the session's agents, or for a person in it, on the tasks of its project. */
 export const SessionTasks = tasksPlugin.remote("session-tasks", {
-	version: 3,
+	version: 4,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -264,16 +268,16 @@ export const SessionTasks = tasksPlugin.remote("session-tasks", {
 		/** Makes a task of the session itself: it moves into it, and stays the chat it is. */
 		become: method(obj({ name: str({ min: 1, max: 200 }) }), obj({ task: WorkspaceId })),
 		save: method(obj(SAVE), SAVED),
-		add: method(obj(ADD), ADDED),
+		add: method(obj({ ...ADD, conversation: opt(ConversationKey) }), ADDED),
 		list: method(obj(LIST), LISTED),
 		read: method(obj(READ), PAGE),
 		edit: method(obj(EDIT)),
 		comment: method(obj(COMMENT)),
 		subscribe: method(obj({ ...SUBSCRIBE, conversation: opt(ConversationKey) }), SNAPSHOT),
 		seen: method(obj({ updates: Revisions })),
-		claim: method(obj(CLAIM), CLAIM_RESULT),
-		close: method(obj(CLOSE)),
-		start: method(obj(START), Begun),
+		claim: method(obj({ ...CLAIM, conversation: opt(ConversationKey) }), CLAIM_RESULT),
+		close: method(obj({ ...CLOSE, conversation: opt(ConversationKey) })),
+		start: method(obj({ ...START, conversation: opt(ConversationKey) }), Begun),
 		/** Current project lead brief and unread task changes, without starting a turn. */
 		brief: method(obj({}), obj({ text: str(), updates: opt(Revisions) })),
 	},

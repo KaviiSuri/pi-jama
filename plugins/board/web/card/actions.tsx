@@ -23,7 +23,9 @@ export function mayMove(card: Card, to: Status, held: BoardHeld): boolean {
 	if (card.stage === to.stage) return true;
 	switch (to.stage) {
 		case "working":
-			return card.stage === "backlog" ? markOf(card, byIdOf(held)) !== "blocked" : card.stage === "review";
+			return card.stage === "backlog"
+				? !card.assignee && markOf(card, byIdOf(held)) !== "blocked"
+				: card.stage === "review";
 		case "review":
 			return card.stage === "working";
 		case "done":
@@ -80,11 +82,17 @@ export function CardMenu({
 			add("unqueue", t("unqueue"), () =>
 				run((ctx) => write.change({ card: card.id, change: { autoStart: false } }, ctx)),
 			);
-		else if (card.stage === "backlog" && mark !== "blocked" && card.job === null)
+		else if (!card.assignee && card.stage === "backlog" && mark !== "blocked" && card.job === null)
 			add("start", t(card.worker === "agent" && isFull(held) ? "queue" : "start"), () =>
 				run((ctx) => write.start({ card: card.id }, ctx)),
 			);
-		if (card.stage === "backlog" && mark === "blocked" && card.worker === "agent" && !card.autoStart)
+		if (
+			!card.assignee &&
+			card.stage === "backlog" &&
+			mark === "blocked" &&
+			card.worker === "agent" &&
+			!card.autoStart
+		)
 			add("later", t("startLater"), () =>
 				run((ctx) => write.change({ card: card.id, change: { autoStart: true } }, ctx)),
 			);

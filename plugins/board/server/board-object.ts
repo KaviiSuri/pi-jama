@@ -57,7 +57,6 @@ import { CardAgent } from "../own.ts";
 import { boardPlugin } from "../plugin.ts";
 import { address, endpoint } from "../shared/address.ts";
 import {
-	activeItems,
 	asksNow,
 	checklistItem,
 	currentCard,
@@ -71,6 +70,7 @@ import {
 	moved,
 	newCard,
 	orderFor,
+	reservedBy,
 	stopped,
 	takesPlace,
 	unblocked,
@@ -138,9 +138,12 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 				(await store.board({ board }, ctx)) ?? no("errorCard");
 			const soloOwner = async (ctx: Root) => {
 				const desk = await store.desk({ board, card: LEAD }, ctx);
-				return desk.begun && desk.seat && (await store.orchestrator({ board }, ctx)).session === null
-					? desk.seat
-					: undefined;
+				if (!desk.begun || !desk.seat) return undefined;
+				return reservedBy(
+					desk,
+					(await store.orchestrator({ board }, ctx)).session,
+					(await store.cardsNow({ board }, ctx)).map((c) => c.body),
+				);
 			};
 			const cardNow = async (card: CardId, ctx: Root): Promise<StoredCard> =>
 				(await store.card({ board, card }, ctx)) ?? no("errorCard");
@@ -1044,14 +1047,6 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 							const card = all.get(id);
 							if (card === undefined) no("errorCard");
 							if (card.archived) no("errorArchived");
-							// A run may track existing assignments but must never start another worker for one.
-							if (
-								card.assignee &&
-								![...all.values()].some(
-									(c) => c.session === card.assignee && c.stage === "working" && !c.archived,
-								)
-							)
-								no("errorBusy");
 							if (card.worker !== "agent") no("errorPersonsCard");
 						}
 						await store.setDesk({ board, card: LEAD, change: { begun: true } }, ctx);
@@ -1184,23 +1179,19 @@ export function serveBoards(host: FacetHost<PiRoamPrincipal>): void {
 								if ((body.assignmentVersion ?? 0) !== version)
 									throw new Error("Already claimed or reassigned; read the current assignment.");
 								if (action.kind === "claim") {
-									if (solo && solo !== action.assignee)
+									if (solo && !body.assignee && solo !== session)
 										throw new Error("This checklist already has a worker.");
 									if (body.assignee === action.assignee) throw new Error("Already claimed.");
 									return {
 										body: {
 											assignee: action.assignee,
 											assignmentVersion: version + 1,
-											assignmentOrder:
-												cards.reduce((max, c) => Math.max(max, c.assignmentOrder ?? c.number), 0) + 1,
 											...(version > 0 || session === action.assignee ? {} : { delegatedBy: session }),
 										},
 									};
 								}
 								const owner = body.assignee ?? solo;
 								if (owner && owner !== session) no("errorNotYours");
-								if (owner && !activeItems(cards, solo).has(card))
-									throw new Error("This assignment is blocked or queued behind another item.");
 								if (!unblocked(body, new Map(cards.map((c) => [c.id, c])))) no("errorBlocked");
 								// A checklist item has no worktree to land. Publish the evidence and outcome in one revision.
 								return {

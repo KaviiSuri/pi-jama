@@ -337,6 +337,10 @@ it("finds the base branch and says when there is no commit", async () => {
 	const empty = join(root, "empty");
 	await mkdir(empty);
 	assert.equal(await repoOf(run, empty), undefined);
+	await assert.rejects(
+		repoOf(async () => ({ code: 127, out: "", err: "machine unavailable" }), top),
+		/machine unavailable/,
+	);
 	await sh(empty, "git init -q -b main");
 	await assert.rejects(baseBranch(run, (await repoOf(run, empty))!, ""), /first commit/);
 });

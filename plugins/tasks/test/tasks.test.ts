@@ -47,7 +47,7 @@ import {
 import { type BoardId, BoardKind, FIRST_CONFIG } from "../../board/contract.ts";
 import { endpoint } from "../../board/shared/address.ts";
 import { setupCopy } from "../../board/test/script.ts";
-import { InWorktree, WithWorktree } from "../../worktree/contract.ts";
+import { Cleanup, InWorktree, WithWorktree } from "../../worktree/contract.ts";
 import {
 	ProjectBoard,
 	ProjectLead,
@@ -94,6 +94,7 @@ beforeEach(async () => {
 afterEach(async () => {
 	await t?.close(context);
 	await rm(folder, { recursive: true, force: true });
+	await rm(`${folder}.worktrees`, { recursive: true, force: true });
 });
 
 const asOwner = async <T>(fn: (ctx: Root) => Promise<T>): Promise<T> =>
@@ -368,6 +369,15 @@ it("finishes a chat's research without offering its unpublished starting commit 
 		assert.equal(done!.landed, null);
 		assert.equal(git("ls-remote", "origin"), refs);
 		assert.equal(git("rev-parse", "main"), inherited);
+		// A completed managed assignment must not claim future tickets by implication.
+		await tasks.add({ task, subtasks: [one] }, ctx);
+		const next = await ctx.get(SessionTasks, { session: await newChat(ctx) });
+		await next.claim({ task, subtask: 2 }, ctx);
+		await next.close({ task, subtask: 2, comment: "Independent" }, ctx);
+		assert.equal(
+			(await until(read.cards, (rows) => rows.length === 2, ctx)).find((c) => c.id === done!.id)?.review?.tip,
+			inherited.trim(),
+		);
 	});
 });
 
@@ -1158,6 +1168,120 @@ it("follows existing tasks as project and initiating leads across restart withou
 	}
 });
 
+it("starts project agents once and assigns more tickets without changing their location", async () => {
+	await script(Array(20).fill("Noted."));
+	await asOwner(async (ctx) => {
+		const chat = await newChat(ctx);
+		const { task } = await (await ctx.get(SessionTasks, { session: chat })).add(
+			{ name: "App", subtasks: [one, one, one] },
+			ctx,
+		);
+		const notes = await ctx.get(TaskNotes, { task });
+		await (await ctx.get(SessionTasks, { session: chat })).start({ split: true }, ctx);
+		const attempts = await Promise.allSettled([notes.assign({ subtask: 1 }, ctx), notes.assign({ subtask: 1 }, ctx)]);
+		const started = attempts.filter((r) => r.status === "fulfilled");
+		assert.equal(started.length, 1);
+		const agent = started[0]!.value;
+		const location = async (session: SessionId) =>
+			(await until((await agentOf(session, ctx)).location, () => true, ctx))!.folder;
+		const at = await location(agent);
+		assert.ok(at.startsWith(`${folder}.worktrees/`), at);
+		const shared = await notes.assign({ subtask: 2, shared: true }, ctx);
+		assert.equal(await location(shared), folder);
+		assert.equal(await notes.assign({ subtask: 3, existing: agent }, ctx), agent);
+		// A run can follow work without creating a working card for the participant.
+		const { read } = await boardOf(task, ctx);
+		const cards = await until(read.cards, (cs) => cs.length === 3, ctx);
+		const list = await ctx.get(ThingsList, { workspace: task, kind: BoardKind.name, from: "here" });
+		const thing = (await until(list.list, (l) => !!l.rows.length, ctx)).rows[0]!.thing as BoardId;
+		await (await t.client({ kind: "worker", session: chat }, context)).root(async (root) => {
+			const ref = await root.get(BoardKind.contract, { workspace: chat, thing });
+			await withTicks(ref, "work")!.startRun(
+				{ title: "Track", goal: "Two results", cards: cards.filter((c) => c.number !== 2).map((c) => c.id) },
+				root,
+			);
+		}, context);
+		const mine = await ctx.get(SessionTasks, { session: agent });
+		await mine.close({ task, subtask: 3 }, ctx);
+		await mine.close({ task, subtask: 1 }, ctx);
+		await until(read.runs, (rs) => rs[0]?.state === "done", within("both results", ctx));
+		assert.equal(await location(agent), at);
+		assert.equal(git("worktree", "list").trim().split("\n").length, 2);
+	});
+});
+
+it("does not silently share a checkout when helper worktree setup fails", async () => {
+	await script([
+		callAnswer("codemode", { code: `return tools.pi__subagents__tools__spawn({name:"isolated",task:"Ready"})` }),
+		"Done.",
+	]);
+	await asOwner(async (ctx) => {
+		await writeFile(join(folder, ".git/hooks/post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		git("config", "core.hooksPath", join(folder, ".git/hooks"));
+		const session = await newChat(ctx);
+		await say(session, "Delegate");
+		for (let i = 0; i < 100 && !(await transcript(session)).includes("No helper started"); i++) await pause(50);
+		assert.match(await transcript(session), /No helper started/);
+		assert.equal((await until((await agentOf(session, ctx)).subagents, () => true, ctx)).rows.length, 0);
+		assert.equal(git("worktree", "list").trim().split("\n").length, 1);
+	});
+});
+
+it("spawns isolated or shared helpers without a board, then reuses one across tickets", async () => {
+	await script([
+		callAnswer("codemode", {
+			code: `const spawn=tools.pi__subagents__tools__spawn;
+ await spawn({name:"backend",task:"Ready"});
+ await spawn({name:"shared",task:"Ready",location:null});
+ return "spawned";`,
+		}),
+		...Array(20).fill("Ready."),
+	]);
+	await asOwner(async (ctx) => {
+		const session = await newChat(ctx);
+		await say(session, "Delegate");
+		const agent = await agentOf(session, ctx);
+		for (let i = 0; i < 120 && (await until(agent.subagents, () => true, ctx)).rows.length < 2; i++) await pause(100);
+		const { rows } = await until(agent.subagents, () => true, ctx);
+		assert.equal(rows.length, 2, (await transcript(session)).slice(-2200));
+		const worker = rows.find((r) => r.name === "backend")!;
+		assert.equal(rows.find((r) => r.name === "shared")!.location!.folder, folder);
+		const isolated = worker.location!.folder;
+		assert.ok(isolated.startsWith(`${folder}.worktrees/`), isolated);
+		const cleanup = await ctx.get(Cleanup, {});
+		const tree = (await cleanup.look({}, ctx)).trees.find((t) => t.path === isolated);
+		assert.ok(tree);
+		assert.ok(tree.chats.some((c) => c.session === session));
+		assert.equal(tree.safe, false);
+		await assert.rejects(
+			cleanup.remove({ machine: tree.machine, path: tree.path, seen: tree.seen, lose: false }, ctx),
+			/errorNotSafe/,
+		);
+		const tasks = await ctx.get(SessionTasks, { session });
+		assert.equal((await tasks.list({}, ctx)).tasks.length, 0);
+		const { task } = await tasks.add({ name: "Team", subtasks: [one, { title: "Second", body: "Second" }] }, ctx);
+		const before = git("worktree", "list", "--porcelain");
+		const a = await tasks.claim({ task, subtask: 1, assignee: "backend" as SessionId }, ctx);
+		const b = await tasks.claim({ task, subtask: 2, assignee: a.assignee }, ctx);
+		assert.equal(a.assignee, `${session}~${worker.conversation}`);
+		await assert.rejects(tasks.close({ task, subtask: 2, version: b.version }, ctx));
+		await tasks.close(
+			{ task, subtask: 2, version: b.version, conversation: worker.conversation, comment: "Second first" },
+			ctx,
+		);
+		await tasks.close({ task, subtask: 1, version: a.version, conversation: worker.conversation }, ctx);
+		await tasks.comment({ task, subtask: 1, text: "Post completion update" }, ctx);
+		for (let i = 0; i < 120 && !(await helperTranscript(a.assignee, ctx)).includes("Post completion update"); i++)
+			await pause(100);
+		assert.match(await helperTranscript(a.assignee, ctx), /Post completion update/);
+		assert.equal(git("worktree", "list", "--porcelain"), before);
+		assert.equal(
+			(await until(agent.subagents, () => true, ctx)).rows.find((r) => r.name === "backend")?.location?.folder,
+			isolated,
+		);
+	});
+});
+
 it("Pi 1.12 rejects setMain but an archived helper still accepts a composer send and edits its worktree", async () => {
 	const helper = join(folder, "helper");
 	git("worktree", "add", "-q", "-b", "helper", helper);
@@ -1216,6 +1340,10 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
  await follow({task:'External'});
  await follow({task:'External',enabled:false});
  await follow({task:'External',subtask:n});
+ const ticket={task:'External',subtask:n};
+ const {version}=await tools.kavii__tasks__tools__claim(ticket);
+ if(n===2)await tools.kavii__tasks__tools__close({...ticket,version,comment:'Verified by sibling'});
+ if(n===1)await follow({task:'External',subtask:3});
  const scope=await tools.pi__things__workspace__things({kind:'kavii__board__board'});
  const board=scope[0].thing;
  const sibling=(await tools.kavii__board__board__cards({board})).cards.find(c=>c.number!==n);
@@ -1233,7 +1361,7 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
 			ctx,
 		);
 		const { task: other } = await tasks.save({ name: "External", separate: true }, ctx);
-		await tasks.add({ task: other, subtasks: [one, { title: "B", body: "B" }] }, ctx);
+		await tasks.add({ task: other, subtasks: [one, { title: "B", body: "B" }, { title: "C", body: "C" }] }, ctx);
 		await tasks.start({ split: true }, ctx);
 		const { read, write, manage } = await boardOf(task, ctx);
 		const cards = await until(read.cards, (cs) => cs.length === 2, ctx);
@@ -1254,6 +1382,9 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
 		await assert.rejects(manage.promote({ card, source: b }, ctx));
 		await until(read.cards, (cs) => cs.every((c) => c.rest === "paused" && c.run === "idle"), within("paused", ctx));
 
+		assert.equal((await tasks.read({ task: other, subtask: 1 }, ctx)).assignee, a);
+		assert.equal((await tasks.read({ task: other, subtask: 2 }, ctx)).closed, true);
+		await assert.rejects(tasks.close({ task: other, subtask: 1, conversation: endpoint(b).conversation }, ctx));
 		for (const card of cards) {
 			const { entries } = await read.card({ card: card.id }, ctx);
 			assert.ok(entries.some((e) => e.text === "Shared evidence"));
@@ -1302,8 +1433,13 @@ it("isolates native sibling subscriptions and transfers the mailbox with the che
 		await assert.rejects(tasks.subscribe({ task: other, conversation: endpoint(a).conversation }, ctx), /retired/);
 		assert.ok(!(await helperTranscript(b, ctx)).includes("After transfer"));
 		const successor = await ctx.get(SessionTasks, { session: dest });
-		await successor.subscribe({ task: other, subtask: 1, enabled: false }, ctx);
-		await tasks.comment({ task: other, subtask: 1, text: "Unsubscribed" }, ctx);
+		await assert.rejects(
+			tasks.close({ task: other, subtask: 1, conversation: endpoint(a).conversation }, ctx),
+			/retired/,
+		);
+		await successor.close({ task: other, subtask: 1, comment: "Finished after handover" }, ctx);
+		await successor.subscribe({ task: other, subtask: 3, enabled: false }, ctx);
+		await tasks.comment({ task: other, subtask: 3, text: "Unsubscribed" }, ctx);
 		await pause(1700);
 		assert.ok(!(await transcript(dest)).includes("Unsubscribed"));
 	});

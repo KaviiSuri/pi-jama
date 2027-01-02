@@ -60,7 +60,11 @@ function words(answer: RunResult, otherwise: string): string {
 /** The repository holding `folder`; `undefined` when it is in none. */
 export async function repoOf(run: Run, folder: string): Promise<Repo | undefined> {
 	const top = await git(run, folder, ["rev-parse", "--show-toplevel"]);
-	if (top.code !== 0) return undefined;
+	// A failed machine or Git probe is not permission to use the shared folder.
+	if (top.code !== 0) {
+		if (top.err.includes("not a git repository")) return undefined;
+		throw new GitProblem(words(top, "Cannot check the project repository."));
+	}
 	const prefix = await must(run, folder, ["rev-parse", "--show-prefix"]);
 	const common = await must(run, folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 	return { top: top.out.trim(), prefix, common };
@@ -157,7 +161,9 @@ export async function checkCheckout(run: Run, repo: Repo, place: Place): Promise
 	const { path, branch, base } = place;
 	if (path === repo.top || branch === base || branch === "main" || !branch)
 		throw new GitProblem("Choose an isolated worktree and a non-base branch.");
-	const here = await repoOf(run, path);
+	const here = await repoOf(run, path).catch((error: unknown) => {
+		throw new GitProblem(`Cannot verify the linked worktree at ${path}: ${String(error)}`);
+	});
 	if (
 		here?.top !== path ||
 		here.common !== repo.common ||

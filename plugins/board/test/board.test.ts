@@ -290,7 +290,7 @@ await ${NS}ready({ board, card: mine.id, changed: "Added b, ran nothing", tests:
 	});
 });
 
-it("sends changes back to the agent, flags a silent one without another generation", async () => {
+it("sends changes back to the agent, accepts an ordinary answer without raising an Inbox problem", async () => {
 	await script([
 		turn(
 			`await tools.bash({ command: "echo x > b && git add b && git commit -qm x" }); await ${NS}ready({ board, card: mine.id, changed: "First", tests: "Ran them" }); return 1;`,
@@ -305,18 +305,17 @@ it("sends changes back to the agent, flags a silent one without another generati
 	});
 	await waitCard(id, (card) => card.stage === "review" && card.run === "idle", "the review");
 	await as(owner, async (ctx) => (await held(ctx)).write.requestChanges({ card: id, text: "Make it y" }, ctx));
-	const stalled = await waitCard(id, (card) => card.problem?.kind === "stalled", "the stall");
-	assert.equal(stalled.stage, "working");
-	const said = await transcript(stalled.session!);
-	assert.ok(said.includes("Make it y"));
+	const { session } = await waitCard(id, (c) => !!c.session, "session");
+	for (let i = 0; i < 120 && !(await transcript(session!)).includes("I think it is fine."); i++)
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	const idle = await waitCard(id, (c) => c.stage === "working" && c.run === "idle", "normal reply");
+	const said = await transcript(idle.session!);
+	assert.match(said, /Make it y/);
+	assert.match(said, /I think it is fine/);
 	assert.doesNotMatch(said, /You stopped, but the subtask still says/);
+	assert.equal(idle.problem, null);
 	await as(owner, async (ctx) => {
-		const row = await asked(ctx, /stopped without offering/);
-		assert.match(JSON.stringify(row.input), /"again":true/);
-		assert.equal((await waiting(ctx)).length, 1, "the review was closed");
-		// "Try again" from the Inbox sets it going.
-		await answer(row, { again: true }, ctx);
-		await until((await held(ctx)).read.cards, (now) => now[0]?.problem === null, within("it to go on", ctx));
+		assert.equal((await waiting(ctx)).length, 0);
 	});
 });
 

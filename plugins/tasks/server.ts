@@ -2,10 +2,12 @@
 
 import {
 	BACKGROUND_CONTEXT,
+	callerKeyOf,
 	defineFacet,
 	epochNow,
 	type FacetHost,
 	idOf,
+	invalid,
 	type PiRoamPrincipal,
 	ThingsList,
 	until,
@@ -14,21 +16,23 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { ServerRuntime, Things, workspaceServer } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, SessionAccess, Things, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { nameOf } from "../../lib/option.ts";
 import { admitPresent, type Root, serveStartOption } from "../../lib/option-server.ts";
 import { type BoardId, BoardKind, type Config, FIRST_CONFIG } from "../board/contract.ts";
+import { CodingChat } from "../worktree/contract.ts";
 import { serveBoards } from "./boards.ts";
 import { KeepAsTask, SWITCHES, Task, TaskNotes, TaskTools, ToBacklog } from "./contract.ts";
 import { serveDelivery } from "./delivery.ts";
+import { checklistOwner, untouched } from "./facts.ts";
 import { serveProjectLead } from "./lead.ts";
 import { tasksPlugin } from "./plugin.ts";
 import { serveSessionTasks } from "./session-tasks.ts";
 import { NOTHING, serveStore, TaskStore } from "./store.ts";
-import { begin, serveWaiting, setAfter, taskOf } from "./work.ts";
+import { begin, infoOf, open, serveWaiting, setAfter, taskOf, withStart } from "./work.ts";
 
 const Switches = tasksPlugin.thingValue(TaskTools, "switches", {
 	...switchesValue(SWITCHES),
@@ -108,6 +112,60 @@ function serveNotes(host: FacetHost<PiRoamPrincipal>): void {
 					const by = principal.kind === "person" ? principal.name || "You" : "agent";
 					await store.track({ task, comment: { by, at: epochNow(), text } }, ctx);
 					return null;
+				},
+				assign: async ({ subtask, existing, shared }, ctx) => {
+					const board = await boardOf(task, ctx);
+					if (principal.kind !== "person" || !board || !withTicks(board.ref, "manage"))
+						throw invalid("args", "Manage access required.");
+					const { parent: project } = await infoOf(task, ctx);
+					if (!project || (!existing && !withTicks(await ctx.get(Workspace, { workspace: project }), "make")))
+						throw invalid("args", "Project unavailable.");
+					if (existing) {
+						const target = await infoOf(existing, ctx);
+						const access = await ctx.get(SessionAccess, { session: existing, callerKey: callerKeyOf(principal) });
+						if (
+							!target.present ||
+							target.kind !== SessionWorkspace.name ||
+							target.parent !== project ||
+							!(await until(access.answer, () => true, ctx))?.ticks.includes("send")
+						)
+							throw invalid("args", "Choose a project session you can message.");
+					}
+					return withStart(task, () =>
+						runtime.value.host.root(async (root) => {
+							const { now, info, manage } = await open(task, root);
+							const card = now.cards.find((c) => c.number === subtask);
+							if (
+								!card ||
+								card.worker !== "agent" ||
+								!untouched(card) ||
+								checklistOwner(now) ||
+								info.config.paused ||
+								(await store.tracked({ task }, root)).closed
+							)
+								throw invalid("args", "Ticket unavailable.");
+							const session =
+								existing ??
+								(await (
+									await root.get(CodingChat, {})
+								).spawn({ project, person: principal.person, name: card.title, shared: !!shared }, root));
+							await manage.checklist(
+								{ session, card: card.id, version: 0, action: { kind: "claim", assignee: session } },
+								root,
+							);
+							// Only the explicit Start gesture authorizes work. Assignment itself is a notification.
+							if (!existing)
+								await (await root.get(SessionControl, { session })).send(
+									{
+										text: `Work on task ${task}, ticket #${subtask}. Read it with kavii__tasks__tools__read({task:"${task}",subtask:${subtask}}). Check dependencies first. Record evidence with close.`,
+										author: { kind: "person", person: principal.person, name: principal.name },
+										requestId: `start-${card.id}`,
+									},
+									root,
+								);
+							return session;
+						}, ctx),
+					);
 				},
 				start: (_args, ctx) =>
 					runtime.value.host.root(async (root) => {
