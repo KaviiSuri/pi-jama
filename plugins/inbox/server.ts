@@ -9,7 +9,11 @@ import { serveExplanations } from "./explanations.ts";
 import { inboxPlugin } from "./plugin.ts";
 
 /** The switches off, per tools thing. */
-const Switches = inboxPlugin.thingValue(AskTools, "switches", switchesValue(SWITCHES));
+const Switches = inboxPlugin.thingValue(AskTools, "switches", {
+	...switchesValue(SWITCHES),
+	version: 2,
+	migrate: (old) => old as string[],
+});
 
 export default defineFacet((host, self) => {
 	serveMarks(host, [Attention]);
