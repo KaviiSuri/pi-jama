@@ -14,7 +14,7 @@ import { setupCopy } from "../../board/test/script.ts";
 import { SessionTasks } from "../contract.ts";
 import { taskStart } from "../facts.ts";
 
-it("races claims, fences stale evidence even after a round trip, and advances one assignment at a time", async () => {
+it("races claims, fences stale evidence even after a round trip, and accepts independent results in either order", async () => {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "claims-")));
 	const server = await testServer({ plugins: [await setupCopy()] }, context);
 	try {
@@ -88,12 +88,11 @@ it("races claims, fences stale evidence even after a round trip, and advances on
 			await assert.rejects(first.close(a, ctx));
 			assert.deepEqual((await first.read(a, ctx)).comments, []);
 			await first.claim(b, ctx);
-			assert.equal((await first.read(b, ctx)).active, false);
-			await assert.rejects(first.close(b, ctx), /queued/);
-			await first.close({ ...a, version: back.version, comment: "Verified" }, ctx);
-			assert.equal((await first.read(a, ctx)).comments[0]!.text, "Verified");
 			assert.equal((await first.read(b, ctx)).active, true);
 			await first.close(b, ctx);
+			await first.close({ ...a, version: back.version, comment: "Verified" }, ctx);
+			assert.equal((await first.read(a, ctx)).comments[0]!.text, "Verified");
+			assert.equal((await first.read(b, ctx)).closed, true);
 			await first.add(
 				{
 					task,
@@ -107,7 +106,7 @@ it("races claims, fences stale evidence even after a round trip, and advances on
 			await first.claim({ task, subtask: 4 }, ctx);
 			await other.claim({ task, subtask: 3, assignee: sessions[i]! }, ctx);
 			assert.equal((await first.read({ task, subtask: 4 }, ctx)).active, true);
-			assert.equal((await first.read({ task, subtask: 3 }, ctx)).active, false);
+			assert.equal((await first.read({ task, subtask: 3 }, ctx)).active, true);
 		}, context);
 	} finally {
 		await server.close(context);

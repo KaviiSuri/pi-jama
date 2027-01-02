@@ -12,7 +12,7 @@ export function run() {
 		description:
 			`Works through subtasks towards a goal (${FROM}): queues those not started; the board starts them, a few at once, in ` +
 			"the order of their column. Decisions go to Inbox. " +
-			`You get results as items finish. To reuse a working session, assign checklist items with Tasks.claim before including them here. \`goal\` is what you check the results against. Answers \`{ run }\`. ${LEADS}`,
+			`You get results as items finish. Already assigned tickets are tracked only. Tell their owners what to do directly. \`goal\` is what you check the results against. Answers \`{ run }\`. ${LEADS}`,
 		parameters: obj({
 			...board,
 			title: str({ min: 1, max: 200 }),

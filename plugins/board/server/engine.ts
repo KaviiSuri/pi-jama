@@ -44,7 +44,6 @@ import { CardAgent } from "../own.ts";
 import { boardPlugin } from "../plugin.ts";
 import { endpoint } from "../shared/address.ts";
 import {
-	activeItems,
 	BOARD,
 	entry,
 	event,
@@ -328,70 +327,8 @@ class Engine {
 		this.#runs = rows.filter((row) => row.body.state === "active");
 	}
 
-	/** Only a lead's explicit run can wake an existing worker. Never start a session for a claim. */
-	async #dispatchAssignments(root: Root) {
-		const boards = new Set(this.#runs.map((r) => r.board));
-		for (const board of boards) {
-			if (this.#rests(board)) continue;
-			const cards = this.#cards.filter((c) => c.board === board).map((c) => c.body);
-			const active = activeItems(cards);
-			for (const item of cards) {
-				const { assignee: session, assignmentVersion: version, id: card } = item;
-				if (!session || !version || version === item.dispatchedVersion || !active.has(card)) continue;
-				if (!this.#runs.some((r) => r.board === board && r.body.cards.includes(card))) continue;
-				const worker = cards.find((c) => c.session === session && c.stage === "working" && !c.archived);
-				if (
-					!worker ||
-					worker.run !== "idle" ||
-					worker.rest ||
-					(worker.problem && worker.problem.kind !== "stalled") ||
-					worker.asking ||
-					worker.job
-				)
-					continue;
-				const store = await root.get(BoardStore, {});
-				const current = await store.card({ board, card }, root);
-				if (
-					!current ||
-					current.body.assignmentVersion !== version ||
-					current.body.dispatchedVersion === version ||
-					current.body.stage !== "backlog" ||
-					current.body.archived
-				)
-					continue;
-				const fresh = await store.card({ board, card: worker.id }, root);
-				if (
-					!fresh ||
-					fresh.body.rest ||
-					fresh.body.asking ||
-					(fresh.body.problem && fresh.body.problem.kind !== "stalled") ||
-					fresh.inner.waiting ||
-					fresh.body.job ||
-					fresh.body.run !== "idle" ||
-					fresh.body.session !== session ||
-					fresh.body.stage !== "working" ||
-					fresh.body.archived ||
-					this.#rests(board)
-				)
-					continue;
-				const text = `Your next checklist item is #${item.number} ${item.title} (version ${version}). Work in your current assignment. Close this item with evidence via kavii__tasks__tools__close; offer code for human review through the board.\n${current.inner.description.length <= 2000 ? current.inner.description : `Read the details with kavii__tasks__tools__read({subtask:${item.number}}).`}`;
-				await (await root.get(CardAgent, { session })).say(
-					{ board, author: THE_BOARD, text, pictures: [], requestId: `queue:${card}:${version}` },
-					root,
-				);
-				await this.#change(
-					{ board, card },
-					({ body }) =>
-						body.assignmentVersion === version ? { body: { dispatchedVersion: version } } : undefined,
-					root,
-				);
-			}
-		}
-	}
-
 	/** Decisions go directly to Inbox. Send terminal results at the next idle boundary. */
 	async #tellRuns(root: Root): Promise<void> {
-		await this.#dispatchAssignments(root);
 		const cards = new Map(this.#cards.map((row) => [row.card, row.body]));
 		const store = await root.get(BoardStore, {});
 		const ready = new Map<BoardId, Set<CardId>>();
@@ -2174,29 +2111,10 @@ class Engine {
 						body: { ...base, problem: problem("stopped", "Someone stopped the agent.") },
 						inner: { judged },
 					};
-				// Finishing an item can leave another assigned item queued behind a dependency.
-				const queued = this.#cards.some(
-					(c) =>
-						c.board === row.board &&
-						c.body.assignee === body.session &&
-						c.body.stage === "backlog" &&
-						!c.body.archived &&
-						c.body.dispatchedVersion !== c.body.assignmentVersion &&
-						this.#runs.some((r) => r.board === row.board && r.body.cards.includes(c.card)),
-				);
-				const quiet =
-					body.problem !== null || asking || inner.waiting || queued || facts.answeredAt <= inner.judged;
-				if (quiet) {
-					if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
-					return { body: base, inner: { judged } };
-				}
-				return {
-					body: {
-						...base,
-						problem: problem("stalled", "The agent stopped without offering the subtask or asking for anything."),
-					},
-					inner: { judged },
-				};
+				// A normal answer ends a turn, not an assignment. Only explicit
+				// reports and actual failures or dead dependencies need attention.
+				if (body.run === run && body.asking === asking && inner.judged === judged) return undefined;
+				return { body: base, inner: { judged } };
 			},
 			root,
 		);

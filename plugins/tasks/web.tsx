@@ -2,6 +2,8 @@ import { collect, defineFacet, sessionOf, Translations } from "@earendil-works/p
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	CheckRow,
+	Components,
+	componentOf,
 	pageHold,
 	thingPage,
 	useMessages,
@@ -13,8 +15,9 @@ import { CodingRailActions, CodingRailRows, CodingRailSections } from "@earendil
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { addStartOption } from "../../lib/option-web.tsx";
-import { appRoute } from "../board/contract.web.ts";
+import { AssignTicket, appRoute } from "../board/contract.web.ts";
 import { Asks, askFor } from "./asks.tsx";
+import { Assignment } from "./assignment.tsx";
 import { BoardButton } from "./board-button.tsx";
 import { hasBoard, ProjectBoard, SWITCHES, Task, TasksView, TaskTools, TaskView, ToBacklog } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -28,6 +31,7 @@ import { BoardTab } from "./tab.tsx";
 import { Waiting } from "./waiting.tsx";
 
 export default defineFacet((_host, self) => {
+	self.contribute(Components, [componentOf(AssignTicket, Assignment)]);
 	self.contribute(SessionParts, [
 		sidePart({
 			token: TaskTab,

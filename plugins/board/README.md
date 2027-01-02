@@ -2,7 +2,15 @@
 
 Saving a task starts nobody. Work directly in the current conversation when authorized. A lead can implement changes too. Check the checkout and coordinate overlapping edits. A finished card stays in history. No new card is required to answer questions, merge an approved change or deploy it. Use `follow_up` to track a separate change for review.
 
-For board-managed isolation, `start({})` schedules an assignment. The current turn keeps its original folder until the board moves the idle session. For authorized delegation, `start({split:true})` keeps this chat as lead. One worker can own several tickets.
+## Assign a ticket
+
+Open **Assign…** on a task card. Choose a project session to notify it without moving it. **Start in new worktree** creates a project session at HEAD, then assigns the ticket and sends the start request. **Start in project folder** shares the checkout instead. Under Git, unsaved changes stay in the original checkout. Outside Git the new session uses the project folder.
+
+For authorized delegation, native helper spawn also defaults to a new worktree. Pass `location: null` to share the caller's folder or `location: {folder: "/absolute/path"}` to reuse an existing checkout. Coordinate edits before sharing. Assign with `claim({task, subtask, assignee})`, using a project session id or a local helper name. Omit `assignee` to claim for yourself. Use the returned version for transfers and `close`. One agent can own several tickets and finish independent ones in any order. Record evidence and PR links in `comment`. Closing a ticket never merges code, removes a checkout or stops its agent.
+
+## Managed review
+
+Choose **Start with managed review** only when the board should prepare a branch and handle review and landing. `start({})` schedules this workflow for the whole task. The current turn keeps its original folder until the board moves the idle session. For authorized delegation, `start({split:true})` keeps this chat as lead. A run tracks already assigned tickets without starting their owners.
 
 A delegated subtask gets a native helper in the lead’s session and its own worktree in Git projects. Open **Agent** on the subtask to read or message that helper. To give it a sidebar chat from the start, use **Start in separate session** or `independent:true` on board `start`. Boards without a lead start independent sessions. A disabled native helper service does not silently opt into independent sessions.
 

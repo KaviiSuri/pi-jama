@@ -133,6 +133,17 @@ export function currentCard(cards: readonly Card[], session: NonNullable<Card["s
 	return current;
 }
 
+/** Only an open whole-task review reserves its checklist. A past assignment never owns new work. */
+export function reservedBy(desk: Desk | undefined, lead: Card["session"], cards: readonly Card[]) {
+	const seat = desk?.seat;
+	return !lead &&
+		desk?.begun &&
+		seat &&
+		cards.some((c) => c.session === seat && !c.archived && !isAbandoned(c) && !isDone(c))
+		? seat
+		: undefined;
+}
+
 /** Checklist work has no branch, job or board agent. */
 export const checklistItem = (card: Card) =>
 	!card.archived &&
@@ -142,21 +153,10 @@ export const checklistItem = (card: Card) =>
 	!card.autoStart &&
 	card.job === null;
 
-/** First available assignment per worker. Blocked assignments keep their place without stalling the queue. */
+/** Ready is per ticket, not a lock on the owner's other work. */
 export function activeItems(cards: readonly Card[], solo?: Card["session"]) {
-	const byId = new Map(cards.map((card) => [card.id, card]));
-	const active = new Map<string, Card>();
-	const priority = (card: Card) =>
-		card.dispatchedVersion && card.dispatchedVersion === card.assignmentVersion
-			? 0
-			: (card.assignmentOrder ?? card.number);
-	for (const card of cards) {
-		const owner = card.assignee ?? solo;
-		if (!owner || !checklistItem(card) || !unblocked(card, byId)) continue;
-		const first = active.get(owner);
-		if (!first || priority(card) < priority(first)) active.set(owner, card);
-	}
-	return new Set([...active.values()].map((card) => card.id));
+	const byId = new Map(cards.map((c) => [c.id, c]));
+	return new Set(cards.filter((c) => (c.assignee ?? solo) && checklistItem(c) && unblocked(c, byId)).map((c) => c.id));
 }
 
 /** Whether every card this one waits for is done. */
@@ -171,6 +171,7 @@ export function unblocked(card: Card, byId: ReadonlyMap<CardId, Card>): boolean 
 export function takesPlace(card: Card, byId: ReadonlyMap<CardId, Card>): boolean {
 	return (
 		card.stage === "working" &&
+		(card.job !== null || card.run !== "idle" || !card.session) &&
 		card.worker === "agent" &&
 		!card.archived &&
 		!card.asking &&

@@ -274,7 +274,9 @@ function Overview({
 										{each.card.title}
 									</a>
 								)}
-								<span className={styles.state}>{stateWords(each, t)}</span>
+								<span className={styles.state}>
+									{each.card.assignee && each.state === "idle" ? "Assigned" : stateWords(each, t)}
+								</span>
 								{each.card.branch !== "" || each.card.landed !== null ? (
 									<button onClick={() => go({ kind: "changes", card: each.card.id })} type="button">
 										{t("changes")}

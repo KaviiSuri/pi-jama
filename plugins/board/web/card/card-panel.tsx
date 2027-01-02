@@ -16,6 +16,7 @@ import {
 	homePath,
 	OpenInFullIcon,
 	useAction,
+	useComponent,
 	useHeld,
 	useLinks,
 	useNarrowViewport,
@@ -25,8 +26,9 @@ import { SessionFrame, useSessionTabs } from "@earendil-works/pi-roam/v1/web/cod
 import { SessionComposer, Transcript, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Card, CardDetail, CardId, Entry } from "../../contract.ts";
+import { AssignTicket } from "../../contract.web.ts";
 import { endpoint } from "../../shared/address.ts";
-import { asksNow, isAbandoned, isDone } from "../../shared/cards.ts";
+import { asksNow, checklistItem, isAbandoned, isDone, LEAD, reservedBy } from "../../shared/cards.ts";
 import styles from "../board.module.css";
 import { type BoardHeld, deskOf } from "../board-hold.ts";
 import { ago, shownOf, useT } from "../card-state.ts";
@@ -78,6 +80,7 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const t = useT();
 	const byId = byIdOf(held);
 	const card = byId.get(id);
+	const Assign = useComponent(AssignTicket);
 	const inSession = useSessionTabs() !== undefined;
 	const links = useLinks();
 	const [wide, setWide] = usePageSlot(Wide);
@@ -103,7 +106,7 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 	const run: Run = (call) => void action.overlap(call);
 	const both = wide && !narrow;
 	const manage = held.can.manage;
-	const session = card.session;
+	const session = card.session ?? card.assignee ?? null;
 	const helper = session && endpoint(session).conversation;
 	return (
 		<aside aria-label={card.title} className={styles.panel} data-wide={both ? "" : undefined} data-panel={card.id}>
@@ -141,22 +144,28 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 						{history ? "Current session" : "Original transcript"}
 					</Button>
 				)}
-				{helper && session && manage && card.stage === "working" && !card.archived && !card.promotion && (
-					<ConfirmPopover
-						title="Promote helper?"
-						text="Move this assignment, checkout and subscriptions into a private sidebar session. Recent messages go with it. The original transcript stays here. The old helper loses its tools, but Pi can still accept messages there."
-						act="Promote"
-						onConfirm={async (ctx) => void (await manage.promote({ card: card.id, source: session }, ctx))}
-						trigger={
-							<Button
-								hierarchy="secondary"
-								disabled={card.run !== "idle" || card.asking || !!card.job || !!card.review}
-							>
-								Promote
-							</Button>
-						}
-					/>
-				)}
+				{helper &&
+					card.session &&
+					session &&
+					manage &&
+					card.stage === "working" &&
+					!card.archived &&
+					!card.promotion && (
+						<ConfirmPopover
+							title="Promote helper?"
+							text="Move this assignment, checkout and subscriptions into a private sidebar session. Recent messages go with it. The original transcript stays here. The old helper loses its tools, but Pi can still accept messages there."
+							act="Promote"
+							onConfirm={async (ctx) => void (await manage.promote({ card: card.id, source: session }, ctx))}
+							trigger={
+								<Button
+									hierarchy="secondary"
+									disabled={card.run !== "idle" || card.asking || !!card.job || !!card.review}
+								>
+									Promote
+								</Button>
+							}
+						/>
+					)}
 				{card.promotion && (
 					<output>{card.promotion.error ? `Retrying promotion: ${card.promotion.error}` : "Promoting…"}</output>
 				)}
@@ -192,6 +201,15 @@ export function CardPanel({ held, workspace, board, card: id, onClose, onOpen }:
 						<ChangeLink board={board} card={card} held={held} workspace={workspace} />
 						<Handed card={card} held={held} />
 						{asks ? <Asked card={card} held={held} /> : null}
+						{Assign &&
+						manage &&
+						!held.data.info.config.paused &&
+						card.worker === "agent" &&
+						checklistItem(card) &&
+						!card.assignee &&
+						!reservedBy(deskOf(held, LEAD), held.data.orchestrator.session, held.data.cards) ? (
+							<Assign workspace={workspace} card={card} />
+						) : null}
 						<Needs card={card} detail={detail} held={held} key={`needs-${card.id}`} run={run} />
 						<Words card={card} detail={detail} held={held} key={`words-${card.id}`} />
 						<Facts byId={byId} card={card} held={held} onOpen={onOpen} run={run} />
@@ -409,6 +427,8 @@ function Needs({ held, card, detail, run }: { held: BoardHeld; card: Card; detai
 				) : null}
 			</div>
 		);
+	if (card.assignee && card.stage === "backlog")
+		return <p className={styles.quiet}>Assigned · Open Agent to see the conversation.</p>;
 	if (card.stage === "backlog" && card.autoStart)
 		return (
 			<div className={styles.buttons}>
@@ -428,7 +448,7 @@ function Needs({ held, card, detail, run }: { held: BoardHeld; card: Card; detai
 					hierarchy="primary"
 					onClick={() => run((ctx) => write.start({ card: card.id }, ctx))}
 				>
-					{t(isFull(held) ? "queue" : "start")}
+					{isFull(held) ? "Queue for managed review" : "Start with managed review"}
 				</Button>
 				{held.data.orchestrator.session && (
 					<Button

@@ -26,7 +26,7 @@ export async function setupCopy(): Promise<string> {
 	await cp(from, to, {
 		recursive: true,
 		filter: (path) =>
-			!/\/(node_modules|\.git|local|test|plugins\/pulls|vendor\/(?!worktree)[^/]+)(\/|$)/.test(
+			!/\/(node_modules|\.git|local|test|plugins\/(pulls|chat-sdk)|vendor\/(?!worktree)[^/]+)(\/|$)/.test(
 				path.slice(from.length - 1),
 			),
 	});

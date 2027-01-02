@@ -16,13 +16,13 @@ Keep discussion and small untracked changes in chat. When publishing, track one 
 | say a task waits for another task | `save` or `edit` with `waitsFor: ["Name"]` |
 | list what is open | `list`, with `label` or `closed: true` if needed |
 | list what is ready | `list`: the subtasks with `ready: true` |
-| claim or delegate a ticket | `claim` for yourself, or give an existing `assignee` session. Save the version for `close` and transfers. Work through `active` tickets first. |
+| claim or delegate a ticket | `claim` for yourself, or give `assignee` a project session id or a helper name in this chat. Keep the version for `close` and transfers. Independent tickets can finish in any order. |
 | follow without claiming | `subscribe` with `task` and optionally `subtask`. This follows from the current conversation only. Set `enabled: false` here to stop. Project and initiating leads, owners and dependencies still get automatic updates. |
 | close, resolve | `close` with a last `comment` |
 
-For authorized parallel work on this chat’s task, `start({split:true})` keeps this chat as lead. Use the board run to delegate and synthesize the results here. Never file a separate task just to get more workers. For solo work `start({})` offers board-managed isolation. You can also work directly.
+When delegation is authorized, reuse an agent or spawn one with its instructions. In a Git repository, native helper spawn defaults to a new worktree. Use `location: null` to share or `location: {folder: "/absolute/path"}` to reuse a checkout. A worktree starts at HEAD, without uncommitted edits. Coordinate writes in shared folders.
 
-Labels never start work. Close checklist items with evidence. Use board review for committed changes, not `close`.
+Assignment and updates are information, not permission to start. Record evidence or a PR link with `close`. Closing never merges code. For managed review, `start({})` requests an isolated assignment and `start({split:true})` keeps this chat as lead. Use `ready` for a managed change.
 
 ## Where a task stands
 
