@@ -56,6 +56,7 @@ export function MessageComposer({
 	const submit = useAction();
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
+	const prefix = useRef<ComposerValue<PersonChip> | undefined>(undefined);
 	if (!send) return <footer>Read only</footer>;
 	const ready = (value: ComposerValue<PersonChip>) => {
 		const { text, mentions } = serialize(value);
@@ -91,14 +92,20 @@ export function MessageComposer({
 					<Composer.InputGroup>
 						<Composer.Prompt aria-label={label} placeholder={label} />
 						<Composer.Controls className={s.controls}>
-							{scope && <MentionButton />}
+							{scope && <MentionButton prefix={prefix} />}
 							<Composer.Submit
 								aria-label={label === "Reply in thread" ? "Send reply" : "Send"}
 								disabled={!ready(draft)}
 							/>
 						</Composer.Controls>
 					</Composer.InputGroup>
-					{scope && <PersonPicker workspace={scope.channel} ask={canAsk ? () => setAsking(true) : undefined} />}
+					{scope && (
+						<PersonPicker
+							prefix={prefix}
+							workspace={scope.channel}
+							ask={canAsk ? () => setAsking(true) : undefined}
+						/>
+					)}
 					<ErrorLine text={submit.error} />
 				</Composer.Panel>
 			</Composer.Root>

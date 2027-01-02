@@ -24,6 +24,8 @@ import { Bot, BotProfile } from "../bots/contract.ts";
 import { ExternalChats } from "../bots/external.ts";
 import { Access, bridge, Restrict } from "./contract.ts";
 
+import { prompt, tag } from "./identity.ts";
+
 type Context = Ctx<PiRoamPrincipal>;
 type Scope = { bot: WorkspaceId; person: PersonId; channel: WorkspaceId; thing: ThingId; root: number };
 const denied = () => forbidden("Discussion unavailable");
@@ -76,7 +78,7 @@ export default defineFacet((host) => {
 	// Short-lived, one answer per grant. Restart discards all authority.
 	const grants = new Map<
 		string,
-		Scope & { expires: number; running?: boolean; reply?: number; publishing?: Promise<number> }
+		Scope & { name: string; expires: number; running?: boolean; reply?: number; publishing?: Promise<number> }
 	>();
 	host.serve(
 		Access,
@@ -90,13 +92,13 @@ export default defineFacet((host) => {
 				return scope;
 			}
 			return {
-				grant: async ({ channel, thing, root }, ctx) => {
+				grant: async ({ channel, thing, root, name }, ctx) => {
 					const scope = { channel, thing, root, person, bot };
-					await check(scope, ctx);
+					if ((await check(scope, ctx)) !== name) throw denied();
 					await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx);
 					for (const [id, g] of grants) if (g.expires <= Date.now()) grants.delete(id);
 					const grant = randomUUID();
-					grants.set(grant, { ...scope, expires: Date.now() + 300000 });
+					grants.set(grant, { ...scope, name, expires: Date.now() + 300000 });
 					return { grant };
 				},
 				revoke: async ({ grant }) => {
@@ -109,7 +111,7 @@ export default defineFacet((host) => {
 				invoke: async ({ grant }, ctx) => {
 					const scope = get(grant);
 					const { thing, root } = scope;
-					await check(scope, ctx);
+					if ((await check(scope, ctx)) !== scope.name) throw denied();
 					get(grant);
 					if (scope.reply) return scope.reply;
 					if (scope.running) throw denied();
@@ -137,14 +139,16 @@ export default defineFacet((host) => {
 							throw denied();
 						const replies = await ctx.get(ExternalReplies, {});
 						const text = await replies.root({ thing, root }, ctx);
+						const label = `${scope.name} · ${await tag(thing, root, bot)}`;
 						const name = await check(scope, ctx);
+						if (name !== scope.name) throw denied();
 						get(grant);
 						await control.send(
 							{
 								conversation,
 								requestId: grant,
 								author: { kind: "plugin", plugin: bridge.name, name: "Adda" },
-								text: `Answer as ${name} in this shared Adda discussion.\n${text}`,
+								text: prompt(name, text),
 							},
 							server,
 						);
@@ -169,7 +173,7 @@ export default defineFacet((host) => {
 										root,
 										bot,
 										person,
-										name,
+										name: label,
 										text: answer.text,
 										request: `bot:${grant}`,
 									},

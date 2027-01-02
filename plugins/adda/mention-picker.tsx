@@ -1,13 +1,18 @@
-import { Composer, IconButton } from "@earendil-works/elanor-react";
+import { Composer, type ComposerValue, IconButton } from "@earendil-works/elanor-react";
 import { type PersonId, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { usePeople } from "@earendil-works/pi-roam/v1/web";
-import { createContext, useMemo } from "react";
+import { createContext, type RefObject, useMemo } from "react";
 
 import type { AskProps } from "./ask.ts";
 export const MentionScope = createContext<Pick<AskProps, "channel" | "thing" | "name"> | null>(null);
 export type PersonChip = { person: PersonId; name: string; id: string; label: string };
 const triggers = [{ character: "@", spaces: 1 }];
-export function PersonPicker({ workspace, ask }: { workspace: WorkspaceId; ask: (() => void) | undefined }) {
+type Trigger = { prefix: RefObject<ComposerValue<PersonChip> | undefined> };
+export function PersonPicker({
+	workspace,
+	ask,
+	prefix,
+}: Trigger & { workspace: WorkspaceId; ask: (() => void) | undefined }) {
 	const people = usePeople(workspace);
 	const contacts = useMemo(
 		() =>
@@ -40,7 +45,15 @@ export function PersonPicker({ workspace, ask }: { workspace: WorkspaceId; ask: 
 			onItemPick={(person, match, { event }) => {
 				if ("ask" in person) {
 					// Only consume the empty picker trigger; preserve typed text and chips.
-					if (!match.query) actions.insert("", { at: match.range, reason: "item-press", event });
+					if (!match.query) {
+						const { start, end } = match.range;
+						const addedSpace = prefix.current === actions.getValue();
+						actions.insert("", {
+							at: { start: addedSpace ? start - 1 : start, end },
+							reason: "item-press",
+							event,
+						});
+					}
 					person.ask();
 					return;
 				}
@@ -74,15 +87,18 @@ export function PersonPicker({ workspace, ask }: { workspace: WorkspaceId; ask: 
 		</Composer.Suggestions>
 	);
 }
-export function MentionButton() {
+export function MentionButton({ prefix }: Trigger) {
 	const actions = Composer.useActions<PersonChip>();
 	return (
 		<IconButton
 			aria-label="Mention someone"
 			hierarchy="tertiary"
 			onClick={() => {
-				actions.focus({ at: "caret" });
-				actions.insert("@", { space: true });
+				// Append at a word boundary without overwriting a selected draft.
+				actions.focus({ at: "end" });
+				const last = actions.getValue().at(-1);
+				const space = typeof last === "string" && /\S$/u.test(last);
+				prefix.current = actions.insert(space ? " @" : "@") && space ? actions.getValue() : undefined;
 			}}
 		>
 			@

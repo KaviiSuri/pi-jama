@@ -9,7 +9,7 @@ export const Access = bridge.remote("access", {
 	hostAddress: () => Server(),
 	admission: obj({}),
 	methods: {
-		grant: method(obj({ ...discussion, channel: WorkspaceId }), ticket),
+		grant: method(obj({ ...discussion, channel: WorkspaceId, name: str() }), ticket),
 		invoke: method(ticket, int()),
 		revoke: method(ticket),
 	},
