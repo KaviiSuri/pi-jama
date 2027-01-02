@@ -33,3 +33,11 @@
 	flex-wrap: wrap;
 	margin-block-start: var(--semantic-dimension-space-gap-large);
 }
+.selection {
+	margin: var(--semantic-dimension-space-gap-large) 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	border-inline-start: 2px solid var(--semantic-color-border-secondary);
+	white-space: pre-wrap;
+	max-block-size: 36dvh;
+	overflow: auto;
+}

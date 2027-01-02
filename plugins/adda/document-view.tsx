@@ -1,4 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
+import type { ViewId } from "@earendil-works/pi-roam/v1";
 import {
 	CodeIcon,
 	DraftIcon,
@@ -15,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import s from "./document.module.css";
-import { boardView, documentLinks, type documentView, preview, type Reference, widgetView } from "./document-link.ts";
+import { boardView, documentLinks, preview, type Reference, widgetView } from "./document-link.ts";
 
 export function DocumentLinks({ text }: { text: string }) {
 	const base = useRegistry(LinkBase) ?? null;
@@ -39,7 +40,7 @@ function DocumentLink({ target }: { target: Reference }) {
 	if (!item) return <small>Pi link unavailable</small>;
 	return <OpenLink key={item.view} target={target} {...item} />;
 }
-function OpenLink({ target, name, view }: { target: Reference; name: string; view: typeof documentView }) {
+function OpenLink({ target, name, view }: { target: Reference; name: string; view: ViewId }) {
 	const sheet = useSheet();
 	const [piece, setPiece] = useState<readonly string[]>([]);
 	const widget = view === widgetView;

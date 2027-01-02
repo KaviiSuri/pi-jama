@@ -114,8 +114,8 @@ it(
 		}, ctx);
 	},
 );
-it("Adda loads without Markdown documents", { timeout: 15000 }, async (t) => {
-	const server = await testServer({ plugins, leaveOut: ["markdown-documents"] }, ctx);
+it("Adda loads without native content plugins", { timeout: 15000 }, async (t) => {
+	const server = await testServer({ plugins, leaveOut: ["markdown-documents", "html-widgets", "canvas"] }, ctx);
 	t.after(() => server.close(ctx));
 	const admin = await owner(server, ctx);
 	await (await server.client(admin, ctx)).root(async (c) => {
