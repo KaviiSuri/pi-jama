@@ -1,10 +1,13 @@
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { defineFacet, idOf, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type AppProps,
+	ArrowBackIcon,
 	appView,
 	ChatBubbleIcon,
 	ErrorLine,
+	GroupIcon,
 	homePath,
 	ManageDialog,
 	MenuIcon,
@@ -54,7 +57,6 @@ function Adda({ path }: AppProps) {
 	return (
 		<Spaces
 			key={`${me.person}:${target}`}
-			person={me.name}
 			storageKey={`kavii.adda:${me.person}`}
 			target={target}
 			room={(channel, open) => (
@@ -96,16 +98,16 @@ function Room({
 	return (
 		<>
 			<header>
-				<button type="button" className={s.menu} aria-label="Channels" onClick={open}>
+				<IconButton hierarchy="tertiary" className={s.menu} aria-label="Channels" onClick={open}>
 					<MenuIcon />
-				</button>
+				</IconButton>
 				<h1>
 					{direct ? "@" : "#"} {name}
 				</h1>
 				{canShare && (
-					<button type="button" onClick={() => share(true)}>
+					<Button hierarchy="tertiary" iconStart={<GroupIcon />} onClick={() => share(true)}>
 						Share
-					</button>
+					</Button>
 				)}
 			</header>
 			{sharing && canShare && <ManageDialog workspace={workspace} onClose={() => share(false)} />}
@@ -342,8 +344,8 @@ function count(n: number) {
 function Message({ p, children }: { p: Post | Reply; children?: React.ReactNode }) {
 	return (
 		<article data-id={p.id} data-post={"root" in p ? p.root : p.id} data-reply={"root" in p ? p.id : 0}>
-			<span aria-hidden="true" className={s.avatar} data-color={p.person.charCodeAt(p.person.length - 1) % 3}>
-				{p.name.slice(0, 1)}
+			<span aria-hidden="true" className={s.avatar}>
+				{Array.from(p.name)[0]}
 			</span>
 			<div>
 				<b title={p.person}>{p.name}</b> <time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
@@ -438,9 +440,9 @@ function Thread({ firstUnread, root, recent, thread, reply, close }: ThreadProps
 			}}
 		>
 			<header>
-				<button type="button" aria-label="Back to conversation" onClick={close}>
-					←
-				</button>
+				<IconButton hierarchy="tertiary" aria-label="Back to conversation" onClick={close}>
+					<ArrowBackIcon />
+				</IconButton>
 				Thread <FollowButton root={root.id} />
 			</header>
 			<div
