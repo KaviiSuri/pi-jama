@@ -1,0 +1,459 @@
+--- a/plugins/oddship.genui/CompactCard.tsx
++++ b/plugins/oddship.genui/CompactCard.tsx
+@@ -3,6 +3,7 @@
+ import { readCard } from "./compact.ts";
+ import { GenUI } from "./Inline.tsx";
+ import { Analysis } from "./Analysis.tsx";
++import { DatasetView } from "./DatasetView.tsx";
+ import { InlineMedia } from "./InlineMedia.tsx";
+ import css from "./gallery.module.css";
+ 
+@@ -18,7 +19,8 @@
+ 	if (card.kind === "review") return <GenUI source={card.source} scope={scope} insert={insert} />;
+ 	return (
+ 		<section className={css.block} aria-label="Interactive UI">
+-			{card.kind === "analysis" ? <Analysis data={card.data} offer={offer} /> :
++			{card.kind === "dataset" ? <DatasetView data={card.data} session={session} conversation={conversation} /> :
++			card.kind === "analysis" ? <Analysis data={card.data} offer={offer} /> :
+ 				<InlineMedia data={card.data} session={session} conversation={conversation} />}
+ 			<details className={css.options}><summary>Source</summary><pre>{source}</pre></details>
+ 		</section>
+--- a/plugins/oddship.genui/compact.ts
++++ b/plugins/oddship.genui/compact.ts
+@@ -3,6 +3,7 @@
+ import { validateBlock } from "./author.ts";
+ import { compare, decision, plan, research } from "./reviews.ts";
+ import { analysis } from "./analysis.ts";
++import { dataset, datasetSchema } from "./dataset.ts";
+ import { media } from "./media.ts";
+ 
+ const title = str({ min: 1, max: 100 });
+@@ -57,6 +58,7 @@
+ 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("Expected a GenUI object.");
+ 	const { kind, ...input } = parsed;
+ 	if (kind === "analysis") return { kind: "analysis", data: analysis(input) } as const;
++	if (kind === "dataset") return { kind: "dataset", data: dataset(checked(datasetSchema, input)) } as const;
+ 	if (kind === "media") return { kind: "media", data: media(input) } as const;
+ 	const result = kind === "chart" ? chart(checked(chartSchema, input))
+ 		: kind === "compare" ? compare(checked(compareSchema, input))
+--- a/plugins/oddship.genui/media.ts
++++ b/plugins/oddship.genui/media.ts
+@@ -19,12 +19,16 @@
+ 	const { kind, source, path, alt } = input as Record<string, unknown>;
+ 	if ((kind !== undefined && kind !== "media") || (source !== "working" && source !== "uploads"))
+ 		throw new Error("Choose working or uploads for media.");
+-	if (typeof path !== "string" || path.length > 1024 || invisible.test(path) || /[\\:%?#<>"|*`]/.test(path) ||
+-		path.startsWith("~") || (source === "uploads" && path.includes("/")) ||
+-		path.split("/").some(part => !part || part.startsWith(".") || part.length > 255 || part.endsWith(".") || part.trim() !== part || device.test(part)))
+-		throw new Error("Use a relative working-folder path or just the session upload filename.");
++	checkPath(source, path);
+ 	if (!image.test(path) && !video.test(path)) throw new Error("Unsupported image or video extension.");
+ 	if (alt !== undefined && (typeof alt !== "string" || !alt.trim() || alt.length > 240 || invisible.test(alt) || alt.includes("`")))
+ 		throw new Error("Use a short, single-line media description.");
+ 	return { kind: "media", source, path, ...(alt === undefined ? {} : { alt }) };
+ }
++
++export function checkPath(source: Media["source"], path: unknown): asserts path is string {
++	if (typeof path !== "string" || path.length > 1024 || invisible.test(path) || /[\\:%?#<>"|*`]/.test(path) ||
++		path.startsWith("~") || (source === "uploads" && path.includes("/")) ||
++		path.split("/").some(part => !part || part.startsWith(".") || part.length > 255 || part.endsWith(".") || part.trim() !== part || device.test(part)))
++		throw new Error("Use a relative working-folder path or just the session upload filename.");
++}
+--- a/plugins/oddship.genui/worker.ts
++++ b/plugins/oddship.genui/worker.ts
+@@ -7,6 +7,7 @@
+ import { lookup } from "./lookup.ts";
+ import { chartSchema, compact, compareSchema, decisionSchema, planSchema, researchSchema } from "./compact.ts";
+ import { analysisSchema } from "./analysis-schema.ts";
++import { datasetSchema } from "./dataset.ts";
+ import { mediaSchema } from "./media-schema.ts";
+ import { LIMITS } from "./core/catalog.ts";
+ import { genuiPlugin } from "./plugin.ts";
+@@ -14,7 +15,7 @@
+ const result = union([obj({ ok: lit(true), fence: str() }), obj({ ok: lit(false), error: str() })]);
+ const guidance = `Default to GenUI whenever a visual or interaction makes an answer easier to understand or act on. Don’t wait for a UI request. Before sending a list of options, a table or a formula, check what the reader could choose, explore or adjust. Keep simple facts and status updates in prose. Avoid decorative UI and unnecessary questions. Respect plain-text requests. Skip background and agent messages.
+ Lead with the conclusion, then show one useful view. “How much cheaper?” → “$3.” “Compare plans” → compare with prices and inspectable trade-offs. “Show the trend” → Chart with real labels and units. “How does this work?” → diagram when relationships matter. Do not repeat the card as a list.
+-Inspect api("oddship__genui"). Use chart for measured comparisons and trends, decision for choices, plan for edits now, research for cited findings, analysis for monetary pivots and media for previews. For work to reopen or maintain, update one named document or requested file and link it; reuse existing reviews. Inline drafts are not saved approvals.
++Inspect api("oddship__genui"). Use dataset for file-backed tables and charts (viewer Files access, live or saved snapshot), chart for inline measured comparisons and trends, decision for choices, plan for edits now, research for cited findings, analysis for monetary pivots and media for previews. For work to reopen or maintain, update one named document or requested file and link it; reuse existing reviews. Inline drafts are not saved approvals.
+ Custom ui DSL (? optional, use named arguments to skip parameters):
+ ${signatures}
+ Actions: ${actions}. Use lookup for worked examples or reference for full syntax. Declare $state first, use arrays for children. Validate unfenced DSL. Copy each successful fence verbatim at top level; fix errors or use prose.
+@@ -28,6 +29,14 @@
+ 			sections: [section("genui", () => guidance)],
+ 			tools: [
+ 				defineTool({
++					name: agentTool("oddship.genui", "dataset"),
++					description: "Reference a working-folder relative file or uploads basename. CSV/TSV headers or JSON array/JSONL records, UTF-8 ≤256 KiB. Table: 1–16 columns, ≤200 rows. Bar/line: [label, numeric field], unit, ≤128 rows. Live rereads on open/refresh. Snapshot requires an already saved copy and its lowercase SHA-256. Only shareable paths and column names; no file data in the fence. Copy it unchanged.",
++					replay: "safe",
++					parameters: datasetSchema,
++					structuredOutputSchema: result,
++					execute: async input => answered(compact("dataset", input)),
++				}),
++				defineTool({
+ 					name: agentTool("oddship.genui", "lookup"),
+ 					description: "Find working DSL examples by keyword, recipe or up to six comma-separated component names. Empty query lists the catalog.",
+ 					replay: "safe",
+--- a/plugins/oddship.genui/core/data.ts
++++ b/plugins/oddship.genui/core/data.ts
+@@ -1,5 +1,5 @@
+ // SPDX-License-Identifier: Apache-2.0
+-// Modified for oddship.genui: added the license header; see NOTICE.
++// Modified for oddship.genui: added the license header and bounded sparse table expansion; see NOTICE.
+ // Data by reference: `Load("path")` reads a file the host fetched before
+ // evaluation, so agents bind tool results instead of retyping their values;
+ // `Snippet("path", from, to)` shows lines of a file the same way.
+@@ -367,6 +367,8 @@
+ function table(records: readonly string[][]): Record<string, Value>[] {
+   const [header, ...rows] = records;
+   if (header === undefined) return [];
++  // A short sparse file can expand to millions of padded fields. Bound it before allocating records.
++  if (header.length * rows.length > 500_000) throw new DataError("table exceeds 500,000 cells");
+   const seen = new Set<string>();
+   for (const name of header) {
+     if (seen.has(name)) throw new DataError(`the header names column "${name}" twice`);
+--- a/plugins/oddship.genui/test/cards.mjs
++++ b/plugins/oddship.genui/test/cards.mjs
+@@ -6,13 +6,13 @@
+ // Bundle just our TS. Use Pi's actual schema validators, not the browser host stubs.
+ const result = await build({
+ 	stdin: { contents: `export { default as worker } from './worker.ts';
+-		export { readCard } from './compact.ts'; export * from './analysis.ts';`, resolveDir: process.cwd() },
++		export { loadDataset } from "./dataset.ts"; export { readCard } from './compact.ts'; export * from './analysis.ts';`, resolveDir: process.cwd() },
+ 	bundle: true, write: false, platform: "node", format: "esm",
+ 	plugins: [{ name: "host", setup(b) {
+ 		b.onResolve({ filter: /^@earendil-works\/pi-roam\// }, ({ path }) => ({ path: import.meta.resolve(path), external: true }));
+ 	} }],
+ });
+-const { worker, readCard, analysis, decimal, pivot, crossTab } = await import(
++const { worker, loadDataset, readCard, analysis, decimal, pivot, crossTab } = await import(
+ 	"data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
+ );
+ let extension;
+@@ -78,3 +78,67 @@
+ 	for (const bad of [{ values: [1, 2, 3] }, { labels: ["A", "A"] }, { source: " " }, { url: "file" }])
+ 		assert.throws(() => readCard(JSON.stringify({ kind: "chart", ...sample, ...bad })));
+ });
++
++const spec = { title: "Latency", view: "bar", source: "working", path: "metrics/app.csv", mode: "live", columns: ["name", "ms"], unit: "ms" };
++const base = "name,ms,private\nfirst,1,secret\nsecond,2,other";
++const file = (text, path = "/work/metrics/app.csv") => ({ path, size: Buffer.byteLength(text), modified: 10, kind: "file" });
++const content = text => ({ kind: "text", text, size: Buffer.byteLength(text) });
++async function preview(input, text) {
++	const card = await author("dataset", input);
++	return loadDataset(card.data, "/work", async path => file(text, path), async () => content(text), () => true);
++}
++
++test("dataset validates paths and card metadata before loading", async () => {
++	for (const path of ["/a.csv", "../a.csv", "a/.secret.tsv", "https://host/test.json", "a%2fb.csv", "data.exe", "a\\b.csv", "~x/data.json", "CON.csv"])
++		assert.throws(() => readCard(JSON.stringify({ kind: "dataset", ...spec, path })));
++	for (const change of [{ mode: "snapshot" }, { sha256: "a".repeat(64) }, { source: "uploads" }, { machine: "other" },
++		{ columns: ["name", "name"] }, { unit: "" }, { columns: ["one"] }, { view: "table" }, { rows: [] }])
++		assert.throws(() => readCard(JSON.stringify({ kind: "dataset", ...spec, ...change })));
++});
++
++test("dataset projects only named fields, reloads current values, and never treats cells as code", async () => {
++	const first = await preview(spec, base);
++	const wide = Array.from({length: 3000}, (_, i) => `f${i}`).join(",");
++	assert.ok((await preview(spec, wide + "\nx".repeat(200))).error);
++	assert.deepEqual(first.node.props.series, [1, 2]);
++	assert.ok(!JSON.stringify(first).includes("secret"));
++	assert.deepEqual((await preview(spec, base.replace("second,2", "second,3"))).node.props.series, [1, 3]);
++	const table = { ...spec, view: "table", source: "uploads", path: "x.tsv" };
++	delete table.unit;
++	assert.deepEqual((await preview(table, "name\tms\nSend(secret)\t0")).node.props.rows, [["Send(secret)", 0]]);
++	for (const ext of ["json", "jsonl", "ndjson"]) {
++		const row = '{"name":"A","ms":-3.5}';
++		assert.deepEqual((await preview({ ...spec, path: `x.${ext}` }, ext === "json" ? `[${row}]` : row)).node.props.series, [-3.5]);
++	}
++	for (const text of ["name,ms\nx,n/a", "ms\n2", "name,ms\nx,1e400", "name,ms\n" + "a,1\n".repeat(129)])
++		assert.ok((await preview(spec, text)).error);
++	for (const text of ["not json", '[{"name":"A","ms":{"kind":"action"}}]', '[{"name":"A","ms":{}}]'])
++		assert.ok((await preview({ ...spec, path: "x.json" }, text)).error);
++});
++
++test("dataset refuses denied, redirected, changing, oversized and cancelled reads without disclosing values", async () => {
++	const entry = file(base);
++	let reads = 0;
++	const read = async () => { reads++; return content(base); };
++	const denied = async () => { throw Error("private diagnostic"); };
++	for (const info of [denied, async () => ({ ...entry, path: "/elsewhere" }), async () => ({ ...entry, size: 300000 }), async () => ({ ...entry, kind: "folder" })]) {
++		const result = await loadDataset(spec, "/work", info, read, () => true);
++		assert.ok(result.error && !result.error.includes("private"));
++	}
++	assert.ok((await loadDataset(spec, "/work", async () => entry, read, () => false)).error);
++	assert.equal(reads, 0);
++	assert.ok((await loadDataset(spec, "/work", async () => entry, denied, () => true)).error);
++	let i = 0;
++	assert.ok((await loadDataset(spec, "/work", async () => ({ ...entry, modified: i++ }), read, () => true)).error);
++});
++
++test("snapshot verifies saved bytes including BOM and never falls back to changed data", async () => {
++	const { createHash } = await import("node:crypto");
++	for (const bom of ["", "\uFEFF"]) {
++		const sha256 = createHash("sha256").update(bom + base).digest("hex");
++		const saved = { ...spec, mode: "snapshot", sha256 };
++		const result = await loadDataset(saved, "/work", async () => file(bom + base), async () => ({ ...content(bom + base), text: base }), () => true);
++		assert.deepEqual(result.node.props.series, [1, 2]);
++		assert.match((await preview(saved, base + "\n")).error, /Snapshot changed/);
++	}
++});
+--- a/plugins/oddship.genui/test/browser.mjs
++++ b/plugins/oddship.genui/test/browser.mjs
+@@ -23,7 +23,7 @@
+ export const useWatch=view=>view && window.live;
+ const read={view:{},entries:async()=>({items:window.entries})};
+ // This isolated renderer tests interactions. Real host schema checks run in the worker tests.
+-export const str=()=>({}),arr=str,opt=str,bool=str,oneOf=str,obj=str,checkValue=()=>undefined;
++export const str=()=>({}),arr=str,num=str,opt=str,bool=str,oneOf=str,obj=str,checkValue=()=>undefined;
+ export const Files={};
+ export const useConversationLocation=()=>({kind:'ready',chosen:{machine:'test',folder:'/project'}});
+ window.fileCalls=[];
+--- a/plugins/oddship.genui/README.md
++++ b/plugins/oddship.genui/README.md
+@@ -42,6 +42,7 @@
+ - `oddship__genui__plan({ title, steps })` builds a review of one to six steps. Give each a unique short `id` and single-line `text`. Optional `dependsOn` lists earlier IDs; `previous` shows the former wording for comparison. Switch steps off to exclude them. Expand a step to edit or comment. Resolve missing prerequisites before drafting.
+ - `oddship__genui__research({ title, findings })` reviews one to five findings. Supply `claim`, `source`, optional `date`, `evidence` and `support` (`Direct`, `Inference`, `Disputed` or `Unknown`). A follow-up or comment includes that finding. Sources are supplied labels, not fetched or independently verified citations.
+ - `oddship__genui__analysis({ title, dimensions, measure, currency, rows })` charts a single monetary measure. Use one to five distinct dimensions, an uppercase currency code and up to 200 rows. Each row contains the dimension values in order, then the signed amount. All cells are strings. Use plain decimal amounts, up to 16 whole digits and two fractional digits. No currency conversion or rounding is performed.
++- `oddship__genui__dataset({ title, source, path, mode, view, columns, unit?, sha256? })` displays a sortable table or bar/line chart. Like media, use a working-folder relative path or uploads basename. CSV and TSV need headers; JSON needs an array of records; JSONL and NDJSON take one record per line. UTF-8, 256 KiB maximum. Select 1–16 scalar fields and ≤200 rows for `table`, or `[label, numeric field]`, a unit and ≤128 rows for `bar` or `line`. For example: `{"title":"Latency","source":"working","path":"metrics.csv","mode":"live","view":"bar","columns":["region","ms"],"unit":"ms"}`.
+ - `oddship__genui__media({ source, path, alt })` describes an image or video. For `working`, name a relative file in the current conversation folder. For `uploads`, use just the filename in this session’s uploads, including its generated prefix. `alt` is optional. This tool does not check whether a file exists.
+ - `oddship__genui__validate({ source })` takes one unfenced DSL string. It runs the same compiler and initial evaluation as chat. On success, copy `fence` unchanged at the top level of the answer. On failure, use `error` to correct the block or answer in prose. Blocks that need pasted data cannot be previewed by the tool.
+ 
+@@ -64,6 +65,7 @@
+ ## Permissions and privacy
+ 
+ - The authoring tools run locally in the session worker. They do not execute UI actions, access files or send messages. Use only shareable data in tool arguments and answers.
++- Dataset cards read as the viewer through Pi Files, not as the author. `live` reads on mount and **Refresh**, not continuously. `snapshot` references an already saved file with its lowercase SHA-256; a missing, changed or inaccessible file does not fall back to live data. Keep the saved copy in place; use a secure browser context to verify it. Metadata (including path, fields and digest) is visible to conversation readers. The viewer receives the whole file. Selecting columns controls presentation, not permission. No data values are saved in chat or browser storage by this card, and it cannot run DSL or send drafts. `Load()` remains paste-only.
+ - Media previews open automatically. Use **Hide preview** to collapse one and **Show preview** to reload it. The browser requests the file through Pi Files as the viewer, on the conversation’s current machine. A changed location or file can change the preview. Absolute paths, hidden paths, external URLs, SVG and paths resolving elsewhere are rejected. Session uploads require a standard Pi machine layout with sibling scratch and uploads folders. Videos use controls, not autoplay; playback depends on browser codecs. Reload after a signed playback address expires.
+ - All chart rows, citations and filenames in an answer are visible to conversation readers even when the preview is collapsed. Do not include private data.
+ - The browser renderer uses your existing conversation read access to follow assistant output and the host composer to insert draft text. Treat generated forms, links and clipboard actions as untrusted. Review destinations before opening links.
+--- /dev/null
++++ b/plugins/oddship.genui/dataset.ts
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: MIT
++import { arr, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-roam/v1";
++import { parseDataFile } from "./core/data.ts";
++import type { Scalar, UiNode } from "./core/types.ts";
++import { checkPath } from "./media.ts";
++
++export const datasetSchema = obj({
++	title: str({ min: 1, max: 100 }), source: oneOf("working", "uploads"), path: str({ min: 1, max: 1024 }),
++	mode: oneOf("live", "snapshot"), sha256: opt(str({ min: 64, max: 64 })),
++	view: oneOf("table", "bar", "line"), columns: arr(str({ min: 1, max: 100 }), { min: 1, max: 16 }),
++	unit: opt(str({ min: 1, max: 64 })),
++});
++export type Dataset = Static<typeof datasetSchema>;
++
++export function dataset(data: Dataset) {
++	const { source, path, title, columns, view, unit, mode, sha256 } = data;
++	checkPath(source, path);
++	if (!/\.(csv|tsv|json|jsonl|ndjson)$/i.test(path)) throw Error("Use CSV, TSV, JSON, JSONL or NDJSON.");
++	if ([title, ...columns, unit ?? "-"].some(s => !s.trim() || /[\p{Cc}\p{Cf}`]/u.test(s)) || new Set(columns).size !== columns.length)
++		throw Error("Use distinct fields and nonempty, single-line labels.");
++	if (view === "table" ? unit !== undefined : columns.length !== 2 || !unit)
++		throw Error("For charts supply [label field, number field] and a unit. Omit unit for tables.");
++	if (mode === "snapshot" ? !sha256 || !/^[a-f0-9]{64}$/.test(sha256) : sha256 !== undefined)
++		throw Error("Only snapshots require a saved file's lowercase SHA-256.");
++	return data;
++}
++
++const maxBytes = 256 * 1024;
++type Entry = { kind: string; path: string; size: number; modified: number };
++type Content = { kind: "text"; text: string; size: number } | { kind: "download"; size: number };
++export type Result = { node: UiNode; modified: number } | { error: string };
++
++// Only host-provided location and viewer-bound methods. No signed URLs, agent access or shared cache.
++export async function loadDataset(data: Dataset, folder: string, info: (path: string) => Promise<Entry>,
++	read: (path: string) => Promise<Content>, active: () => boolean): Promise<Result> {
++	const unavailable = { error: "File unavailable. Check its location and your Pi Files access." };
++	const large = { error: "Use a UTF-8 file of at most 256 KiB." };
++	try {
++		const relative = folder.replace(/[\\/]$/, "") + "/" + dataset(data).path;
++		const path = folder.startsWith("/") ? relative : relative.replaceAll("/", "\\");
++		const before = await info(path);
++		if (!active() || before.kind !== "file" || before.path !== path) return unavailable;
++		if (before.size > maxBytes) return large;
++		const file = await read(path);
++		if (!active()) return unavailable;
++		if (file.kind !== "text" || file.size > maxBytes) return large;
++		const after = await info(path);
++		if (!active() || after.kind !== "file" || after.path !== path) return unavailable;
++		if (file.size !== before.size || after.size !== before.size || after.modified !== before.modified)
++			return { error: "File changed during the read. Try again." };
++		if (data.mode === "snapshot") {
++			// Pi Files strips an initial UTF-8 BOM but returns the original byte length.
++			const bytes = new TextEncoder().encode(file.text);
++			const original = bytes.length + 3 === file.size ? new Uint8Array([239, 187, 191, ...bytes]) : bytes;
++			if (!globalThis.crypto?.subtle) return { error: "Open Pi in a secure context to verify snapshots." };
++			const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", original));
++			if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== data.sha256)
++				return { error: "Snapshot changed. Restore the saved file to see this version." };
++		}
++		return project(data, file.text, after.modified);
++	} catch { return unavailable; }
++}
++
++// Project only the requested scalar fields into inert renderer props. Never evaluate file text as DSL.
++function project(data: Dataset, text: string, modified: number): Result {
++	const parsed = parseDataFile(data.path, text);
++	if (!parsed.ok || !Array.isArray(parsed.value) || !parsed.value.length)
++		return { error: "Expected records with column headers or a nonempty array of JSON records." };
++	const limit = data.view === "table" ? 200 : 128;
++	if (parsed.value.length > limit) return { error: `Over ${limit} rows. Select a smaller file; no rows were dropped.` };
++	const rows: Scalar[][] = [];
++	for (const record of parsed.value) {
++		const row: Scalar[] = [];
++		for (const name of data.columns) {
++			if (!record || typeof record !== "object" || Array.isArray(record) || !Object.hasOwn(record, name))
++				return { error: `Missing field: ${name}.` };
++			const value = (record as Record<string, unknown>)[name];
++			if (!(value === null || typeof value === "boolean" || (typeof value === "string" && value.length <= 2048) ||
++				(typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)))
++				return { error: `Expected short text, boolean, null or a safe number in ${name}.` };
++			row.push(value);
++		}
++		rows.push(row);
++	}
++	if (data.view === "table") return { modified, node: { kind: "node", key: "table", type: "Table", props: { columns: [...data.columns], rows } } };
++	const labels = rows.map(row => String(row[0] ?? ""));
++	if (labels.some(label => !label.trim() || label.length > 256) || rows.some(row => typeof row[1] !== "number"))
++		return { error: "Charts need short labels and a number for each row." };
++	return { modified, node: { kind: "node", key: "chart", type: "Chart", props: {
++		type: data.view, labels, series: rows.map(row => row[1] as number), unit: data.unit!,
++	} } };
++}
+--- /dev/null
++++ b/plugins/oddship.genui/DatasetView.tsx
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: MIT
++import { useEffect, useEffectEvent, useState } from "react";
++import type { SessionId } from "@earendil-works/pi-roam/v1";
++import { Files } from "@earendil-works/pi-roam/v1/files";
++import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
++import { type PlainAccess, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
++import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
++import { type Dataset, loadDataset, type Result } from "./dataset.ts";
++import { Button } from "./ui.tsx";
++import { Views } from "./Views.tsx";
++
++export function DatasetView({ data, session, conversation }: { data: Dataset; session: string; conversation: string }) {
++	const me = useMe();
++	const workspace = session as SessionId;
++	const where = useConversationLocation(workspace, conversation as ConversationKey);
++	const chosen = where.kind === "ready" ? where.chosen : null;
++	return <div style={{ overflowWrap: "anywhere" }}>
++		<strong>{data.title}</strong>
++		<div><small>{data.mode === "live" ? "Live file · refresh to update" : "Saved snapshot"} · {data.source === "working" ? "Working folder" : "Uploads"} · <bdi>{data.path}</bdi></small></div>
++		{me?.kind === "person" && chosen ? <Access key={JSON.stringify([me.person, session, conversation, chosen, data])}
++			workspace={workspace} chosen={chosen} data={data} /> : <Status loading={where.kind === "loading"} />}
++	</div>;
++}
++
++function Status({ loading }: { loading: boolean }) {
++	return <div role="status">{loading ? "Reading data…" : "Dataset unavailable. Check your Pi Files access."}</div>;
++}
++
++function Access({ workspace, chosen, data }: { workspace: SessionId; chosen: Location; data: Dataset }) {
++	const hold = useHeld(Files, { workspace, machine: chosen.machine }, ["access", "home"]);
++	if (hold.kind !== "ready") return <Status loading={hold.kind === "loading"} />;
++	const { home, access } = hold.held.data;
++	let folder: string = chosen.folder;
++	if (data.source === "uploads") {
++		if (home.kind !== "found" || !/[\\/]scratch$/.test(home.scratch) || !/^[a-zA-Z0-9_-]+$/.test(workspace))
++			return <Status loading={false} />;
++		folder = home.scratch.slice(0, -"scratch".length) + "uploads/" + workspace;
++	}
++	// Drop all previous rows on access changes, including when a read grant narrows.
++	return <Reader key={JSON.stringify([folder, access])} data={data} folder={folder} files={hold.held.plain} />;
++}
++
++function Reader({ files, folder, data }: { files: PlainAccess<typeof Files>; folder: string; data: Dataset }) {
++	const [result, show] = useState<Result>();
++	const [revision, refresh] = useState(0);
++	const action = useAction();
++	const load = useEffectEvent(async (active: () => boolean) => {
++		const done = await action.overlap(ctx => loadDataset(data, folder,
++			path => files.info({ path }, ctx), path => files.read({ path }, ctx), active));
++		if (active()) show(done.kind === "done" ? done.value : { error: "Read interrupted." });
++	});
++	useEffect(() => {
++		let current = true;
++		void load(() => current);
++		return () => { current = false; };
++	}, [revision]);
++	if (!result) return <Status loading />;
++	return <>
++		{"error" in result ? <div role="status">{result.error}</div> : <>
++			<small>{data.mode === "snapshot" ? "Verified · " : ""}File modified {new Date(result.modified).toLocaleString()}</small>
++			<Views nodes={[result.node]} change={() => {}} />
++		</>}
++		<Button onClick={() => { show(undefined); refresh(n => n + 1); }}>
++			{"error" in result ? "Retry" : data.mode === "snapshot" ? "Verify again" : "Refresh"}
++		</Button>
++	</>;
++}
+--- /dev/null
++++ b/plugins/oddship.genui/test/files.mjs
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: MIT
++// Run under Pi Roam's testing/register hook, with a disposable server and no live data.
++import assert from 'node:assert/strict';
++import { mkdtemp, realpath, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import test from 'node:test';
++import { BACKGROUND_CONTEXT as context } from '@earendil-works/pi-roam/v1';
++import { Project } from '@earendil-works/pi-roam/v1/coding';
++import { ThisDevice } from '@earendil-works/pi-roam/v1/environments';
++import { Files } from '@earendil-works/pi-roam/v1/files';
++import { makeWorkspace, OneThing, Things } from '@earendil-works/pi-roam/v1/server';
++import { SessionWorkspace } from '@earendil-works/pi-roam/v1/sessions';
++import { ids, owner, person, testServer } from '@earendil-works/pi-roam/v1/testing';
++import { build } from 'esbuild';
++
++const bundle = await build({ entryPoints: ['dataset.ts'], bundle: true, write: false, platform: 'node', format: 'esm',
++	plugins: [{ name: 'host', setup(b) {
++		b.onResolve({ filter: /^@earendil-works\/pi-roam\// }, ({ path }) => ({ path: import.meta.resolve(path), external: true }));
++	} }],
++});
++const { loadDataset } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
++
++test('Pi Files checks each viewer; live rereads and link redirects are refused', async () => {
++	const root = await realpath(await mkdtemp(join(tmpdir(), 'dataset-')));
++	const folder = join(root, 'project');
++	const server = await testServer({}, context);
++	try {
++		await mkdir(folder);
++		await writeFile(join(folder, 'data.csv'), 'who,score\nA,3');
++		await writeFile(join(root, 'data.csv'), 'who,score\nB,9');
++		await symlink(join(root, 'data.csv'), join(folder, 'link.csv'));
++		const author = await owner(server, context);
++		const target = await server.host.root(async ctx => {
++			const things = await ctx.get(Things, {});
++			const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value;
++			const by = { kind: 'person', person: author.person };
++			const project = await makeWorkspace(things, Project, { workspace: await things.pi({}, ctx), name: 'Data',
++				input: { machine, folder: ids.folder(folder) }, by }, ctx);
++			const chat = await makeWorkspace(things, SessionWorkspace, { workspace: project.workspace, name: 'Chart', input: {}, by }, ctx);
++			return { workspace: chat.workspace, machine };
++		}, context);
++		const guest = await person(server, { name: 'Guest', in: [target.workspace], role: 'viewer' }, context);
++		async function preview(who, dir, path = 'data.csv') {
++			const client = await server.client(who, context);
++			return client.root(async ctx => {
++				const files = await ctx.get(Files, target);
++				return loadDataset({ title: 'Scores', source: 'working', mode: 'live', path, view: 'table', columns: ['score'] },
++					dir, p => files.info({ path: p }, ctx), p => files.read({ path: p }, ctx), () => true);
++			}, context);
++		}
++		assert.deepEqual((await preview(author, folder)).node.props.rows, [[3]]);
++		assert.deepEqual((await preview(guest, folder)).node.props.rows, [[3]]);
++		assert.deepEqual((await preview(author, root)).node.props.rows, [[9]]);
++		assert.match((await preview(guest, root)).error, /access/);
++		assert.match((await preview(author, folder, 'link.csv')).error, /access/);
++		await writeFile(join(folder, 'data.csv'), 'who,score\nA,4');
++		assert.deepEqual((await preview(guest, folder)).node.props.rows, [[4]]);
++	} finally {
++		await server.close(context);
++		await rm(root, { recursive: true, force: true });
++	}
++});
