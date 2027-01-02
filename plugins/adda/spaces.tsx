@@ -63,11 +63,12 @@ export function Spaces({
 	}
 	if (loose.channels.length) groups.set(PI_WORKSPACE, loose);
 	const all = [...groups.values()];
-	const current =
-		all.find((g) => g.workspace === selected || g.channels.some((c) => c.workspace === selected)) ??
-		all.find((g) => g.channels.length) ??
-		all[0];
-	const channel = current?.channels.find((c) => c.workspace === selected) ?? current?.channels[0];
+	const matching = all.find((g) => g.workspace === selected || g.channels.some((c) => c.workspace === selected));
+	const denied = target && target !== PI_WORKSPACE && target === selected && !matching;
+	const current = matching ?? all.find((g) => g.channels.length) ?? all[0];
+	const channel = denied
+		? undefined
+		: (current?.channels.find((c) => c.workspace === selected) ?? current?.channels[0]);
 	const canCreate = pi.kind === "ready" && pi.held.data.makes?.includes(Space.name) && pi.held.can.make;
 	function go(id: WorkspaceId) {
 		select(id);
@@ -112,6 +113,7 @@ export function Spaces({
 						<h1 title={current?.name}>{current?.name ?? "Adda"}</h1>
 					</header>
 					<div className={s.links}>
+						{denied && <p>This destination is unavailable. Choose another channel.</p>}
 						{canCreate && (adding || !current) && <Create parent={PI_WORKSPACE} space onCreate={go} />}
 						{current ? (
 							<Sidebar
