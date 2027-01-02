@@ -1,13 +1,25 @@
 import { Button, Search, TextArea } from "@earendil-works/elanor-react";
 import { type Context, defineFacet, RolePlaces, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
-import { ErrorLine, SheetFrame, useAction, useHeld, useLinks } from "@earendil-works/pi-roam/v1/web";
+import {
+	Components,
+	componentOf,
+	ErrorLine,
+	SheetFrame,
+	useAction,
+	useHeld,
+	useLinks,
+} from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import { ThreadAction, type ThreadActionProps } from "../adda/contract.web.ts";
+import { DiscussionOverview, ThreadAction, type ThreadActionProps } from "../adda/contract.web.ts";
 import { DiscussionTasks, tasks } from "./contract.ts";
+import { SharedBoard } from "./shared-board.tsx";
 import s from "./tasks.module.css";
 
-export default defineFacet((_, self) => self.contribute(ThreadAction, ThreadTasks));
+export default defineFacet((_, self) => {
+	self.contribute(ThreadAction, ThreadTasks);
+	self.contribute(Components, [componentOf(DiscussionOverview, SharedBoard)]);
+});
 function ThreadTasks(props: ThreadActionProps) {
 	const { workspace, root } = props;
 	const [open, set] = useState(false);
