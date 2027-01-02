@@ -358,7 +358,10 @@ function Timeline({
 			select(post);
 		}
 	}, [posts]);
-	const root = selected && (posts.find((p) => p.id === selected.id) ?? selected);
+	// A long reconnect can replace the timeline while its thread remains open.
+	const detached = selected && !posts.some((p) => p.id === selected.id);
+	const fallback = useCurrent("post", detached ? [selected] : []);
+	const root = selected && (posts.find((p) => p.id === selected.id) ?? fallback.rows[0]);
 	function toggle(button?: HTMLButtonElement, post?: Post) {
 		const target = button ?? trigger.current;
 		if (target) anchor.current = { node: target, top: target.getBoundingClientRect().top };
@@ -418,6 +421,7 @@ function Timeline({
 					<ErrorLine text={load.error} />
 					{!first && <div className={s.empty}>Start the conversation in {name}.</div>}
 					{problem}
+					{fallback.problem}
 					<ReactionFeed items={posts}>
 						{posts.map((p, i) => (
 							<Fragment key={p.id}>

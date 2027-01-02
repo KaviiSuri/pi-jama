@@ -149,6 +149,30 @@ it(
 			assert.equal(thread[0]?.deleted, true);
 			assert.ok(thread[1] && "bot" in thread[1]);
 			assert.doesNotMatch(JSON.stringify([root, thread]), /digest|mutation|PRIVATE_ORIGINAL|corrected|new reply/);
+
+			// A new subscription after a gap gets only bounded hints, not every change.
+			for (let i = 0; i < 56; i++) {
+				const id = await log.send({ request: `gap-${i}`, text: "old" }, c);
+				await log.edit({ kind: "post", id, revision: 0, text: "updated" }, c);
+			}
+			const window = await until(log.edits, (v) => v.at(-1)?.version === 60, within("bounded hints", c));
+			assert.equal(window.length, 50);
+			assert.equal(window[0]?.version, 11);
+			assert.ok(!window.some((v) => v.id === 1));
+			const targets = [
+				{ kind: "post" as const, id: 1 },
+				{ kind: "reply" as const, id: 1 },
+				{ kind: "post" as const, id: 2 },
+			];
+			assert.deepEqual(
+				(await log.patches({ targets }, c)).map((r) => [r.deleted, r.revision]),
+				[
+					[true, 3],
+					[true, 4],
+					[false, 5],
+				],
+			);
+			await assert.rejects(log.patches({ targets: Array(51).fill(targets[0]) }, c));
 		}, ctx);
 	},
 );

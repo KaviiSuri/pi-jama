@@ -194,7 +194,14 @@ export function ContinueBot({
 					{...scope}
 					roots={[root]}
 					replies={replies}
-					continuation={{ kind, reply: source.id, name: source.name, text: source.text, original: root.text }}
+					continuation={{
+						kind,
+						reply: source.id,
+						name: source.name,
+						text: source.text,
+						original: root.text,
+						revision: root.revision ?? 0,
+					}}
 					close={() => set(undefined)}
 					answered={() => {
 						set(undefined);

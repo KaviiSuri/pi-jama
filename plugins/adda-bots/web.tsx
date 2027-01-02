@@ -187,9 +187,11 @@ function ChooseMessages({
 }) {
 	const [items, set] = useState<PrivateSelection["items"]>([]);
 	const options = [
-		{ reply: 0, text: root.text, name: root.name },
+		{ reply: 0, text: root.text, name: root.name, revision: root.revision ?? 0 },
 		...replies.flatMap((r) =>
-			r.root === root.id && !("bot" in r) ? [{ reply: r.id, text: r.text, name: r.name }] : [],
+			r.root === root.id && !r.deleted && !("bot" in r)
+				? [{ reply: r.id, text: r.text, name: r.name, revision: r.revision ?? 0 }]
+				: [],
 		),
 	];
 	return (
@@ -199,7 +201,7 @@ function ChooseMessages({
 				draft, goes to the model.
 			</p>
 			<div className={s.list}>
-				{options.map(({ reply, text, name }) => {
+				{options.map(({ reply, text, name, revision }) => {
 					const selected = items.some((i) => i.reply === reply);
 					return (
 						<label key={reply} className={s.option}>
@@ -211,7 +213,7 @@ function ChooseMessages({
 									set(
 										selected
 											? items.filter((i) => i.reply !== reply)
-											: [...items, { reply, text }].sort((a, b) => a.reply - b.reply),
+											: [...items, { reply, text, revision }].sort((a, b) => a.reply - b.reply),
 									)
 								}
 							/>
@@ -234,7 +236,7 @@ function ChooseMessages({
 				<Button hierarchy="secondary" onClick={close}>
 					Cancel
 				</Button>
-				<Button disabled={!items.length} onClick={() => next({ peer, items })}>
+				<Button disabled={!items.length} onClick={() => next({ peer, items, revision: root.revision ?? 0 })}>
 					Review ({items.length})
 				</Button>
 			</footer>
@@ -311,12 +313,13 @@ function Confirm({
 	const [ticket, set] = useState<{ grant: string }>();
 	const [delivery, show] = useState<Delivery>();
 	const inspect = useAction();
-	const [question, choose] = useState<{ reply: number; text: string }>();
+	const [question, choose] = useState<{ reply: number; text: string; revision: number }>();
 	const replay = continuation ? { ...continuation, ...(question ? { question } : {}) } : undefined;
 	const questions = continuation
 		? replies?.filter(
 				(r) =>
 					r.root === root.id &&
+					!r.deleted &&
 					r.id > continuation.reply &&
 					r.position > (marker?.cursor?.after ?? 0) &&
 					!("bot" in r),
@@ -419,7 +422,7 @@ function Confirm({
 						value={question?.reply ?? 0}
 						onChange={(e) => {
 							const row = questions.find((r) => r.id === Number(e.target.value));
-							choose(row ? { reply: row.id, text: row.text } : undefined);
+							choose(row ? { reply: row.id, text: row.text, revision: row.revision ?? 0 } : undefined);
 						}}
 					>
 						<option value={0}>None</option>
@@ -471,6 +474,7 @@ function Confirm({
 											thing,
 											root: root.id,
 											name: choice.name,
+											revision: root.revision ?? 0,
 											...(replay ? { continuation: replay } : {}),
 											...(marker?.cursor ? { watch: marker.cursor.generation } : {}),
 											...(selection ? { selection } : {}),

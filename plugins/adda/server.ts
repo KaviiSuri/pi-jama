@@ -27,7 +27,7 @@ import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1
 import { Continuation, Origin } from "./continuation.ts";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 import { checkBotRoom, checkPair, logAccess, serveDM } from "./dm-server.ts";
-import { edit, Patch } from "./edit.ts";
+import { edit, Patch, revision } from "./edit.ts";
 import { ExternalReplies, PrivateTarget, Receipt, Replay, Source } from "./external.ts";
 import { type Mention, Mentions, sameMentions } from "./mention.ts";
 import { mentionCheck } from "./mention-server.ts";
@@ -78,6 +78,10 @@ function digest({ text, mentions }: { text: string; mentions?: readonly Mention[
 		.digest("hex");
 }
 type Revision = { mutation?: { version: number; deleted: boolean; digest: string } };
+// Version zero is the original content. Comparing text alone misses edit-then-restore.
+function stale(row: Revision, expected = 0) {
+	return row.mutation?.deleted || (row.mutation?.version ?? 0) !== expected;
+}
 function modified({ mutation }: Revision) {
 	return mutation ? { revision: mutation.version, ...(mutation.deleted ? { deleted: true } : {}) } : {};
 }
@@ -89,7 +93,7 @@ const History = adda.local("history", {
 		edits: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
 		edit: method(obj({ ...reader, ...edit })),
 		patches: method(obj({ thing: ThingId, targets }), arr(Patch)),
-		root: method(obj({ thing: ThingId, root: int() }), fields.text),
+		root: method(obj({ thing: ThingId, root: int(), revision: opt(revision) }), fields.text),
 		verify: method(PrivateTarget),
 		receipt: method(Receipt, int()),
 		source: method(Replay, Source),
@@ -108,6 +112,7 @@ const History = adda.local("history", {
 				thing: ThingId,
 				root: int(),
 				bot: opt(WorkspaceId),
+				revision: opt(revision),
 				selection: opt(PrivateSelection),
 				continuation: opt(Continuation),
 				request,
@@ -205,14 +210,15 @@ export default defineFacet((host) => {
 		const replies = self.table(Replies);
 		// Selection IDs are local to one Log. A preview is a claim, not source text.
 		const verify = async (tx: Tx, { root, thing, selection }: PrivateTarget) => {
-			if (!(await tx.get(rows, { thing, id: root }))) throw forbidden("Unknown thread");
+			const parent = await tx.get(rows, { thing, id: root });
+			if (!parent || stale(parent, selection.revision)) throw forbidden("Unknown thread");
 			let previous = -1;
-			for (const { reply, text } of selection.items) {
+			for (const { reply, text, revision } of selection.items) {
 				if (reply <= previous) throw forbidden("Invalid message selection");
 				previous = reply;
 				const row =
 					reply === 0 ? await tx.get(rows, { thing, id: root }) : await tx.get(replies, { thing, id: reply });
-				if (!row || row.text !== text || ("root" in row && (row.root !== root || row.bot)))
+				if (!row || stale(row, revision) || row.text !== text || ("root" in row && (row.root !== root || row.bot)))
 					throw forbidden("Selected message unavailable");
 			}
 			return null;
@@ -224,6 +230,7 @@ export default defineFacet((host) => {
 			const handoff = c.kind === "handoff";
 			if (
 				!parent ||
+				stale(parent, c.revision) ||
 				parent.text !== c.original ||
 				!from?.bot ||
 				from.root !== root ||
@@ -235,7 +242,14 @@ export default defineFacet((host) => {
 			let position = 0;
 			if (c.question) {
 				const q = await tx.get(replies, { thing, id: c.question.reply });
-				if (!q || q.root !== root || q.bot || q.position <= from.position || q.text !== c.question.text)
+				if (
+					!q ||
+					stale(q, c.question.revision) ||
+					q.root !== root ||
+					q.bot ||
+					q.position <= from.position ||
+					q.text !== c.question.text
+				)
 					throw forbidden("Question unavailable");
 				position = q.position;
 			}
@@ -337,10 +351,11 @@ export default defineFacet((host) => {
 				await checkPair(target, ctx);
 				return self.tx((tx) => verify(tx, target), ctx);
 			},
-			root: ({ thing, root }, ctx) =>
+			root: ({ thing, root, revision }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, { thing, id: root });
-					if (!row) throw invalid("args", "Unknown message");
+					if (!row || row.mutation?.deleted || (revision !== undefined && stale(row, revision)))
+						throw invalid("args", "Unknown message");
 					return row.text;
 				}, ctx),
 			cursors: self.queries(
@@ -430,7 +445,7 @@ export default defineFacet((host) => {
 				},
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: async ({ workspace, selection, continuation, ...args }, ctx) => {
+			reply: async ({ workspace, selection, continuation, revision, ...args }, ctx) => {
 				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
 				const target = selection ? { ...args, workspace, selection } : undefined;
 				if (target) await checkPair(target, ctx);
@@ -443,7 +458,8 @@ export default defineFacet((host) => {
 						origin = (await replay(tx, { thing, root, bot: args.bot, continuation })).origin;
 					}
 					const parent = await tx.get(rows, { thing, id: root });
-					if (!parent) throw invalid("args", "Unknown message");
+					if (!parent || (args.bot && !selection && !continuation && stale(parent, revision)))
+						throw invalid("args", "Unknown message");
 					const retry = query(Replies).where((r) =>
 						and(eq(r.person, person), eq(r.request, request), eq(r.thing, thing)),
 					);
