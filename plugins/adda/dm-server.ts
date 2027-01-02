@@ -22,6 +22,7 @@ import {
 	query,
 	RolePlaces,
 	str,
+	type ThingId,
 	until,
 	type Watchable,
 	Workspace,
@@ -31,6 +32,8 @@ import { People, Things, WorkspaceKindOf, workspaceServer } from "@earendil-work
 import { adda, Channel, Log, Space } from "./contract.ts";
 import { Contact, Direct, DM } from "./dm.ts";
 import type { PrivateTarget } from "./external.ts";
+import { GroupDM } from "./group.ts";
+import { Roster, serveGroups } from "./group-server.ts";
 
 // Two directional rows in one transaction. The person/peer key is global across spaces.
 const columns = {
@@ -67,6 +70,7 @@ const Pair = adda.local("dm-pair", {
 const unavailable = () => forbidden("Direct message unavailable");
 const source = { kind: "plugin" as const, plugin: adda.name };
 export function serveDM(host: FacetHost<PiRoamPrincipal>) {
+	serveGroups(host);
 	host.serve(Store, (_, self) => {
 		const rows = self.table(Pairs);
 		return {
@@ -221,13 +225,17 @@ async function open(person: PersonId, peer: PersonId, scope: WorkspaceId, c: Ctx
 }
 
 // Native Private still admits inherited admins. An Adda DM also requires membership
-// of its immutable pair. Missing metadata never falls through to a public room.
+// of its immutable pair or group. Missing metadata never falls through to a public room.
 export function logAccess(self: AdmitSelf, workspace: WorkspaceId, caller: Caller) {
 	const kind = self.get(WorkspaceKindOf, { workspace }).kind;
 	const pair = self.get(Pair, { workspace }).members;
+	const group = self.get(Roster, { workspace }).members;
 	const allowed = self.derive(
-		[kind, pair],
-		([type, rows]) =>
+		[kind, pair, group],
+		([type, rows, members]) =>
+			(type === GroupDM.name &&
+				caller.kind === "person" &&
+				members.some((r) => r.ready && r.person === caller.person)) ||
 			type === Channel.name ||
 			(type === DM.name && caller.kind === "person" && rows.some((r) => r.ready && r.person === caller.person)),
 	);
@@ -260,4 +268,25 @@ export async function checkPair(
 		if (answer?.kind !== Log.name || answer.depth !== 0 || !answer.ticks.includes(id === person ? "write" : "read"))
 			throw unavailable();
 	}
+}
+
+// The local bot adapter must not treat an unknown/private room as a channel,
+// even if a caller supplies the Log id of another room. Pair selection is
+// independently checked again against its exact history by History.reply.
+export async function checkBotRoom(
+	{
+		workspace,
+		thing,
+		person,
+		selection,
+	}: { workspace: WorkspaceId; thing: ThingId; person: PersonId; selection?: unknown },
+	c: Ctx<PiRoamPrincipal>,
+) {
+	const kind = (await c.get(WorkspaceKindOf, { workspace })).kind.value;
+	if (kind !== (selection ? DM.name : Channel.name)) throw unavailable();
+	const answer = await (await c.get(Things, {})).answerOf(
+		{ workspace, thing, callerKey: callerKeyOf({ kind: "person", person }) },
+		c,
+	);
+	if (answer?.kind !== Log.name || answer.depth !== 0 || !answer.ticks.includes("write")) throw unavailable();
 }

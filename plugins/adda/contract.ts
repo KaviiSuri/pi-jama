@@ -28,6 +28,7 @@ export const messages = adda.messages({
 		app: "Adda",
 		space: "Adda space",
 		dm: "Direct message",
+		group: "Group message",
 		channel: "Channel",
 		chat: "Messages",
 		read: "Read messages",

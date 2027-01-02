@@ -34,6 +34,7 @@ import { ConversationPicker } from "./conversation-panel.tsx";
 import { DM } from "./dm.ts";
 import { DocumentLinks } from "./document-view.tsx";
 import { EditAction, Edits, useCurrent } from "./edit-view.tsx";
+import { GroupDM } from "./group.ts";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
 import { ContinueBot, MessageComposer, MessageText, type Send } from "./message-composer.tsx";
@@ -59,6 +60,11 @@ export default defineFacet((host, self) => {
 		icon: ChatBubbleIcon,
 		component: Adda,
 		route: messageRoute,
+	});
+	workspacePage(self, GroupDM, {
+		title: messages.message("group"),
+		icon: GroupIcon,
+		face: { share: false, manage: [] },
 	});
 	workspacePage(self, DM, { title: messages.message("dm"), icon: ChatBubbleIcon, face: { share: false, manage: [] } });
 	workspacePage(self, Space, { title: messages.message("space"), icon: ChatBubbleIcon });
@@ -163,7 +169,7 @@ function Room({
 				>
 					{compact ? <ArrowBackIcon /> : <MenuIcon />}
 				</IconButton>
-				<h1>
+				<h1 title={name}>
 					{direct ? "@" : "#"} {name}
 				</h1>
 				{!direct && log.kind === "ready" && log.held.can.read && <Online workspace={workspace} />}

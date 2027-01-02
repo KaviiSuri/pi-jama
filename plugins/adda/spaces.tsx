@@ -37,7 +37,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import s from "./adda.module.css";
 import { app, Channel, Space } from "./contract.ts";
 import { DiscussionOverview } from "./contract.web.ts";
-import { Direct } from "./dm.ts";
+import { useDirectRooms } from "./direct-rooms.ts";
 import { StartDM } from "./dm-picker.tsx";
 import { SearchSheet } from "./search-view.tsx";
 
@@ -73,7 +73,7 @@ export function Spaces({
 	room: (channel: Place & { direct?: boolean; peer?: PersonId }, open: () => void) => ReactNode;
 }) {
 	const links = useLinks();
-	const direct = useHeld(Direct, {}, ["rooms"]);
+	const direct = useDirectRooms();
 	const [context, setContext] = useState<WorkspaceId>();
 	const [openedDM, setOpenedDM] = useState(false);
 	const spaces = useHeld(RolePlaces, spaceFilter, ["list"]);
@@ -94,7 +94,7 @@ export function Spaces({
 	}, [narrow, drawer]);
 	const available = spaces.kind === "ready" ? spaces.held.data.list.rows : [];
 	const listed = channels.kind === "ready" ? channels.held.data.list.rows : [];
-	const rooms = direct.kind === "ready" ? direct.held.data.rooms : [];
+	const rooms = direct.rooms;
 	const dm = rooms.find((r) => r.workspace === selected);
 	const groups = new Map<WorkspaceId, Place & { channels: Place[] }>(
 		available.map((space) => [space.workspace, { ...space, channels: [] as Place[] }]),
@@ -122,7 +122,7 @@ export function Spaces({
 	if (spaces.kind === "failed") return <ErrorLine text={spaces.error} />;
 	if (channels.kind === "failed") return <ErrorLine text={channels.error} />;
 	if (spaces.kind === "unavailable" || channels.kind === "unavailable") return <NotAvailable />;
-	if (spaces.kind !== "ready" || channels.kind !== "ready" || direct.kind === "loading") return null;
+	if (spaces.kind !== "ready" || channels.kind !== "ready" || direct.loading) return null;
 	const held = current?.workspace && space.kind === "ready" ? space.held : undefined;
 	const canChannel = held?.data.makes?.includes(Channel.name) && held.can.make;
 	const canCreate = pi.kind === "ready" && pi.held.data.makes?.includes(Space.name) && pi.held.can.make;
@@ -245,7 +245,7 @@ export function Spaces({
 					{!rooms.length && <p className={s.note}>Start a private conversation with someone here.</p>}
 				</Nav.Group>
 			)}
-			{direct.kind === "failed" && <ErrorLine text={direct.error} />}
+			{direct.error && <ErrorLine text={direct.error} />}
 		</Nav.Root>
 	);
 	const description = denied
