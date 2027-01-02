@@ -18,3 +18,18 @@
 	min-block-size: 0;
 	overflow: auto;
 }
+.review {
+	padding: var(--semantic-dimension-space-padding-large);
+	max-block-size: 70dvh;
+	overflow: auto;
+	font: var(--semantic-typography-ui-primary);
+	overflow-wrap: anywhere;
+}
+.actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-medium);
+	flex-wrap: wrap;
+	margin-block-start: var(--semantic-dimension-space-gap-large);
+}
