@@ -3,9 +3,11 @@ import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, useContext, useRef, useState } from "react";
 import { AskBot, type AskProps } from "./ask.ts";
+import type { Post, Reply } from "./contract.ts";
 import { type Draft, limit, type Mention } from "./mention.ts";
 import { MentionButton, MentionScope, type PersonChip, PersonPicker } from "./mention-picker.tsx";
 import s from "./message-composer.module.css";
+import { ConversationShown, TypingLine, useTyping } from "./typing-view.tsx";
 
 export function MessageText({ text, mentions = [] }: { text: string; mentions?: readonly Mention[] }) {
 	let offset = 0;
@@ -43,12 +45,18 @@ function serialize(value: ComposerValue<PersonChip>) {
 export type Send = (args: Draft, ctx: Context) => Promise<number>;
 export function MessageComposer({
 	label,
+	root = 0,
 	send,
 	sent,
 	roots,
 	replies,
 	answered,
-}: Pick<AskProps, "roots" | "answered" | "replies"> & { label: string; send: Send | undefined; sent: () => void }) {
+}: Pick<AskProps, "roots" | "answered" | "replies"> & {
+	root?: number;
+	label: string;
+	send: Send | undefined;
+	sent: () => void;
+}) {
 	const scope = useContext(MentionScope);
 	const Picker = useRegistry(AskBot);
 	const me = useMe();
@@ -58,13 +66,24 @@ export function MessageComposer({
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
 	const prefix = useRef<ComposerValue<PersonChip> | undefined>(undefined);
-	if (!send) return <footer>Read only</footer>;
+	const shown = useContext(ConversationShown);
+	const channel = shown && scope && !scope.peer ? scope.channel : undefined;
+	const typing = useTyping(send ? channel : undefined, root);
+	const status = channel && <TypingLine workspace={channel} root={root} />;
+	if (!send)
+		return (
+			<>
+				{status}
+				<footer>Read only</footer>
+			</>
+		);
 	const ready = (value: ComposerValue<PersonChip>) => {
 		const { text, mentions } = serialize(value);
 		return !!text.trim() && text.length <= 4000 && (mentions?.length ?? 0) <= limit;
 	};
 	return (
 		<div className={s.frame} data-adda-composer="">
+			{status}
 			<Composer.Root<PersonChip>
 				value={draft}
 				readOnly={submit.pending}
@@ -76,10 +95,12 @@ export function MessageComposer({
 						return;
 					}
 					request.current = "";
+					typing(!!text.trim());
 					edit(v);
 				}}
 				onSubmit={async (v) => {
 					if (submit.pending || !ready(v)) return;
+					typing(false);
 					request.current ||= uuidv7();
 					const result = await submit.run((ctx) => send({ ...serialize(v), request: request.current }, ctx));
 					if (result.kind === "done") {
@@ -91,7 +112,7 @@ export function MessageComposer({
 			>
 				<Composer.Panel>
 					<Composer.InputGroup>
-						<Composer.Prompt aria-label={label} placeholder={label} />
+						<Composer.Prompt onBlur={() => typing(false)} aria-label={label} placeholder={label} />
 						<Composer.Controls className={s.controls}>
 							{scope?.peer
 								? canAsk && (
@@ -134,5 +155,48 @@ export function MessageComposer({
 				/>
 			)}
 		</div>
+	);
+}
+
+export function ContinueBot({
+	root,
+	source,
+	replies,
+	answered,
+}: {
+	root: Post;
+	source: Extract<Reply, { bot: true }>;
+	replies: readonly Reply[];
+	answered: () => void;
+}) {
+	const scope = useContext(MentionScope),
+		Picker = useRegistry(AskBot),
+		me = useMe();
+	const [kind, set] = useState<"follow" | "handoff">();
+	if (!scope || scope.peer || !Picker || me?.kind !== "person" || !me.owner) return null;
+	return (
+		<>
+			<button type="button" onClick={() => set("follow")}>
+				Follow up
+			</button>
+			{!source.origin?.handedOff && (
+				<button type="button" onClick={() => set("handoff")}>
+					Hand off
+				</button>
+			)}
+			{kind && (
+				<Picker
+					{...scope}
+					roots={[root]}
+					replies={replies}
+					continuation={{ kind, reply: source.id, name: source.name, text: source.text, original: root.text }}
+					close={() => set(undefined)}
+					answered={() => {
+						set(undefined);
+						answered();
+					}}
+				/>
+			)}
+		</>
 	);
 }

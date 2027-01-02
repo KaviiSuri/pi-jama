@@ -35,7 +35,7 @@ import { DM } from "./dm.ts";
 import { DocumentLinks } from "./document-view.tsx";
 import type { Draft } from "./mention.ts";
 import { MentionScope } from "./mention-picker.tsx";
-import { MessageComposer, MessageText, type Send } from "./message-composer.tsx";
+import { ContinueBot, MessageComposer, MessageText, type Send } from "./message-composer.tsx";
 import { type MessageWindow, messageRoute, seek, type WindowReader } from "./message-route.ts";
 import { Online } from "./presence-view.tsx";
 import { ReactionFeed, ReactionSource, Reactions } from "./reactions.tsx";
@@ -43,6 +43,7 @@ import { FollowButton, Reading, UnreadBar, useReading, useReadVisible } from "./
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
+import { ConversationShown } from "./typing-view.tsx";
 import type { Address } from "./unread.ts";
 export default defineFacet((host, self) => {
 	host.serve(ThreadAction, { compose: (table) => table[0]?.value });
@@ -93,22 +94,24 @@ function Adda({ path, route }: AppProps<Address | null>) {
 		/>
 	);
 }
-function Compact() {
+function Compact({ shown }: { shown: boolean }) {
 	return (
-		<ConversationPicker
-			room={({ workspace, name, direct }, open) => (
-				<Room
-					key={workspace}
-					workspace={workspace}
-					name={name}
-					direct={direct}
-					open={open}
-					compact
-					address={null}
-					live={() => {}}
-				/>
-			)}
-		/>
+		<ConversationShown.Provider value={shown}>
+			<ConversationPicker
+				room={({ workspace, name, direct }, open) => (
+					<Room
+						key={workspace}
+						workspace={workspace}
+						name={name}
+						direct={direct}
+						open={open}
+						compact
+						address={null}
+						live={() => {}}
+					/>
+				)}
+			/>
+		</ConversationShown.Provider>
 	);
 }
 function Room({
@@ -462,6 +465,13 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 				<b title={`${p.name} · ${"bot" in p ? "Bot" : "Person"}`}>{p.name}</b>
 				{"bot" in p && <small> Bot</small>}{" "}
 				<time dateTime={new Date(p.at).toISOString()}>{clock.format(p.at)}</time>
+				{"bot" in p && p.origin && (
+					<div>
+						<small>
+							{p.origin.kind === "handoff" ? "Handed off from" : "Follow-up to"} @{p.origin.name}
+						</small>
+					</div>
+				)}
 				<div className={s.text}>
 					<MessageText text={p.text} mentions={p.mentions} />
 				</div>
@@ -609,11 +619,14 @@ function Thread({ workspace, name, linked, resume, firstUnread, root, recent, th
 					)}
 					<ErrorLine text={load.error} />
 					{rows.map((r) => (
-						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id} />
+						<Message key={r.id} p={r} marked={linked?.at(-1)?.id === r.id}>
+							{reply && "bot" in r ? <ContinueBot root={root} source={r} replies={rows} answered={end} /> : null}
+						</Message>
 					))}
 				</ReactionFeed>
 			</div>
 			<MessageComposer
+				root={root.id}
 				label="Reply in thread"
 				roots={[root]}
 				replies={rows}

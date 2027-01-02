@@ -1,4 +1,5 @@
 import {
+	type AdmitSelf,
 	allow,
 	constant,
 	deny,
@@ -30,15 +31,20 @@ export function servePresence(host: FacetHost<PiRoamPrincipal>) {
 		}),
 	}));
 	host.serve(ChannelPresence, (params, _principal, _admission, self) => ({ people: self.get(Here, params).people }), {
-		admit: ({ workspace }, principal, self) => {
-			if (principal.kind !== "person") return constant(unavailable);
-			const kind = self.get(WorkspaceKindOf, { workspace }).kind;
-			return self.derive([kind, givesTo(self, workspace, principal)], ([type, answers]) =>
-				type === Channel.name &&
-				Object.values(answers).some((row) => row.depth === 0 && row.kind === Log.name && row.ticks.includes("read"))
-					? admitted
-					: unavailable,
-			);
-		},
+		admit: channelAccess("read"),
 	});
+}
+
+// The same live channel boundary for online readers and transient writers.
+export function channelAccess(tick: "read" | "write") {
+	return ({ workspace }: { workspace: WorkspaceId }, principal: PiRoamPrincipal, self: AdmitSelf) => {
+		if (principal.kind !== "person") return constant(unavailable);
+		const kind = self.get(WorkspaceKindOf, { workspace }).kind;
+		return self.derive([kind, givesTo(self, workspace, principal)], ([type, answers]) =>
+			type === Channel.name &&
+			Object.values(answers).some((row) => row.depth === 0 && row.kind === Log.name && row.ticks.includes(tick))
+				? admitted
+				: unavailable,
+		);
+	};
 }
