@@ -73,9 +73,11 @@ export function BoardScreen({ held, workspace, board, name, open, onOpen, onSett
 	}, [stored, drag, moving, info.statuses]);
 	const statuses = useMemo(
 		() =>
-			STAGES.flatMap((stage) => info.statuses.filter((status) => status.stage === stage)).filter(
-				(status) => abandoned || status.id !== ABANDONED,
-			),
+			STAGES.flatMap((stage) => info.statuses.filter((status) => status.stage === stage))
+				.filter((status) => abandoned || status.id !== ABANDONED)
+				.map((status) =>
+					status.id === "working" && status.name === "Running" ? { ...status, name: "In Progress" } : status,
+				),
 		[info.statuses, abandoned],
 	);
 	useEffect(() => {

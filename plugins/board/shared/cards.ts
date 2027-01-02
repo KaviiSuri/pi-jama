@@ -55,7 +55,8 @@ export function shownIn(card: Card, statuses: readonly Status[]): string {
 	if (card.stage === "done" || card.archived) return card.status;
 	const yours = needsPeople(card);
 	if (yours) return card.stage === "review" ? card.status : statusOf(statuses, "review");
-	if (card.stage === "review") return statusOf(statuses, "working");
+	// A claim changes the displayed column, never the stored stage that starts a managed job.
+	if (card.stage === "review" || (card.stage === "backlog" && card.assignee)) return statusOf(statuses, "working");
 	const shaped = card.stage === "backlog" && card.autoStart && statuses.some((status) => status.id === SHAPED);
 	return shaped && card.status === statusOf(statuses, "backlog") ? SHAPED : card.status;
 }

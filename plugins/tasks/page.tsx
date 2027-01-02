@@ -26,7 +26,7 @@ import { endpoint } from "../board/shared/address.ts";
 import { Unfinished } from "./after.tsx";
 import { useBoardOf, usePage } from "./board.ts";
 import { type Comment, Task, TaskNotes } from "./contract.ts";
-import { chatOf, countsOf, isOver, type Subtask, sessionsOf, subtasksOf, taskStart } from "./facts.ts";
+import { chatOf, countsOf, hasProgress, isOver, type Subtask, sessionsOf, subtasksOf, taskStart } from "./facts.ts";
 import { messages } from "./messages.ts";
 import { boardLink } from "./navigation.ts";
 import styles from "./tasks.module.css";
@@ -136,7 +136,7 @@ function Overview({
 								: "leadWorking",
 				)
 			: t("done", counts.done, counts.all),
-		...(counts.all > 0 && !started ? [t("notStarted")] : []),
+		...(counts.all > 0 && !started && !hasProgress(held.data) ? [t("notStarted")] : []),
 		...(closed ? [t("closed")] : []),
 		...(counts.running > 0 ? [t("running", counts.running)] : []),
 		...(counts.checking > 0 ? [t("checking", counts.checking)] : []),
@@ -274,9 +274,7 @@ function Overview({
 										{each.card.title}
 									</a>
 								)}
-								<span className={styles.state}>
-									{each.card.assignee && each.state === "idle" ? "Assigned" : stateWords(each, t)}
-								</span>
+								<span className={styles.state}>{stateWords(each, t)}</span>
 								{each.card.branch !== "" || each.card.landed !== null ? (
 									<button onClick={() => go({ kind: "changes", card: each.card.id })} type="button">
 										{t("changes")}
