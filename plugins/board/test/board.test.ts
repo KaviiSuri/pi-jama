@@ -1425,7 +1425,10 @@ it("keeps an explicit stop through peer retries and wake requests", async () => 
 	await (await t.client({ kind: "worker", session }, context)).root(async (ctx) => {
 		const write = withTicks(await ctx.get(BoardKind.contract, { workspace: session, thing: board }), "write")!;
 		await assert.rejects(write.again({ card: id! }, ctx), /paused or stopped/);
-		await assert.rejects(write.comment({ card: id!, text: "Wake", toAgent: true }, ctx), /paused or stopped/);
+		await assert.rejects(
+			write.comment({ card: id!, text: "Wake", toAgent: true }, ctx),
+			/Only a person can resume it.*Leave `toAgent` out/,
+		);
 		await write.comment({ card: id!, text: "For later", toAgent: false }, ctx);
 	}, context);
 	assert.equal((await waitCard(id!, () => true, "unchanged")).problem?.kind, "stopped");

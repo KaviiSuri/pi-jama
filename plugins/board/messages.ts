@@ -319,7 +319,8 @@ export const messages = boardPlugin.messages({
 			"A subtask that begins when unblocked needs `blockedBy`. Name the subtasks it waits for, or begin it now.",
 		waitsForThem: (names: string) => `Waits for ${names}`,
 		errorNothingAsked: "This subtask asks for nothing now: it is neither in review, asking nor stuck.",
-		errorSentBack: "This subtask is paused or stopped.",
+		errorSentBack:
+			"This subtask is paused or stopped. Only a person can resume it: they write on the subtask with “Send to the agent” on. Leave `toAgent` out to comment without waking it.",
 		retryAt: (time: string) => `Trying again at ${time}`,
 		resume: "Resume",
 		pauseBoard: "Pause",
