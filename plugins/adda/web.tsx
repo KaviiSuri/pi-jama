@@ -17,6 +17,7 @@ import {
 	thingPage,
 	useAction,
 	useMe,
+	useRegistry,
 	useThing,
 	useThings,
 	useWorkspace,
@@ -28,7 +29,7 @@ import s from "./adda.module.css";
 import { AskBot } from "./ask.ts";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
-import { ConversationPanel } from "./contract.web.ts";
+import { ConversationPanel, ThreadAction } from "./contract.web.ts";
 import { ConversationPicker } from "./conversation-panel.tsx";
 import { DM } from "./dm.ts";
 import { DocumentLinks } from "./document-view.tsx";
@@ -44,6 +45,7 @@ import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
 import type { Address } from "./unread.ts";
 export default defineFacet((host, self) => {
+	host.serve(ThreadAction, { compose: (table) => table[0]?.value });
 	host.serve(AskBot, { compose: (table) => table[0]?.value });
 	self.contribute(Components, [componentOf(ConversationPanel, Compact)]);
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
@@ -190,6 +192,7 @@ function Room({
 							}}
 						>
 							<Destination
+								workspace={workspace}
 								address={address}
 								live={live}
 								latest={log.held.data.latest}
@@ -212,6 +215,7 @@ function Room({
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 type TimelineProps = WindowReader & {
+	workspace: WorkspaceId;
 	latest: readonly Post[];
 	recent: readonly Reply[];
 	reply: ThreadProps["reply"];
@@ -251,6 +255,7 @@ function Destination({ address, live, ...props }: TimelineProps & { address: Add
 	);
 }
 function Timeline({
+	workspace,
 	latest,
 	recent,
 	thread,
@@ -423,6 +428,8 @@ function Timeline({
 			</div>
 			{root && (
 				<Thread
+					workspace={workspace}
+					name={name}
 					linked={linked?.post.id === root.id && linked.replies.length ? linked.replies : undefined}
 					resume={resume}
 					firstUnread={linked ? undefined : notices.find((n) => n.root === root.id && n.reply > 0)?.reply}
@@ -465,6 +472,8 @@ function Message({ p, children, marked }: { marked?: boolean; p: Post | Reply; c
 	);
 }
 type ThreadProps = {
+	workspace: WorkspaceId;
+	name: string;
 	linked?: readonly Reply[];
 	firstUnread: number | undefined;
 	resume: Address | undefined;
@@ -474,8 +483,9 @@ type ThreadProps = {
 	thread: (args: { root: number; before: number }, ctx: Context) => Promise<readonly Reply[]>;
 	reply: ((args: Draft & { root: number }, ctx: Context) => Promise<number>) | undefined;
 };
-function Thread({ linked, resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
+function Thread({ workspace, name, linked, resume, firstUnread, root, recent, thread, reply, close }: ThreadProps) {
 	const feed = useRef<HTMLDivElement>(null);
+	const Action = useRegistry(ThreadAction);
 	const panel = useRef<HTMLElement>(null);
 	const bottom = useRef(true);
 	const [rows, setRows] = useState<readonly Reply[]>(linked ?? []);
@@ -560,6 +570,14 @@ function Thread({ linked, resume, firstUnread, root, recent, thread, reply, clos
 					<ArrowBackIcon />
 				</IconButton>
 				Thread <FollowButton root={root.id} />
+				{Action && (
+					<Action
+						workspace={workspace}
+						name={name}
+						root={root.id}
+						reply={reply ? (args, c) => reply({ ...args, root: root.id }, c) : undefined}
+					/>
+				)}
 			</header>
 			<div
 				ref={feed}
