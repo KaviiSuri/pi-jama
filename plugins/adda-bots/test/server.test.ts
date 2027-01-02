@@ -21,7 +21,7 @@ import { Direct } from "../../adda/dm.ts";
 import { Bot, BotProfile } from "../../bots/contract.ts";
 import { OwnMemory } from "../../memory/own.ts";
 import { Access, bridge, Restrict } from "../contract.ts";
-import { privatePrompt, prompt, tag } from "../identity.ts";
+import { continuationPrompt, privatePrompt, prompt, tag } from "../identity.ts";
 
 it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "adda-proof-"));
@@ -60,7 +60,7 @@ it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, as
 	const me = await owner(server, context);
 
 	const client = await server.client(me, context);
-	const { bot, channel, thing, root, child, primary, stale } = await client.root(async (c) => {
+	const { bot, channel, thing, root, child, primary, stale, twin, other } = await client.root(async (c) => {
 		const home = await c.get(Workspace, { workspace: pi });
 		const { thing: provider } = await home.makeThing!(
 			{
@@ -196,7 +196,7 @@ it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, as
 		}
 		await pending;
 		assert.equal((await log.thread!({ root, before: 100 }, c)).length, 1);
-		return { bot, channel, thing, root, child, primary, stale };
+		return { bot, channel, thing, root, child, primary, stale, twin, other };
 	}, context);
 	const peer = await person(server, { name: "Echo", in: [channel], role: "participant" }, context);
 	await (await server.client(peer, context)).root(async (c) => {
@@ -418,5 +418,85 @@ it("restricted one-shot channel and selected DM answers", { timeout: 30000 }, as
 		);
 		assert.equal(replies.filter((r) => "bot" in r).length, 2);
 		assert.equal((await requests()).length, 7);
+	}, context);
+	// A channel continuation cannot trust the previous child: it now contains RESTART_PROBE.
+	await (await server.client(me, context)).root(async (c) => {
+		const log = await c.get(Log.contract, { workspace: channel, thing });
+		const load = () => log.thread!({ root, before: 100 }, c);
+		const [first, human] = await load();
+		assert.ok(first && "bot" in first && human && "person" in human);
+		const access = await c.get(Access, { bot });
+		const second = await c.get(Access, { bot: twin });
+		await (await c.get(Workspace, { workspace: twin })).setName!({ name: "Echo" }, c);
+		const scope = { channel, thing, root, name: "Echo" };
+		const follow = {
+			kind: "follow" as const,
+			original: "SCOPED_TOPIC",
+			reply: first.id,
+			name: first.name,
+			text: first.text,
+			question: { reply: human.id, text: human.text },
+		};
+		const handoff = {
+			kind: "handoff" as const,
+			original: follow.original,
+			reply: first.id,
+			name: first.name,
+			text: first.text,
+		};
+		await assert.rejects(access.grant({ ...scope, continuation: handoff }, c));
+		await assert.rejects(second.grant({ ...scope, continuation: follow }, c));
+		await assert.rejects(
+			access.grant({ ...scope, channel: dm, thing: dmLog, root: dmRoot, continuation: follow }, c),
+		);
+		await assert.rejects(
+			access.grant({ ...scope, root: other, continuation: { ...follow, original: "@Echo PRIVATE_OTHER" } }, c),
+		);
+		for (const continuation of [
+			{ ...follow, text: "forged" },
+			{ ...follow, name: "Echo" },
+			{ ...follow, original: "wrong" },
+			{ ...follow, reply: human.id, name: human.name, text: human.text },
+			{ ...follow, question: { reply: first.id, text: first.text } },
+		])
+			await assert.rejects(access.grant({ ...scope, continuation }, c));
+		const paused = await second.grant({ ...scope, continuation: handoff }, c);
+		const profile = await c.get(BotProfile, { workspace: bot });
+		await profile.update!({ paused: true }, c);
+		await assert.rejects(second.invoke(paused, c));
+		await profile.update!({ paused: false }, c);
+		assert.equal((await requests()).length, 7);
+		const ticket = await access.grant({ ...scope, continuation: follow }, c);
+		const id = await access.invoke(ticket, c);
+		assert.equal(await access.invoke(ticket, c), id);
+		const transferred = await second.invoke(await second.grant({ ...scope, continuation: handoff }, c), c);
+		const [, , again, to] = await load();
+		assert.ok(again && "bot" in again && to && "bot" in to);
+		assert.equal(to.id, transferred);
+		assert.notEqual(to.name, first.name);
+		assert.deepEqual(again.origin, {
+			kind: "follow",
+			name: first.name,
+			reply: first.id,
+			question: human.id,
+			handedOff: false,
+		});
+		assert.deepEqual(to.origin, { kind: "handoff", name: first.name, reply: first.id, handedOff: true });
+		const next = { ...handoff, name: to.name, text: to.text, reply: to.id };
+		await assert.rejects(access.grant({ ...scope, continuation: next }, c));
+		const resume = { ...next, kind: "follow" as const };
+		await second.invoke(await second.grant({ ...scope, continuation: resume }, c), c);
+		const last = (await load()).at(-1);
+		assert.ok(last && "bot" in last && last.origin?.handedOff);
+		await assert.rejects(access.grant({ ...scope, continuation: { ...next, reply: last.id } }, c));
+		const inputs = (await requests()).slice(7);
+		assert.equal(inputs.length, 3);
+		for (const [i, part] of [follow, handoff, resume].entries()) {
+			const request = inputs[i]!;
+			assert.doesNotMatch(request, /PRIVATE_|RESTART_PROBE|SELECTED_REPLY|codemode|tools/);
+			const { messages } = JSON.parse(request);
+			assert.equal(messages.length, 1);
+			assert.equal(messages[0].content[1].text, continuationPrompt("Echo", part));
+		}
 	}, context);
 });
