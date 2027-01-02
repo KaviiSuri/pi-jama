@@ -84,6 +84,8 @@ A project's ⋯ › *Clean up worktrees…* lists the worktrees Pi Roam made, fo
 
 ## Voice
 
+For the [shared reply footer](plugins/answer-foot/README.md), end calls and run `bin/oddship` before `bin/pi-roam apply` on an existing installation. This lets Read aloud and GenUI cards appear together.
+
 Edit `plugins/voice` here. The root `chord.plugins` glob includes it. Do not install a second copy or add it to `vendor.txt`. For a fresh Pi, use the normal setup above. For tests, use Node 26.15.1 or newer with a space-free executable path (the fake server uses a shebang):
 
 ```sh

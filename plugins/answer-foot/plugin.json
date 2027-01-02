@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.answer-foot",
+	"version": "0.1.0",
+	"title": "Answer actions",
+	"description": "Show Read aloud alongside Copy, Quote and inline GenUI cards.",
+	"requires": ["pi.transcript"]
+}

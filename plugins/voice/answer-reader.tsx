@@ -1,7 +1,6 @@
 import { IconButton } from "@earendil-works/elanor-react";
 import { useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
-import type { AnswerFootProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { type ResolvedVoice, resolved } from "./choice.ts";
 import { VoiceService } from "./contract.ts";
@@ -53,21 +52,7 @@ export function ReaderLifetime() {
 	return null;
 }
 
-export function ReadableFoot(props: AnswerFootProps) {
-	return (
-		<props.BuiltIn
-			{...props}
-			quoteButton={
-				<>
-					{props.quoteButton}
-					<ReadAction key={props.answer.key} markdown={props.answer.markdown} />
-				</>
-			}
-		/>
-	);
-}
-
-function ReadAction({ markdown }: { markdown: string }) {
+export function ReadAction({ markdown }: { markdown: string }) {
 	const { t } = useMessages(messages);
 	const available = useSyncExternalStore(subscribe, ready);
 	const shown = usePaneShown();
@@ -79,7 +64,7 @@ function ReadAction({ markdown }: { markdown: string }) {
 		if (!lines.length) player?.stop();
 		return () => player?.stop();
 	}, [player, lines]);
-	if (!lines.length) return null;
+	const disabled = !lines.length;
 	const label = player ? t(paused ? "resumeAnswer" : "pauseAnswer") : t("readAnswer");
 	function press() {
 		if (player) {
@@ -87,7 +72,7 @@ function ReadAction({ markdown }: { markdown: string }) {
 			setPaused(!paused);
 			return;
 		}
-		if (!service) return;
+		if (disabled || !service) return;
 		current?.stop();
 		stopSample();
 		setFailed(false);
@@ -107,7 +92,9 @@ function ReadAction({ markdown }: { markdown: string }) {
 	return (
 		<>
 			<IconButton
-				title={label}
+				title={!available ? t("serverWaits") : disabled ? t("noAnswerText") : label}
+				disabled={disabled}
+				style={{ color: "var(--semantic-color-text-primary)", minWidth: 28 }}
 				aria-label={label}
 				data-voice-read=""
 				onClick={(event) => {

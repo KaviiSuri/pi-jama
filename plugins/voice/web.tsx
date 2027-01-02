@@ -3,11 +3,19 @@
 // switches, and the texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, CloudIcon, Components, componentOf, pageHold, thingPage } from "@earendil-works/pi-roam/v1/web";
+import {
+	CheckRow,
+	CloudIcon,
+	Components,
+	componentOf,
+	pageHold,
+	plugin,
+	thingPage,
+} from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
-import { AnswerFoot, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { ReadableFoot, ReaderLifetime } from "./answer-reader.tsx";
+import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { ReadAction, ReaderLifetime } from "./answer-reader.tsx";
 import { SPEECH_SWITCHES, SpeechKind, SpeechToolsKind } from "./contract.ts";
 import { inspect } from "./debug-web.ts";
 import { MicIcon } from "./icons.tsx";
@@ -18,13 +26,15 @@ import { registerOutput } from "./voice/output-facet.ts";
 import { contributeVoiceActivity, VoiceButton, VoiceLifetime, VoiceStatus } from "./voice-button.tsx";
 import { VoiceSection } from "./voice-settings.tsx";
 
+const ReadAnswer = plugin(voicePlugin.name).component<{ markdown: string }>("read-answer");
+
 export default defineFacet((host, self) => {
 	inspect(host, self);
 	contributeVoiceActivity(host);
 	registerOutput(host, self);
 	pageHold(self, VoiceLifetime);
 	pageHold(self, ReaderLifetime);
-	self.contribute(Components, [componentOf(AnswerFoot, ReadableFoot, { replaces: true })]);
+	self.contribute(Components, [componentOf(ReadAnswer, ReadAction)]);
 	composerPart(self, { slot: "controls", part: voicePlugin.id("mic"), component: VoiceButton });
 	composerPart(self, { slot: "below", part: voicePlugin.id("status"), component: VoiceStatus });
 	preferenceSection(self, {

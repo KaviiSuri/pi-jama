@@ -1,0 +1,19 @@
+--- a/plugins/oddship.genui/web.tsx
++++ b/plugins/oddship.genui/web.tsx
+@@ -6,3 +6,3 @@
+ 	sidePart,
+-	AnswerFoot,
++	type AnswerFootProps,
+ 	type ComposerButtonProps,
+@@ -22,3 +22,3 @@
+ 	]);
+-	self.contribute(Components, [componentOf(AnswerFoot, InlineFoot, { replaces: true })]);
++	self.contribute(Components, [componentOf(plugin("oddship.genui").component<AnswerFootProps>("inline-foot"), InlineFoot)]);
+ 	// Keep inline replies bound to this draft without taking a toolbar or mobile overflow slot.
+--- a/plugins/oddship.genui/test/browser.mjs
++++ b/plugins/oddship.genui/test/browser.mjs
+@@ -16,3 +16,3 @@
+ export const ChoiceRow=({name,description,onChoose,current,data})=>h('li',null,h('button',{type:'button',...data,onClick:onChoose,'aria-current':current},h('span',null,name),h('small',null,description)));
+-export const plugin=()=>({id:s=>s,sidePart:s=>s,messages:()=>({message:s=>s})}), defineFacet=fn=>fn({},{contribute:()=>{}});
++export const plugin=()=>({id:s=>s,component:s=>s,sidePart:s=>s,messages:()=>({message:s=>s})}), defineFacet=fn=>fn({},{contribute:()=>{}});
+ export const AnswerFoot={}, Components={}, componentOf=(_,f)=>window.Foot=f;
