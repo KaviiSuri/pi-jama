@@ -23,6 +23,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import s from "./adda.module.css";
 import type { Reply } from "./contract.ts";
 import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
+import { DM } from "./dm.ts";
 import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
@@ -30,6 +31,7 @@ export default defineFacet((_, self) => {
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
 	appView(self, { id: app, title: messages.message("app"), icon: ChatBubbleIcon, component: Adda });
+	workspacePage(self, DM, { title: messages.message("dm"), icon: ChatBubbleIcon, face: { share: false, manage: [] } });
 	workspacePage(self, Space, { title: messages.message("space"), icon: ChatBubbleIcon });
 	workspacePage(self, Channel, { title: messages.message("channel"), icon: ChatBubbleIcon });
 	thingPage(self, Log, {
@@ -51,25 +53,43 @@ function Adda({ path }: AppProps) {
 			storageKey={`kavii.adda:${me.person}`}
 			target={target}
 			room={(channel, open) => (
-				<Room key={channel.workspace} workspace={channel.workspace} name={channel.name} open={open} />
+				<Room
+					key={channel.workspace}
+					workspace={channel.workspace}
+					direct={!!channel.direct}
+					name={channel.name}
+					open={open}
+				/>
 			)}
 		/>
 	);
 }
-function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string; open: () => void }) {
+function Room({
+	workspace,
+	name,
+	open,
+	direct,
+}: {
+	direct: boolean;
+	workspace: WorkspaceId;
+	name: string;
+	open: () => void;
+}) {
 	const list = useThings(workspace, { kind: Log, from: "here" });
 	const row = list.kind === "ready" ? list.rows.find((r) => r.fixed) : undefined;
 	const log = useThing(Log, workspace, row && idOf(Log, row), ["latest", "recent"]);
 	const place = useWorkspace(workspace, []);
 	const [sharing, share] = useState(false);
-	const canShare = place.kind === "ready" && place.held.can.share;
+	const canShare = !direct && place.kind === "ready" && place.held.can.share;
 	return (
 		<>
 			<header>
 				<button type="button" className={s.menu} aria-label="Channels" onClick={open}>
 					<MenuIcon />
 				</button>
-				<h1># {name}</h1>
+				<h1>
+					{direct ? "@" : "#"} {name}
+				</h1>
 				{canShare && (
 					<button type="button" onClick={() => share(true)}>
 						Share
@@ -83,7 +103,7 @@ function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string;
 					recent={log.held.data.recent}
 					thread={log.held.can.read.thread}
 					reply={log.held.can.write?.reply}
-					name={name}
+					name={`${direct ? "@" : "#"}${name}`}
 					older={log.held.can.read.older}
 					send={log.held.can.write?.send}
 				/>
@@ -195,7 +215,7 @@ function Timeline({
 					)}
 					<ErrorLine text={refresh.error} />
 					<ErrorLine text={load.error} />
-					{!first && <div className={s.empty}>Start the conversation in #{name}.</div>}
+					{!first && <div className={s.empty}>Start the conversation in {name}.</div>}
 					{posts.map((p, i) => (
 						<Fragment key={p.id}>
 							{(!i || date.format(posts[i - 1]!.at) !== date.format(p.at)) && (
@@ -219,7 +239,7 @@ function Timeline({
 					))}
 				</div>
 				<Composer
-					label={`Message #${name}`}
+					label={`Message ${name}`}
 					send={send}
 					sent={() => {
 						bottom.current = true;
