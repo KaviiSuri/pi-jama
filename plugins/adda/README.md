@@ -2,6 +2,12 @@
 
 Chat with people in Pi Roam without a model provider, repository or other pi-jama plugins. Install the unpacked plugin directory (the one containing `plugin.json`) in a disposable Pi Roam 1.12 plugin directory. Open Adda from Home, create a channel and use Share to invite a participant. Viewers can read but cannot post. Native workspace inheritance applies.
 
+## Pinned messages
+
+Use the pin beside **Reply** to pin a channel post for everyone who can read it. Open **Pinned messages** in the channel header and select a message to jump to it, even outside the latest 50 posts. **Go to latest messages** returns to live chat.
+
+Anyone who can post can pin or unpin. Viewers can open pins but cannot change them. Each channel holds up to 50 pins. Thread replies and direct messages cannot be pinned. Adda stores the message reference and pin time, not a copy of the text.
+
 ## Typing indicators
 
 In channels, readers see who is typing above the message box. Replies show only in the matching thread. Viewers can see the indicator but cannot publish one. **Direct messages do not show or send typing indicators.**
