@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.adda-bots",
+	"version": "0.1.0",
+	"title": "Adda Bots",
+	"description": "Answer an explicitly granted channel discussion in a private, tool-free bot session.",
+	"requires": ["kavii.adda", "kavii.bots", "pi.sessions", "pi.harness"]
+}

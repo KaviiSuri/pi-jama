@@ -1,0 +1,48 @@
+.board {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	font: var(--semantic-typography-ui-primary);
+	gap: var(--semantic-dimension-space-gap-large);
+	padding: var(--semantic-dimension-space-padding-medium);
+}
+.filters,
+.heading,
+.context {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+.heading {
+	justify-content: space-between;
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.list {
+	overflow: auto;
+	max-block-size: 60dvh;
+}
+.task {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-medium);
+	overflow-wrap: anywhere;
+	padding-block: var(--semantic-dimension-space-padding-large);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.board small,
+.task summary,
+.context a,
+.empty {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.task summary {
+	cursor: pointer;
+}
+.item {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-large);
+}
+.empty:not(:only-child) {
+	display: none;
+}

@@ -1,0 +1,28 @@
+.body {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-large);
+	padding: var(--semantic-dimension-space-padding-large);
+	font: var(--semantic-typography-ui-primary);
+}
+.body p {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+}
+.list {
+	overflow: auto;
+	max-height: 48dvh;
+}
+.body label,
+.body footer {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+.body label {
+	cursor: pointer;
+	padding-block: var(--semantic-dimension-space-padding-medium);
+	overflow-wrap: anywhere;
+}
+.body footer {
+	justify-content: flex-end;
+}

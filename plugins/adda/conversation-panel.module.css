@@ -1,0 +1,29 @@
+.panel {
+	block-size: 100%;
+	inline-size: 100%;
+}
+.list {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-inline-size: 0;
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-large);
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.list button {
+	flex: none;
+	justify-content: flex-start;
+	text-align: start;
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+.destination {
+	flex: none;
+	padding: 0 var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-medium);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}

@@ -1,0 +1,14 @@
+import { arr, bool, int, obj, oneOf, type Static } from "@earendil-works/pi-roam/v1";
+export const emojis = ["👍", "❤️", "🙌", "😂", "🎉", "👀"] as const;
+export const target = { kind: oneOf("post", "reply"), id: int({ min: 1 }) };
+export const Target = obj(target);
+export type Target = Static<typeof Target>;
+export const reaction = { ...target, emoji: oneOf(...emojis), active: bool() };
+export const SetReaction = obj(reaction);
+export type SetReaction = Static<typeof SetReaction>;
+export const Summary = obj({ ...reaction, count: int() });
+export type Summary = Static<typeof Summary>;
+export const Changed = obj({ ...target, version: int() });
+export type Changed = Static<typeof Changed>;
+export const batchSize = 50;
+export const targets = arr(Target, { max: batchSize });

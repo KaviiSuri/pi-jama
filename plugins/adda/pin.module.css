@@ -1,0 +1,29 @@
+.list {
+	padding: var(--semantic-dimension-space-padding-large);
+	overflow: auto;
+	max-block-size: 70dvh;
+}
+.row {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+.row:is(:hover, :focus-within) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+.row a {
+	flex: 1;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-ui-primary);
+	color: inherit;
+	text-decoration: none;
+}
+.mark {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.row .mark {
+	display: none;
+}

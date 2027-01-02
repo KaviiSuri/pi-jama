@@ -236,6 +236,7 @@
 .filters button:not([aria-pressed]) {
 	margin-inline-start: auto;
 }
+.results > .grouped:has(> li:not(:empty)) + .quiet,
 .results:empty {
 	display: none;
 }

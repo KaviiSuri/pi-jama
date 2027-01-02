@@ -1,0 +1,36 @@
+.split {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	container-type: inline-size;
+	position: relative;
+}
+.channel,
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1;
+}
+.panel {
+	flex: 0 0 42%;
+	border-left: 1px solid var(--line);
+	background: var(--semantic-color-background-canvas);
+}
+.split .link {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.link[aria-expanded="true"] {
+	text-decoration: underline;
+}
+@container (max-width: 740px) {
+	.panel {
+		position: absolute;
+		inset: 0;
+		border: 0;
+	}
+	.channel:has(+ .panel) {
+		visibility: hidden;
+	}
+}

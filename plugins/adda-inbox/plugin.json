@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "kavii.adda-inbox",
+	"version": "0.1.0",
+	"title": "Adda in Inbox",
+	"description": "See mentions and followed threads under Projects without adding requests.",
+	"requires": ["kavii.adda", "kavii.inbox"]
+}
