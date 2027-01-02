@@ -17,7 +17,7 @@ import { PrivateSelection } from "../adda/private-selection.ts";
 export const bridge = plugin("kavii.adda-bots");
 const ticket = obj({ grant: str({ min: 1, max: 64 }) });
 export const Access = bridge.remote("access", {
-	version: 4,
+	version: 5,
 	params: { bot: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -29,6 +29,7 @@ export const Access = bridge.remote("access", {
 				name: str(),
 				selection: opt(PrivateSelection),
 				continuation: opt(Continuation),
+				watch: opt(str()),
 			}),
 			ticket,
 		),

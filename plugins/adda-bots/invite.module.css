@@ -93,3 +93,13 @@
 	content: "No matching bot available.";
 	color: var(--semantic-color-text-secondary);
 }
+.watch {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.watch button {
+	flex-shrink: 0;
+}

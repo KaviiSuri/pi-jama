@@ -9,6 +9,7 @@ import { Bot } from "../bots/contract.ts";
 import { Access } from "./contract.ts";
 import { continuationPrompt, privatePrompt, prompt, tag } from "./identity.ts";
 import s from "./invite.module.css";
+import { type Cursor, Watch } from "./watch.ts";
 
 export default defineFacet((_, self) => self.contribute(AskBot, Invite));
 type Choice = { bot: WorkspaceId; name: string; hint: string };
@@ -239,7 +240,57 @@ function ChooseMessages({
 		</>
 	);
 }
-function Review({
+type ReviewProps = AskProps & { choice: Choice; selection?: PrivateSelection; root: Post; back: () => void };
+function Review(props: ReviewProps) {
+	if (props.continuation?.kind === "follow") return <Watched {...props} continuation={props.continuation} />;
+	return <Confirm {...props} />;
+}
+function Watched(props: ReviewProps & { continuation: NonNullable<AskProps["continuation"]> }) {
+	const { channel, thing, root, choice, continuation } = props;
+	const watch = useHeld(Watch, { channel, thing, root: root.id, bot: choice.bot }, ["current"]);
+	const toggle = useAction();
+	if (watch.kind !== "ready")
+		return (
+			<>
+				<p>{watch.kind === "failed" ? watch.error : "Checking thread watch…"}</p>
+				<Button hierarchy="secondary" onClick={props.close}>
+					Close
+				</Button>
+			</>
+		);
+	const cursor = watch.held.data.current[0];
+	const api = watch.held.plain;
+	return (
+		<Confirm
+			key={cursor?.generation ?? "off"}
+			{...props}
+			marker={{
+				cursor,
+				pending: toggle.pending,
+				control: (
+					<>
+						<Button
+							disabled={toggle.pending}
+							hierarchy="secondary"
+							onClick={() =>
+								toggle.run((ctx) =>
+									cursor
+										? api.stop({ generation: cursor.generation }, ctx)
+										: api.start({ name: choice.name, continuation }, ctx),
+								)
+							}
+						>
+							{cursor ? "Unwatch thread" : "Watch thread"}
+						</Button>
+						<ErrorLine text={toggle.error} />
+					</>
+				),
+			}}
+		/>
+	);
+}
+function Confirm({
+	marker,
 	continuation,
 	replies,
 	selection,
@@ -251,7 +302,7 @@ function Review({
 	close,
 	answered,
 	back,
-}: AskProps & { choice: Choice; selection?: PrivateSelection; root: Post; back: () => void }) {
+}: ReviewProps & { marker?: { cursor: Cursor | undefined; pending: boolean; control: React.ReactNode } }) {
 	const access = useHeld(Access, { bot: choice.bot }, []);
 	const invite = useAction(),
 		send = useAction(),
@@ -260,7 +311,13 @@ function Review({
 	const [question, choose] = useState<{ reply: number; text: string }>();
 	const replay = continuation ? { ...continuation, ...(question ? { question } : {}) } : undefined;
 	const questions = continuation
-		? replies?.filter((r) => r.root === root.id && r.id > continuation.reply && !("bot" in r))
+		? replies?.filter(
+				(r) =>
+					r.root === root.id &&
+					r.id > continuation.reply &&
+					r.position > (marker?.cursor?.after ?? 0) &&
+					!("bot" in r),
+			)
 		: undefined;
 	const api = access.kind === "ready" ? access.held.plain : undefined;
 	const revokeNow = async () => {
@@ -297,9 +354,20 @@ function Review({
 					may remain in Pi. No follow-up access.
 				</p>
 			)}
+			{marker && !ticket && (
+				<div className={s.watch}>
+					<span>
+						{marker.cursor
+							? `Watching for @${choice.name}. New human replies loaded: ${questions?.length ?? 0}.`
+							: "Mark this point to pick later human replies for this bot."}{" "}
+						Nothing sends automatically.
+					</span>
+					{!invite.pending && marker.control}
+				</div>
+			)}
 			{!!questions?.length && (
 				<label>
-					Include a later human reply
+					{marker?.cursor ? "Include a human reply since watching" : "Include a later human reply"}
 					<select
 						className={s.question}
 						disabled={invite.pending || !!ticket}
@@ -348,7 +416,7 @@ function Review({
 							Cancel
 						</Button>
 						<Button
-							disabled={!api || invite.pending}
+							disabled={!api || invite.pending || marker?.pending}
 							onClick={async () => {
 								if (!api) return;
 								const result = await invite.run((ctx) =>
@@ -359,6 +427,7 @@ function Review({
 											root: root.id,
 											name: choice.name,
 											...(replay ? { continuation: replay } : {}),
+											...(marker?.cursor ? { watch: marker.cursor.generation } : {}),
 											...(selection ? { selection } : {}),
 										},
 										ctx,
