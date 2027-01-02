@@ -16,6 +16,8 @@ import { Things } from "@earendil-works/pi-roam/v1/server";
 import { owner, type PagePerson, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Channel, Log } from "../contract.ts";
 
+import { advanceRead } from "../unread-store.ts";
+
 type Root = Ctx<PiRoamPrincipal>;
 it("following, targeted notices and non-contiguous read progress stay personal", { timeout: 20000 }, async (t) => {
 	let server = await testServer({ plugins: [fileURLToPath(new URL("../", import.meta.url))] }, context);
@@ -65,8 +67,10 @@ it("following, targeted notices and non-contiguous read progress stay personal",
 			await assert.rejects(reader.follow({ root: 4, active: true }, p));
 			await reader.follow(follow, p);
 			await reader.follow(follow, p);
+			await assert.rejects(reader.seen({ items: [post(1), post(4)] }, p));
+			await assert.rejects(reader.seen({ items: [{ root: 1, reply: 99 }] }, p));
 			await reader.seen({ items: [post(3)] }, p);
-			assert.deepEqual(await until(reader.cursor, () => true, within("gap", p)), []);
+			assert.deepEqual(await until(reader.cursor, (r) => r.length > 0, within("gap", p)), [{ through: 0 }]);
 			assert.deepEqual(await until(reader.unread, (r) => r.length === 1, within("mention", p)), [
 				{ ...post(2), mention: true },
 			]);
@@ -77,6 +81,7 @@ it("following, targeted notices and non-contiguous read progress stay personal",
 			await writer.reply(reply, c);
 			await writer.reply({ root: 1, request: "also", text: "follow" }, c);
 			await writer.reply({ root: 2, request: "other", text: "not followed" }, c);
+			await assert.rejects(reader.seen({ items: [{ root: 2, reply: 1 }] }, p));
 			const notices = await until(reader.unread, (r) => r.length === 3, within("followed", p));
 			assert.deepEqual(notices.toReversed(), [
 				{ root: 1, reply: 1, mention: true },
@@ -110,6 +115,9 @@ it("following, targeted notices and non-contiguous read progress stay personal",
 				p,
 			);
 			await until(reader.unread, (r) => !r.length, within("caught up", p));
+			await reader.follow(follow, p);
+			await writer.reply({ root: 1, request: "before-loss", text: "pending" }, c);
+			await until(reader.unread, (r) => r.length === 1, within("pending", p));
 			await (await c.get(Workspace, { workspace })).unsetRole!(
 				{ party: { kind: "person", person: peer.person } },
 				c,
@@ -120,4 +128,30 @@ it("following, targeted notices and non-contiguous read progress stay personal",
 		await assert.rejects(reader.seen({ items: [post(1)] }, p));
 	});
 	await denied(peer);
+	await run(host, async (c) => {
+		const writer = withTicks(await log(c), "write")!;
+		await writer.reply({ root: 1, request: "after-loss", text: "skip ex-member" }, c);
+		await (await c.get(Workspace, { workspace })).setRole!(
+			{ party: { kind: "person", person: peer.person }, role: "participant" },
+			c,
+		);
+		await writer.reply({ root: 1, request: "after-regrant", text: "follow again first" }, c);
+	});
+	await run(peer, async (p) => {
+		const reader = withTicks(await log(p), "read")!;
+		assert.deepEqual(await until(reader.unread, () => true, within("no stale delivery", p)), []);
+	});
+});
+
+it("closes a long contiguous read-ahead range without walking individual IDs", () => {
+	const seen = advanceRead(
+		0,
+		[],
+		Array.from({ length: 10000 }, (_, i) => i + 2),
+	);
+	assert.deepEqual(seen, { through: 0, ahead: [{ start: 2, end: 10001 }] });
+	assert.deepEqual(advanceRead(seen.through, seen.ahead, [1, 1, 10005]), {
+		through: 10001,
+		ahead: [{ start: 10005, end: 10005 }],
+	});
 });

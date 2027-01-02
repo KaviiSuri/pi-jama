@@ -10,6 +10,12 @@ A DM has its own private leaf workspace under Pi, separate from the place where 
 
 Pi's Private setting still lets inherited Admins in. The workspace title is always “Direct message” at creation. Admins may see workspace and role metadata in Pi. Adda separately checks the original pair before returning any messages, replies, reactions or sidebar entries. This protects content in the app, not from someone who controls the server or its storage. It cannot erase messages a participant already received.
 
+## Reading and following
+
+The first unread message button jumps to the oldest channel post you have not seen. Adda tracks your own posts as read and keeps out-of-order reads as ranges, so seeing the latest page does not dismiss earlier messages. A row must be visible in the focused tab after scrolling settles to count as read. The other button opens pending mentions and replies to threads you explicitly follow. Both controls are local to the current room. The notification counter shows 50+ above 50. Unfollowing stops future reply notices but keeps existing unread ones.
+
+These are private in-app markers, not push notifications or access grants. Losing access blocks reads, writes and subscriptions immediately. Before a new reply, Adda checks each follower’s current Log access, in batches of at most 16. This costs one native permission lookup per follower and one transaction check per eligible follower. An individual lookup error skips that delivery without blocking the reply. A confirmed denial removes that reader’s follows and pending notices for this room on that delivery. There is no background revocation sweep: if access is restored before a delivery detects the loss, previous follows and notices can still be there.
+
 ## Why a channel log?
 
 A temporary stock Pi probe exchanged people-directed messages with retry deduplication. But adding 100 discussion sessions created 100 agents and 100 extra rows on the children feed used by Coding (101 rows total, 31,022 JSON bytes). Creating them serially with one post each took 20.34 seconds on the test machine. This measured the feed, not rendered sidebar performance.

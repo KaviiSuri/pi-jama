@@ -19,6 +19,7 @@ import {
 	query,
 	str,
 	ThingId,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
 import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
@@ -30,7 +31,7 @@ import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
 import { batch, Cursor, Notice, Root, Seen } from "./unread.ts";
-import { Cursors, Follows, notify, Pending, ReadAhead, seen } from "./unread-store.ts";
+import { Cursors, Follows, followerCheck, notify, Pending, seen } from "./unread-store.ts";
 
 const reader = { thing: ThingId, person: fields.person };
 type Reader = { thing: ThingId; person: Post["person"] };
@@ -65,6 +66,7 @@ const History = adda.local("history", {
 		recent: queries(Reply, { inChannel: obj({ thing: ThingId }) }),
 		reply: method(
 			obj({
+				workspace: WorkspaceId,
 				thing: ThingId,
 				root: int(),
 				request,
@@ -117,8 +119,8 @@ export default defineFacet((host) => {
 			follows: self.table(Follows),
 			pending: self.table(Pending),
 			cursors: self.table(Cursors),
-			ahead: self.table(ReadAhead),
 		};
+		const checkFollowers = followerCheck(self, inbox);
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
 			cursors: self.queries(
@@ -158,9 +160,12 @@ export default defineFacet((host) => {
 				}, ctx),
 			seen: ({ thing, person, items }, ctx) =>
 				self.tx(async (tx) => {
-					for (const row of items)
-						if (!row.reply && !(await tx.get(rows, { thing, id: row.root })))
-							throw invalid("args", "Unknown message");
+					for (const { root, reply } of items) {
+						const exists = reply
+							? (await tx.get(replies, { thing, id: reply }))?.root === root
+							: await tx.get(rows, { thing, id: root });
+						if (!exists) throw invalid("args", "Unknown message");
+					}
 					await seen(tx, inbox, { thing, person }, items);
 					return null;
 				}, ctx),
@@ -190,8 +195,9 @@ export default defineFacet((host) => {
 				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position", "mentions"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
 			),
-			reply: (args, ctx) =>
-				self.tx(async (tx) => {
+			reply: async ({ workspace, ...args }, ctx) => {
+				const followers = await checkFollowers(workspace, args.thing, args.root, ctx);
+				return self.tx(async (tx) => {
 					const { thing, root, person, request } = args;
 					const parent = await tx.get(rows, { thing, id: root });
 					if (!parent) throw invalid("args", "Unknown message");
@@ -212,9 +218,10 @@ export default defineFacet((host) => {
 					const position = parent.replies + 1;
 					tx.put(rows, { ...parent, replies: position });
 					tx.put(replies, { ...args, id, position, at: epochNow() });
-					await notify(tx, inbox, args, root, id);
+					await notify(tx, inbox, args, root, { id, followers });
 					return id;
-				}, ctx),
+				}, ctx);
+			},
 			thread: ({ thing, root, before }, ctx) =>
 				self.tx(async (tx) => {
 					const page = query(Replies)
@@ -254,7 +261,7 @@ export default defineFacet((host) => {
 					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
 					tx.deleteWhere(inbox.cursors, (r) => eq(r.thing, thing));
-					tx.deleteWhere(inbox.ahead, (r) => eq(r.thing, thing));
+
 					tx.deleteWhere(store.members, (r) => eq(r.thing, thing));
 					tx.deleteWhere(store.totals, (r) => eq(r.thing, thing));
 					tx.deleteWhere(store.changes, (r) => eq(r.thing, thing));
@@ -313,7 +320,7 @@ export default defineFacet((host) => {
 					access.check();
 					if (!args.text.trim()) throw invalid("args", "Empty message");
 					await checkMentions(args, ctx);
-					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
+					return history.reply({ ...args, workspace, thing, ...(await author(ctx)) }, ctx);
 				},
 				latest: () => access.page(self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })),
 				older: ({ before }, ctx) => {
