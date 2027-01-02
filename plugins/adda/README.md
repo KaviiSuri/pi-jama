@@ -2,6 +2,14 @@
 
 Chat with people in Pi Roam without a model provider, repository or other pi-jama plugins. Install the unpacked plugin directory (the one containing `plugin.json`) in a disposable Pi Roam 1.12 plugin directory. Open Adda from Home, create a channel and use Share to invite a participant. Viewers can read but cannot post. Native workspace inheritance applies.
 
+## Linked content and voice
+
+Paste a native Pi link into a post or reply. Adda checks your access to up to three distinct links per message. Open a Markdown document to read or comment, or a Canvas board to view or draw with the board’s own permissions. Sharing a link never grants access. Unsupported or unavailable links stay as text.
+
+**Review widget** shows a warning, not a running widget. **Open widget in Pi** leaves Adda for the native widget, which can run scripts, load external resources and change shared state.
+
+With Voice installed, select the speaker to review one message. **Allow once** checks the original again and makes its text available to Voice’s playback controls. The configured speech service may be external. Cancel to share nothing. No microphone, automatic playback or surrounding conversation is involved.
+
 ## Pinned messages
 
 Use the pin beside **Reply** to pin a channel post for everyone who can read it. Open **Pinned messages** in the channel header and select a message to jump to it, even outside the latest 50 posts. **Go to latest messages** returns to live chat.
