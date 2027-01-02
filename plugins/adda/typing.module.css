@@ -2,6 +2,8 @@
 	display: block;
 	flex: none;
 	min-inline-size: 0;
+	/* Keep the last message in place when someone starts typing. */
+	min-block-size: 1lh;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

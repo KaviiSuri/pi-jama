@@ -6,7 +6,7 @@ import { AskBot, type AskProps } from "./ask.ts";
 import { type Draft, limit, type Mention } from "./mention.ts";
 import { MentionButton, MentionScope, type PersonChip, PersonPicker } from "./mention-picker.tsx";
 import s from "./message-composer.module.css";
-import { TypingLine, useTyping } from "./typing-view.tsx";
+import { ConversationShown, TypingLine, useTyping } from "./typing-view.tsx";
 
 export function MessageText({ text, mentions = [] }: { text: string; mentions?: readonly Mention[] }) {
 	let offset = 0;
@@ -65,7 +65,8 @@ export function MessageComposer({
 	const [draft, edit] = useState<ComposerValue<PersonChip>>([]);
 	const request = useRef("");
 	const prefix = useRef<ComposerValue<PersonChip> | undefined>(undefined);
-	const channel = scope && !scope.peer ? scope.channel : undefined;
+	const shown = useContext(ConversationShown);
+	const channel = shown && scope && !scope.peer ? scope.channel : undefined;
 	const typing = useTyping(send ? channel : undefined, root);
 	const status = channel && <TypingLine workspace={channel} root={root} />;
 	if (!send)

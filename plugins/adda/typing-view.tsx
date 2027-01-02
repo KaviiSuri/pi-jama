@@ -1,8 +1,11 @@
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { PageConnection, useHeld, useRegistry } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import s from "./typing.module.css";
 import { Typing, Typists } from "./typing.ts";
+
+// The standalone app is always shown. Coding also keeps hidden tabs mounted.
+export const ConversationShown = createContext(true);
 
 // An edit extends the same hold, not a network event per keystroke. A draft
 // retained across blur, reconnect or loss of write access never restarts it.
