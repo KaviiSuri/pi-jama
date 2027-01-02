@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { it } from "node:test";
 import {
 	type Ctx,
@@ -18,18 +16,13 @@ import { owner, type PagePerson, person, testServer, within } from "@earendil-wo
 import { Channel, Log } from "../../adda/contract.ts";
 import { Direct } from "../../adda/dm.ts";
 import { BoardKind } from "../../board/contract.ts";
-import { setupCopy } from "../../board/test/script.ts";
 import { Task, TaskNotes } from "../../tasks/contract.ts";
 import { DiscussionTasks } from "../contract.ts";
+import { fixture } from "./fixture.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 it("only mutual readers see links; both writers are required, even after restart", { timeout: 20000 }, async (t) => {
-	const setup = await setupCopy();
-	t.after(() => rm(dirname(setup), { recursive: true, force: true }));
-	// Keep the workspace contract imported by Tasks, not its optional vendor integration.
-	const plugins = ["inbox", "board", "tasks", "adda", "adda-tasks"].map((name) => `plugins/${name}`);
-	await writeFile(join(setup, "package.json"), JSON.stringify({ name: "setup", type: "module", chord: { plugins } }));
-	let server = await testServer({ plugins: [setup] }, ctx);
+	let server = await testServer({ plugins: [await fixture(t)] }, ctx);
 	t.after(() => server.close(ctx));
 	const host = await owner(server, ctx);
 	const run = async <T>(who: PagePerson, fn: (c: Root) => Promise<T>) => (await server.client(who, ctx)).root(fn, ctx);
