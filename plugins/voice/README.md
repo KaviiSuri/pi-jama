@@ -1,6 +1,10 @@
 # Voice mode
 
-> Local standalone build based on anulman/pi-roam-voice 49a0a6e. Headset events may mute but never unmute; tap Unmute in Voice. Audio, its Restore feature and Music are not installed. The upstream warnings below describe the unmodified build. Recheck the mute regression tests before any upgrade.
+This is pi-jama’s editable copy of [anulman/pi-roam-voice](https://github.com/anulman/pi-roam-voice/tree/49a0a6ed735b0d79e64af597ae4ad8af9ded7e51), based on Mario Zechner’s Voice ([MIT](LICENSE)). See [third-party notices](THIRD-PARTY-NOTICES.md). The source import matches local revision `d3bc9829eecca2de1ad526bc382736ca97345172`.
+
+Use [pi-jama’s installation steps](../../README.md#voice). Voice and Dictate work from the first prompt and keep the same microphone when the chat opens. Headset events may mute, but only the on-screen control unmutes. **Read aloud** plays a completed reply even during a call. It stops automatic speech and suspends microphone transmission through playback, pauses and a short echo guard. It does not send a message or change your mute setting.
+
+The compatibility notes below describe the upstream build. This setup uses Voice alone, without Audio, Restore or Music.
 
 Talk to a session's agent by voice, or dictate to it. Two buttons beside Send in every session's composer: the **waveform** is voice mode (your speech is sent as messages, and the answers are read aloud sentence by
 sentence), the **microphone with lines of text** is dictation (your speech is sent, nothing is read aloud). Speech runs on the configured machine.
@@ -60,7 +64,7 @@ This fork uses the same plugin name as upstream. Install only one. Voice works a
   end the old session and start in this chat with the same mute state. If the new microphone is denied, the
   original session stays off. Closing the page ends Voice.
 
-## Install
+## Upstream installation reference (not needed for pi-jama)
 
 This Git-only downstream integrates [badlogic Voice 0.4.0](https://github.com/badlogic/pi-roam-voice/tree/c370a38088548d4326215c0546b658da2ec895d7), by Mario Zechner (MIT). Tested on Pi Roam 1.12.0 and Node 26.15.1. Plugins run as trusted code. Stop calls before changing plugins, enable each in order, apply changes and reload all pages. Use the exact Voice commit from the matched release, not a branch, tag or upstream version. Installation alone does not open the microphone.
 

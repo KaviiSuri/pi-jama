@@ -6,6 +6,8 @@ This checkout is the live plugin source. Edit and commit here, then run `bin/pi-
 
 ## Set up
 
+Already have Voice installed separately? [Switch sources](#voice) before updating the live checkout or running setup.
+
 Needs the Pi Roam app, Claude Code signed in, `git`, `gh` signed in, and `mise`.
 
 ```sh
@@ -54,6 +56,7 @@ Agents can report setup problems with `kavii__complaints__triage__complain` with
 | | |
 | --- | --- |
 | [`plugins/bots`](plugins/bots/README.md) | Personal bots with plush characters, a shared job and separate chats |
+| [`plugins/voice`](plugins/voice/README.md) | Voice, Dictate and Read aloud (`badlogic.voice`) |
 | `plugins/tasks` | Tasks: their page and row, the project's board and lead, the agents' tools, *Save to Backlog* |
 | `plugins/worktree` | The *Worktree* option, the branch in the title bar, and the *Clean up* page |
 | `plugins/pulls` | The outside Pull requests plugin, in chats and not in tasks |
@@ -78,6 +81,22 @@ It uses the dispatcher of [bb-plugin-worktree-setup](https://github.com/KaviiSur
 ## Cleaning up worktrees
 
 A project's ⋯ › *Clean up worktrees…* lists the worktrees Pi Roam made, for chats and subtasks, in every project. Whoever makes one leaves a note in git's own folder for it (`lib/worktree-mark.ts`); without that note it is never listed, so BB's and those made by hand can't be removed here. Safe means nothing uncommitted, every commit on a remote or in the main branch, no ignored file that differs from the main checkout's, and no chat in it. Anything else asks by name for what would be lost. Branches stay. A branch that was squash-merged counts as not pushed once GitHub deleted it.
+
+## Voice
+
+Edit `plugins/voice` here. The root `chord.plugins` glob includes it. Do not install a second copy or add it to `vendor.txt`. For a fresh Pi, use the normal setup above. For tests, use Node 26.15.1 or newer with a space-free executable path (the fake server uses a shebang):
+
+```sh
+(cd plugins/voice && npm ci --ignore-scripts && npm run check && npm test)
+```
+
+**Switch from a standalone folder on the default Pi.** Two folders claiming `badlogic.voice` can leave both unloaded. Finish all calls and recordings first. Check `bin/pi-roam plugin sources --json` and `bin/pi-roam plugin list`. Confirm the old source is a directory providing only Voice, and that `~/.config/pi/server/default/plugins/pi-jama` points to this checkout. Keep the old checkout intact. Have the reviewed update fetched and ready to fast-forward, with no unrelated plugin changes pending.
+
+1. Before bringing `plugins/voice` into the live checkout, run `bin/pi-roam plugin remove dir:/absolute/path/to/pi-roam-voice` using the exact `source` from the listing. This stops Voice and keeps its data. If removal fails, stop here.
+2. Fast-forward the live checkout to the reviewed commit. Run `bin/pi-roam apply` once. Do not register the bundle again or run setup for this switch.
+3. Confirm one loaded `badlogic.voice` in `bin/pi-roam plugin list --json` and no old entry in `plugin sources`. Reload the page. Check the existing speech service and voice selection, then try Dictate, Voice, manual unmute and Read aloud.
+
+To roll back, end calls, move `plugins/voice` outside the checkout temporarily, apply, then run `bin/pi-roam plugin install /absolute/path/to/pi-roam-voice --yes`. Keep the bundled folder out of discovery until switching back. Do not delete speech data or reset unrelated changes.
 
 ## Task board
 
