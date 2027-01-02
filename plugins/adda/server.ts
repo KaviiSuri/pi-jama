@@ -17,7 +17,7 @@ import {
 	ThingId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
-import { adda, Channel, fields, Log, Post, pageSize, Reply, request } from "./contract.ts";
+import { adda, Channel, fields, Log, Post, pageSize, Reply, request, Space } from "./contract.ts";
 
 const RowsV1 = adda.table("posts", {
 	version: 1,
@@ -137,6 +137,7 @@ export default defineFacet((host) => {
 				}, ctx),
 		};
 	});
+	workspaceServer(host, Space, { making: async () => ({ things: [] }) });
 	workspaceServer(host, Channel, {
 		making: async () => ({ things: [{ kind: Log, name: "Messages", fixed: true, input: {} }] }),
 	});

@@ -1,13 +1,5 @@
 import type { Context } from "@earendil-works/pi-roam/v1";
-import {
-	defineFacet,
-	idOf,
-	PI_WORKSPACE,
-	RolePlaces,
-	Translations,
-	uuidv7,
-	type WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
+import { defineFacet, idOf, Translations, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type AppProps,
 	ArrowUpwardIcon,
@@ -20,7 +12,6 @@ import {
 	NotAvailable,
 	thingPage,
 	useAction,
-	useHeld,
 	useMe,
 	useThing,
 	useThings,
@@ -31,13 +22,15 @@ import { type HomeTileProps, homePart } from "@earendil-works/pi-roam/v1/web/hom
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import s from "./adda.module.css";
 import type { Reply } from "./contract.ts";
-import { adda, app, Channel, Log, messages, type Post } from "./contract.ts";
+import { adda, app, Channel, Log, messages, type Post, Space } from "./contract.ts";
+import { Spaces } from "./spaces.tsx";
 import t from "./thread.module.css";
 import { advance, mergeReplies, missedReplies, prepend, refreshCounts } from "./timeline.ts";
 export default defineFacet((_, self) => {
 	homePart(self, { slot: "tile", part: adda.id("tile"), component: Tile });
 	self.contribute(Translations, messages.translations);
 	appView(self, { id: app, title: messages.message("app"), icon: ChatBubbleIcon, component: Adda });
+	workspacePage(self, Space, { title: messages.message("space"), icon: ChatBubbleIcon });
 	workspacePage(self, Channel, { title: messages.message("channel"), icon: ChatBubbleIcon });
 	thingPage(self, Log, {
 		title: messages.message("chat"),
@@ -46,95 +39,21 @@ export default defineFacet((_, self) => {
 		face: { share: false, manage: [] },
 	});
 });
-const filter = { under: PI_WORKSPACE, kind: Channel.name, containers: false, makes: "", activity: false };
 function Adda({ path }: AppProps) {
-	const places = useHeld(RolePlaces, filter, ["list"]);
-	const pi = useWorkspace(PI_WORKSPACE, ["info", "makes"]);
 	const me = useMe();
-	const create = useAction();
-	const [selected, select] = useState(path.at(-1)?.workspace);
-	const [drawer, show] = useState(false);
-	const [name, rename] = useState("");
-	if (places.kind === "failed") return <ErrorLine text={places.error} />;
-	if (places.kind === "unavailable") return <NotAvailable />;
-	if (places.kind !== "ready") return null;
-	const channels = places.held.data.list.rows;
-	const channel = channels.find((c) => c.workspace === selected) ?? channels[0];
-	const make = pi.kind === "ready" && pi.held.data.makes?.includes(Channel.name) ? pi.held.can.make : undefined;
-	const person = me?.kind === "person" ? me.name : "";
+	if (!me) return null;
+	if (me.kind !== "person") return <NotAvailable />;
+	const target = path.at(-1)?.workspace;
 	return (
-		<div className={s.app} data-open={drawer || !channel}>
-			<nav aria-label="Adda">
-				<div className={s.rail}>
-					<strong title="Adda">A</strong>
-					<span title={person}>{person.slice(0, 1)}</span>
-				</div>
-				<div className={s.side}>
-					<header>Adda</header>
-					<div className={s.links}>
-						<h2>Channels</h2>
-						{channels.map((c) => (
-							<button
-								type="button"
-								key={c.workspace}
-								aria-current={c === channel}
-								onClick={() => {
-									select(c.workspace);
-									show(false);
-								}}
-							>
-								# {c.name}
-							</button>
-						))}
-						{make && (
-							<form
-								onSubmit={async (e) => {
-									e.preventDefault();
-									if (!name.trim()) return;
-									const result = await create.run((ctx) =>
-										make.makeWorkspace({ kind: Channel.name, name: name.trim(), input: {} }, ctx),
-									);
-									if (result.kind === "done") {
-										select(result.value.workspace);
-										rename("");
-										show(false);
-									}
-								}}
-							>
-								<input
-									aria-label="Channel name"
-									placeholder="New channel"
-									value={name}
-									maxLength={60}
-									onChange={(e) => rename(e.target.value)}
-								/>
-								<button type="submit" disabled={!name.trim() || create.pending} aria-label="Create channel">
-									+
-								</button>
-							</form>
-						)}
-						<ErrorLine text={create.error} />
-						{!channel && <p>{make ? "Create your first channel above." : "No channels shared with you."}</p>}
-					</div>
-					<footer>{person}</footer>
-				</div>
-			</nav>
-			{drawer && channel && (
-				<button type="button" className={s.shade} aria-label="Close channels" onClick={() => show(false)} />
+		<Spaces
+			key={`${me.person}:${target}`}
+			person={me.name}
+			storageKey={`kavii.adda:${me.person}`}
+			target={target}
+			room={(channel, open) => (
+				<Room key={channel.workspace} workspace={channel.workspace} name={channel.name} open={open} />
 			)}
-			<main>
-				{channel ? (
-					<Room
-						key={channel.workspace}
-						workspace={channel.workspace}
-						name={channel.name}
-						open={() => show(true)}
-					/>
-				) : (
-					<div className={s.empty}>Choose a channel to start talking.</div>
-				)}
-			</main>
-		</div>
+		/>
 	);
 }
 function Room({ workspace, name, open }: { workspace: WorkspaceId; name: string; open: () => void }) {
