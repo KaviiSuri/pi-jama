@@ -4,6 +4,7 @@ import {
 	defineFacet,
 	epochNow,
 	eq,
+	evolveTable,
 	forbidden,
 	int,
 	invalid,
@@ -16,18 +17,31 @@ import {
 	ThingId,
 } from "@earendil-works/pi-roam/v1";
 import { People, thingServer, workspaceServer } from "@earendil-works/pi-roam/v1/server";
-import { adda, Channel, fields, Log, Post, pageSize, request } from "./contract.ts";
+import { adda, Channel, fields, Log, Post, pageSize, Reply, request } from "./contract.ts";
 
-const Rows = adda.table("posts", {
+const RowsV1 = adda.table("posts", {
 	version: 1,
 	columns: { thing: ThingId, ...fields, request: str(), text: str() },
 	key: ["thing", "id"],
 	indexes: { retry: ["person", "request", "thing", "id"] },
 });
+const Rows = evolveTable(RowsV1, (t) => t.add("replies", int({ default: 0 })));
+const Replies = adda.table("replies", {
+	version: 1,
+	columns: { thing: ThingId, ...fields, request: str(), text: str(), root: int(), position: int() },
+	key: ["thing", "id"],
+	indexes: { retry: ["person", "request", "thing", "id"], thread: ["root", "thing", "id"] },
+});
 const History = adda.local("history", {
 	version: 1,
 	params: {},
 	members: {
+		recent: queries(Reply, { inChannel: obj({ thing: ThingId }) }),
+		reply: method(
+			obj({ thing: ThingId, root: int(), request, person: fields.person, name: fields.name, text: fields.text }),
+			int(),
+		),
+		thread: method(obj({ thing: ThingId, root: int(), before: int() }), arr(Reply)),
 		posts: queries(Post, { inChannel: obj({ thing: ThingId }) }),
 		append: method(
 			obj({ thing: ThingId, request, person: fields.person, name: fields.name, text: fields.text }),
@@ -37,8 +51,16 @@ const History = adda.local("history", {
 		clear: method(obj({ thing: ThingId })),
 	},
 });
-function post({ id, person, name, text, at }: Post) {
-	return { id, person, name, text, at };
+function post({ id, person, name, text, at, replies }: Post) {
+	return { id, person, name, text, at, replies };
+}
+function reply({ id, root, person, name, text, at, position }: Reply) {
+	return { id, root, person, name, text, at, position };
+}
+function recent(thing: ThingId) {
+	return query(Replies)
+		.where((r) => eq(r.thing, thing))
+		.orderBy((r) => r.id, "desc");
 }
 function newest(thing: ThingId, before?: number) {
 	return query(Rows)
@@ -48,10 +70,43 @@ function newest(thing: ThingId, before?: number) {
 export default defineFacet((host) => {
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
+		const replies = self.table(Replies);
 		return {
+			recent: self.queries(
+				replies,
+				{ map: reply, reads: ["id", "person", "name", "text", "at", "root", "position"] },
+				{ inChannel: ({ thing }: { thing: ThingId }) => recent(thing) },
+			),
+			reply: (args, ctx) =>
+				self.tx(async (tx) => {
+					const { thing, root, person, request } = args;
+					const parent = await tx.get(rows, { thing, id: root });
+					if (!parent) throw invalid("args", "Unknown message");
+					const retry = query(Replies).where((r) =>
+						and(eq(r.person, person), eq(r.request, request), eq(r.thing, thing)),
+					);
+					const previous = (await tx.page(replies, retry, 1)).items[0];
+					if (previous) {
+						if (previous.root !== root || previous.text !== args.text)
+							throw invalid("args", "Request already used");
+						return previous.id;
+					}
+					const id = ((await tx.page(replies, recent(thing), 1)).items[0]?.id ?? 0) + 1;
+					const position = parent.replies + 1;
+					tx.put(rows, { ...parent, replies: position });
+					tx.put(replies, { ...args, id, position, at: epochNow() });
+					return id;
+				}, ctx),
+			thread: ({ thing, root, before }, ctx) =>
+				self.tx(async (tx) => {
+					const page = query(Replies)
+						.where((r) => and(eq(r.root, root), eq(r.thing, thing), lt(r.id, before)))
+						.orderBy((r) => r.id, "desc");
+					return (await tx.page(replies, page, pageSize)).items.map(reply).reverse();
+				}, ctx),
 			posts: self.queries(
 				rows,
-				{ map: post, reads: ["id", "person", "name", "text", "at"] },
+				{ map: post, reads: ["id", "person", "name", "text", "at", "replies"] },
 				{ inChannel: ({ thing }: { thing: ThingId }) => newest(thing) },
 			),
 			append: (args, ctx) =>
@@ -66,7 +121,7 @@ export default defineFacet((host) => {
 						return previous.id;
 					}
 					const id = ((await tx.page(rows, newest(thing), 1)).items[0]?.id ?? 0) + 1;
-					tx.put(rows, { ...args, id, at: epochNow() });
+					tx.put(rows, { ...args, id, replies: 0, at: epochNow() });
 					return id;
 				}, ctx),
 			older: ({ thing, before }, ctx) =>
@@ -76,6 +131,7 @@ export default defineFacet((host) => {
 				),
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
+					tx.deleteWhere(replies, (r) => eq(r.thing, thing));
 					tx.deleteWhere(rows, (r) => eq(r.thing, thing));
 					return null;
 				}, ctx),
@@ -88,18 +144,30 @@ export default defineFacet((host) => {
 		implement: ({ thing, self, caller }) => {
 			const history = self.get(History, {});
 			const people = self.get(People, {});
+			const author = async (ctx: Parameters<typeof people.named>[1]) => {
+				if (caller.kind !== "person") throw forbidden("People only");
+				const author = await people.named({ person: caller.person }, ctx);
+				if (!author) throw forbidden("Unknown person");
+				return { person: caller.person, name: author.name };
+			};
 			return {
+				recent: () =>
+					self.derive([self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })], ([page]) =>
+						page.rows.toReversed(),
+					),
+				thread: (args, ctx) => history.thread({ ...args, thing }, ctx),
+				reply: async (args, ctx) => {
+					if (!args.text.trim()) throw invalid("args", "Empty message");
+					return history.reply({ ...args, thing, ...(await author(ctx)) }, ctx);
+				},
 				latest: () =>
 					self.derive([self.liveQuery(history.posts.inChannel, { thing }, { first: pageSize })], ([page]) =>
 						page.rows.toReversed(),
 					),
 				older: ({ before }, ctx) => history.older({ thing, before }, ctx),
 				send: async ({ request, text }, ctx) => {
-					if (caller.kind !== "person") throw forbidden("People only");
 					if (!text.trim()) throw invalid("args", "Empty message");
-					const author = await people.named({ person: caller.person }, ctx);
-					if (!author) throw forbidden("Unknown person");
-					return history.append({ thing, request, text, person: caller.person, name: author.name }, ctx);
+					return history.append({ thing, request, text, ...(await author(ctx)) }, ctx);
 				},
 			};
 		},
