@@ -28,6 +28,7 @@ import { tasksPlugin } from "./plugin.ts";
 import { RailSource } from "./rail.tsx";
 import { TaskIcon, TaskLine } from "./row.tsx";
 import { BoardTab } from "./tab.tsx";
+import { UpdateLines } from "./update-lines.ts";
 import { Waiting } from "./waiting.tsx";
 
 export default defineFacet((_host, self) => {
@@ -80,6 +81,7 @@ export default defineFacet((_host, self) => {
 	]);
 	pageHold(self, Asks);
 	pageHold(self, Waiting);
+	pageHold(self, UpdateLines);
 	switchesPage(self, TaskTools, {
 		title: messages.message("toolsTitle"),
 		icon: ViewAgendaIcon,

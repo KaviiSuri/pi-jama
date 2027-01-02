@@ -1,0 +1,41 @@
+[data-task-line="first"] > [data-transcript-user="plugin"],
+[data-task-line="more"] {
+	display: none;
+}
+/* Pi 1.12's PlainList fills two viewports in steps of ten. At 90 rows,
+   another step can round up to 101 and immediately trim back to 30 (#185).
+   Only reserve the shortfall for dense windows we have compacted. */
+[data-transcript-scroller] > [data-selectable]:has(> [data-task-line]):has(> :nth-child(90)) {
+	min-block-size: 200vh;
+	align-content: end;
+}
+.updates {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+.updates summary {
+	cursor: pointer;
+	line-height: 1.75rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.updates summary:hover,
+.updates summary:focus-visible,
+.updates a {
+	color: var(--semantic-color-text-primary);
+}
+.updates ol {
+	max-block-size: 40vh;
+	overflow-y: auto;
+	margin: 0;
+	padding-inline-start: 1.75rem;
+}
+.updates li {
+	padding-block: 0.375rem;
+}
+.updates p {
+	margin: 0.125rem 0;
+	white-space: pre-wrap;
+}
