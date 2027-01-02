@@ -1,6 +1,8 @@
 import {
 	and,
 	arr,
+	bool,
+	constant,
 	defineFacet,
 	epochNow,
 	eq,
@@ -27,6 +29,11 @@ import { mentionCheck } from "./mention-server.ts";
 import { Changed, reaction, Summary, targets } from "./reaction.ts";
 import { Changes, Members, setReaction, summaries, Totals } from "./reaction-store.ts";
 
+import { batch, Cursor, Notice, Root, Seen } from "./unread.ts";
+import { Cursors, Follows, notify, Pending, ReadAhead, seen } from "./unread-store.ts";
+
+const reader = { thing: ThingId, person: fields.person };
+type Reader = { thing: ThingId; person: Post["person"] };
 const RowsV1 = adda.table("posts", {
 	version: 1,
 	columns: { thing: ThingId, ...fields, request: str(), text: str() },
@@ -47,6 +54,11 @@ const History = adda.local("history", {
 	version: 1,
 	params: {},
 	members: {
+		cursors: queries(Cursor, { mine: obj(reader) }),
+		following: queries(Root, { mine: obj(reader) }),
+		unread: queries(Notice, { mine: obj(reader) }),
+		follow: method(obj({ ...reader, root: int(), active: bool() })),
+		seen: method(obj({ ...reader, items: Seen })),
 		changes: queries(Changed, { inChannel: obj({ thing: ThingId }) }),
 		react: method(obj({ thing: ThingId, person: fields.person, ...reaction })),
 		reactions: method(obj({ thing: ThingId, person: fields.person, targets }), arr(Summary)),
@@ -101,8 +113,57 @@ export default defineFacet((host) => {
 	host.serve(History, (_, self) => {
 		const rows = self.table(Rows);
 		const replies = self.table(Replies);
+		const inbox = {
+			follows: self.table(Follows),
+			pending: self.table(Pending),
+			cursors: self.table(Cursors),
+			ahead: self.table(ReadAhead),
+		};
 		const store = { members: self.table(Members), totals: self.table(Totals), changes: self.table(Changes) };
 		return {
+			cursors: self.queries(
+				inbox.cursors,
+				{ map: ({ through }) => ({ through }), reads: ["through"] },
+				{
+					mine: ({ thing, person }: Reader) =>
+						query(Cursors).where((r) => and(eq(r.thing, thing), eq(r.person, person))),
+				},
+			),
+			following: self.queries(
+				inbox.follows,
+				{ map: ({ root }) => ({ root }), reads: ["root"] },
+				{
+					mine: ({ thing, person }: Reader) =>
+						query(Follows).where((r) => and(eq(r.thing, thing), eq(r.person, person))),
+				},
+			),
+			unread: self.queries(
+				inbox.pending,
+				{ map: ({ root, reply, mention }) => ({ root, reply, mention }), reads: ["root", "reply", "mention"] },
+				{
+					mine: ({ thing, person }: Reader) =>
+						query(Pending)
+							.where((r) => and(eq(r.thing, thing), eq(r.person, person)))
+							.orderBy((r) => r.root)
+							.orderBy((r) => r.reply),
+				},
+			),
+			follow: ({ thing, person, root, active }, ctx) =>
+				self.tx(async (tx) => {
+					if (!(await tx.get(rows, { thing, id: root }))) throw invalid("args", "Unknown thread");
+					const key = { thing, person, root };
+					if (active) tx.put(inbox.follows, key);
+					else tx.delete(inbox.follows, key);
+					return null;
+				}, ctx),
+			seen: ({ thing, person, items }, ctx) =>
+				self.tx(async (tx) => {
+					for (const row of items)
+						if (!row.reply && !(await tx.get(rows, { thing, id: row.root })))
+							throw invalid("args", "Unknown message");
+					await seen(tx, inbox, { thing, person }, items);
+					return null;
+				}, ctx),
 			changes: self.queries(
 				store.changes,
 				{
@@ -151,6 +212,7 @@ export default defineFacet((host) => {
 					const position = parent.replies + 1;
 					tx.put(rows, { ...parent, replies: position });
 					tx.put(replies, { ...args, id, position, at: epochNow() });
+					await notify(tx, inbox, args, root, id);
 					return id;
 				}, ctx),
 			thread: ({ thing, root, before }, ctx) =>
@@ -179,6 +241,7 @@ export default defineFacet((host) => {
 					}
 					const id = ((await tx.page(rows, newest(thing), 1)).items[0]?.id ?? 0) + 1;
 					tx.put(rows, { ...args, id, replies: 0, at: epochNow() });
+					await notify(tx, inbox, args, id);
 					return id;
 				}, ctx),
 			older: ({ thing, before }, ctx) =>
@@ -188,6 +251,10 @@ export default defineFacet((host) => {
 				),
 			clear: ({ thing }, ctx) =>
 				self.tx(async (tx) => {
+					tx.deleteWhere(inbox.follows, (r) => eq(r.thing, thing));
+					tx.deleteWhere(inbox.pending, (r) => eq(r.thing, thing));
+					tx.deleteWhere(inbox.cursors, (r) => eq(r.thing, thing));
+					tx.deleteWhere(inbox.ahead, (r) => eq(r.thing, thing));
 					tx.deleteWhere(store.members, (r) => eq(r.thing, thing));
 					tx.deleteWhere(store.totals, (r) => eq(r.thing, thing));
 					tx.deleteWhere(store.changes, (r) => eq(r.thing, thing));
@@ -207,6 +274,12 @@ export default defineFacet((host) => {
 			const access = logAccess(self, workspace, caller);
 			const history = self.get(History, {});
 			const people = self.get(People, {});
+			const me = caller.kind === "person" ? { thing, person: caller.person } : null;
+			const reader = () => {
+				access.check();
+				if (!me) throw forbidden("People only");
+				return me;
+			};
 			const author = async (ctx: Parameters<typeof people.named>[1]) => {
 				if (caller.kind !== "person") throw forbidden("People only");
 				const author = await people.named({ person: caller.person }, ctx);
@@ -214,6 +287,13 @@ export default defineFacet((host) => {
 				return { person: caller.person, name: author.name };
 			};
 			return {
+				cursor: () => (me ? access.page(self.liveQuery(history.cursors.mine, me, { first: 1 })) : constant([])),
+				following: () =>
+					me ? access.page(self.list("following", [[history.following.mine, me]]).value) : constant([]),
+				unread: () =>
+					me ? access.page(self.liveQuery(history.unread.mine, me, { first: batch + 1 })) : constant([]),
+				follow: (args, ctx) => history.follow({ ...args, ...reader() }, ctx),
+				seen: ({ items }, ctx) => history.seen({ ...reader(), items }, ctx),
 				recent: () => access.page(self.liveQuery(history.recent.inChannel, { thing }, { first: pageSize })),
 				thread: (args, ctx) => {
 					access.check();
