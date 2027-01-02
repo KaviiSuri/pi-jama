@@ -9,7 +9,7 @@ import {
 	ProjectSwitcher,
 	Sidebar,
 } from "@earendil-works/elanor-react";
-import { PI_WORKSPACE, RolePlaces, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type PersonId, PI_WORKSPACE, RolePlaces, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
 	ChatBubbleIcon,
@@ -67,7 +67,7 @@ export function Spaces({
 	linked: boolean;
 	storageKey: string;
 	target: WorkspaceId | undefined;
-	room: (channel: Place & { direct?: boolean }, open: () => void) => ReactNode;
+	room: (channel: Place & { direct?: boolean; peer?: PersonId }, open: () => void) => ReactNode;
 }) {
 	const links = useLinks();
 	const direct = useHeld(Direct, {}, ["rooms"]);
