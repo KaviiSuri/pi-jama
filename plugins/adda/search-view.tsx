@@ -8,7 +8,10 @@ import s from "./search.module.css";
 import { Find, firstPage, type Results } from "./search.ts";
 
 type Room = { workspace: WorkspaceId; name: string };
-type Source = Room & { search: (args: Omit<Results, "hits"> & { text: string }, ctx: Context) => Promise<Results> };
+type Source = Room & {
+	revision: number;
+	search: (args: Omit<Results, "hits"> & { text: string }, ctx: Context) => Promise<Results>;
+};
 export function SearchSheet({ rooms, close }: { rooms: Room[]; close: () => void }) {
 	const [value, set] = useState("");
 	const [query, submit] = useState("");
@@ -39,14 +42,22 @@ function Matches({ rooms, text, close }: { rooms: Room[]; text: string; close: (
 	const holds = useHeldEach(
 		Find,
 		rooms.map(({ workspace }) => ({ workspace })),
-		[],
+		["revision"],
 	);
 	const sources: Source[] = [];
 	for (const [i, hold] of holds.entries())
-		if (hold.kind === "ready") sources.push({ ...rooms[i]!, search: hold.held.plain.search });
+		if (hold.kind === "ready")
+			sources.push({ ...rooms[i]!, revision: hold.held.data.revision, search: hold.held.plain.search });
 	// A lost hold or a removed room discards the whole visit, even pending results.
 	if (holds.some((h) => h.kind === "loading")) return <p>Searching…</p>;
-	return <Pages key={sources.map((r) => r.workspace).join(":")} sources={sources} text={text} close={close} />;
+	return (
+		<Pages
+			key={sources.map((r) => `${r.workspace}:${r.revision}`).join(":")}
+			sources={sources}
+			text={text}
+			close={close}
+		/>
+	);
 }
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 function Pages({ sources, text, close }: { sources: Source[]; text: string; close: () => void }) {

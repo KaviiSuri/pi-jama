@@ -19,19 +19,29 @@ import s from "./pin.module.css";
 import { Pins, type Preview, type SetPin } from "./pins.ts";
 
 type Source = {
+	revision: number;
 	workspace: WorkspaceId;
 	ids: Set<number>;
 	set: ((args: SetPin, c: Context) => Promise<unknown>) | undefined;
 	previews: (args: Record<string, never>, c: Context) => Promise<readonly Preview[]>;
 };
 const Source = createContext<Source | null>(null);
-export function PinScope({ workspace, children }: { workspace: WorkspaceId | undefined; children: ReactNode }) {
+export function PinScope({
+	workspace,
+	children,
+	revision,
+}: {
+	revision: number;
+	workspace: WorkspaceId | undefined;
+	children: ReactNode;
+}) {
 	const held = useHeld(Pins, workspace ? { workspace } : undefined, ["items"]);
 	const online = useRegistry(PageConnection) === "connected";
 	const value =
 		workspace && online && held.kind === "ready"
 			? {
 					workspace,
+					revision,
 					ids: new Set(held.held.data.items.map((p) => p.root)),
 					set: held.held.can.write?.set,
 					previews: held.held.plain.previews,
@@ -86,7 +96,7 @@ function Launcher({ pins }: { pins: Source }) {
 				<SheetFrame title="Pinned messages" onClose={sheet.close}>
 					<div className={s.list}>
 						{count ? (
-							<List key={[...pins.ids].join(":")} pins={pins} close={sheet.close} />
+							<List key={[pins.revision, ...pins.ids].join(":")} pins={pins} close={sheet.close} />
 						) : (
 							<p>No pinned messages yet.</p>
 						)}

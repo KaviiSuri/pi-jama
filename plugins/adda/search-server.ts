@@ -5,6 +5,7 @@ import {
 	deny,
 	type FacetHost,
 	invalid,
+	type NamedQuery,
 	type PiRoamPrincipal,
 	type Self,
 	type ThingId,
@@ -33,6 +34,7 @@ async function scan(stream: Stream, thing: ThingId, after: string | null, needle
 	for (let i = 0; after !== null && i < 20 && hits.length === 0; i++) {
 		const page = await stream.inChannel.page({ thing }, 25, c, after ? { after } : {});
 		for (const row of page.items) {
+			if (row.deleted) continue;
 			const index = row.text.toLowerCase().indexOf(needle);
 			if (index < 0) continue;
 			const start = Math.max(0, index - 48),
@@ -53,13 +55,19 @@ async function scan(stream: Stream, thing: ThingId, after: string | null, needle
 }
 export function serveSearch(
 	host: FacetHost<PiRoamPrincipal>,
-	history: (self: Self<PiRoamPrincipal>) => { posts: Stream; recent: Stream },
+	history: (self: Self<PiRoamPrincipal>) => {
+		posts: Stream;
+		recent: Stream;
+		edits: { inChannel: NamedQuery<{ version: number; kind: "post" | "reply"; id: number }, { thing: ThingId }> };
+	},
 ) {
 	host.serve(
 		Find,
 		(_params, _principal, { thing }, self) => {
 			const source = history(self);
+			const latest = self.liveQuery(source.edits.inChannel, { thing }, { first: 1 });
 			return {
+				revision: self.derive([latest], ([p]) => p.rows[0]?.version ?? 0),
 				search: async (args, c) => {
 					const needle = args.text.trim().toLowerCase();
 					if (!needle) throw invalid("args", "Enter search text");

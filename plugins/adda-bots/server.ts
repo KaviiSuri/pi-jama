@@ -39,6 +39,7 @@ type Scope = {
 	channel: WorkspaceId;
 	thing: ThingId;
 	root: number;
+	revision?: number;
 	selection?: PrivateSelection;
 	continuation?: Continuation;
 	watch?: string;
@@ -139,7 +140,16 @@ async function preview(scope: Scope, name: string, ctx: Context) {
 		? continuationPrompt(name, continuation)
 		: selection
 			? privatePrompt(name, selection)
-			: prompt(name, await (await ctx.get(ExternalReplies, {})).root({ thing, root }, ctx));
+			: prompt(
+					name,
+					await (await ctx.get(ExternalReplies, {})).root({ thing, root, revision: scope.revision ?? 0 }, ctx),
+				);
+	// Preserve pre-edit recovery keys when every source is still at version zero.
+	const revisions = [
+		selection?.revision ?? continuation?.revision ?? scope.revision ?? 0,
+		...(selection?.items.map((item) => item.revision ?? 0) ?? []),
+		continuation?.question?.revision ?? 0,
+	];
 	const key = fingerprint([
 		person,
 		bot,
@@ -154,6 +164,7 @@ async function preview(scope: Scope, name: string, ctx: Context) {
 		continuation?.reply,
 		continuation?.question?.reply,
 		text,
+		...(revisions.some(Boolean) ? [revisions] : []),
 	]);
 	return { text, key };
 }
@@ -265,6 +276,7 @@ export default defineFacet((host) => {
 				scope.publishing = replies.publish(
 					{
 						workspace: scope.channel,
+						revision: scope.revision ?? 0,
 						...(selection ? { selection } : {}),
 						...(continuation ? { continuation } : {}),
 						thing,
@@ -373,8 +385,8 @@ export default defineFacet((host) => {
 				}
 			}
 			return {
-				grant: async ({ channel, thing, root, name, selection, continuation, watch }, ctx) => {
-					const scope = { channel, thing, root, person, bot, selection, continuation, watch };
+				grant: async ({ channel, thing, root, name, selection, continuation, watch, revision }, ctx) => {
+					const scope = { channel, thing, root, person, bot, selection, continuation, watch, revision };
 					if ((await check(scope, ctx)) !== name) throw denied();
 					const { key } = await preview(scope, name, ctx);
 					const request = await attempts.find({ key }, ctx);

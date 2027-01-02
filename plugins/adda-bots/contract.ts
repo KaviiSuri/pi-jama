@@ -18,7 +18,7 @@ import { Delivery } from "./delivery.ts";
 export const bridge = plugin("kavii.adda-bots");
 const ticket = obj({ grant: str({ min: 1, max: 64 }) });
 export const Access = bridge.remote("access", {
-	version: 6,
+	version: 7,
 	params: { bot: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -26,6 +26,7 @@ export const Access = bridge.remote("access", {
 		grant: method(
 			obj({
 				...discussion,
+				revision: opt(int({ min: 0 })),
 				channel: WorkspaceId,
 				name: str(),
 				selection: opt(PrivateSelection),
