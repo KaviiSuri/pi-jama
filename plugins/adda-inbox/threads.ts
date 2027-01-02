@@ -1,0 +1,25 @@
+import { batch, type Notice } from "../adda/unread.ts";
+
+export type Thread = { root: number; first: number; last: number; mentions: number; replies: number };
+// A room's bounded unread window can arrive newest first. A mention in a
+// followed thread is a single notice, not a second delivery.
+export function threads(notices: readonly Notice[]) {
+	const groups = new Map<number, Thread>();
+	for (const { root, reply, mention } of notices) {
+		const group = groups.get(root) ?? { root, first: reply, last: reply, mentions: 0, replies: 0 };
+		group.first = Math.min(group.first, reply);
+		group.last = Math.max(group.last, reply);
+		if (mention) group.mentions++;
+		else group.replies++;
+		groups.set(root, group);
+	}
+	return { rows: [...groups.values()], partial: notices.length > batch };
+}
+export function reason({ mentions, replies }: Thread) {
+	return [
+		mentions === 1 ? "Mentioned you" : mentions ? `${mentions} mentions` : "",
+		replies === 1 ? "Reply to a thread you follow" : replies ? `${replies} replies to a thread you follow` : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
+}

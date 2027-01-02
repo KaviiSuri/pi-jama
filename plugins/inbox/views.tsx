@@ -1,9 +1,10 @@
 import { oneOf, type RequestView, type SelectionRow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { createPortal, plugin, useLocate, useMessages, usePageSlot } from "@earendil-works/pi-roam/v1/web";
+import { createPortal, plugin, useLocate, useMessages, usePageSlot, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import { type Category, type Place, projects } from "./grouping.ts";
 import styles from "./inbox.module.css";
 import { messages } from "./messages.ts";
+import { QuietSections } from "./quiet.ts";
 import type { Surface } from "./target.ts";
 
 type View = "waiting" | "projects" | "history";
@@ -39,6 +40,7 @@ function Locate({ id, update }: { id: WorkspaceId; update: (fn: (paths: Paths) =
 
 export function Views({ surface, requests, feed, chat }: Props) {
 	const { t } = useMessages(messages);
+	const sections = useRegistry(QuietSections);
 	const [preferred, select] = usePageSlot(viewSlot, "inbox");
 	const [filter, setFilter] = useState<"all" | "unread" | "snoozed">("all");
 	const [folds, fold] = useState(new Map<string, boolean>());
@@ -134,6 +136,7 @@ export function Views({ surface, requests, feed, chat }: Props) {
 			}
 		}
 	}
+	if (categories === "all") for (const { id, component: Section } of sections ?? []) add(`quiet:${id}`, <Section />);
 	// Do not reparent React-owned rows. Keep menus, Undo, pagination and the
 	// request drawer anchored to their original elements.
 	const container = rows[0]?.parentElement;
